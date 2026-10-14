@@ -75,6 +75,18 @@ const handlers: Record<string, (a: any) => unknown> = {
   }),
   run_ddl: ({ statements }) => {
     console.info("[mock] DDL", statements);
+    for (const sql of statements as string[]) {
+      const name = (re: RegExp) => re.exec(sql)?.[1];
+      const created = name(/^CREATE TABLE "main"\."(\w+)"/);
+      if (created) tables[created] = { columns: [col("id", "INTEGER", true, "auto_increment"), col("name", "TEXT")], rows: [] };
+      const dropped = name(/^DROP TABLE "main"\."(\w+)"/);
+      if (dropped) delete tables[dropped];
+      const renamed = /^ALTER TABLE "main"\."(\w+)" RENAME TO "(\w+)"/.exec(sql);
+      if (renamed) {
+        tables[renamed[2]] = tables[renamed[1]];
+        delete tables[renamed[1]];
+      }
+    }
   },
   fetch_table: ({ query }) => {
     const t = tables[query.table];

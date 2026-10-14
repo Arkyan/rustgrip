@@ -7,6 +7,8 @@ import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Toasts, toast } from "./components/Toasts";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { ImportHost } from "./components/ImportDialog";
+import { DialogHost } from "./components/Dialogs";
+import { CreateTableHost } from "./components/TableOps";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
@@ -281,6 +283,12 @@ export default function App() {
         onDelete={remove}
         onOpenConsole={openConsole}
         onOpenTable={openTable}
+        onTableRenamed={(connId, ns, from, to) =>
+          setTabs((ts) => ts.map((t) => (t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === from ? { ...t, table: to, title: to } : t)))
+        }
+        onTableDropped={(connId, ns, table) =>
+          closeTabs(tabsRef.current.filter((t) => t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === table).map((t) => t.id))
+        }
       />
       <Workspace
         tabs={tabs}
@@ -324,6 +332,8 @@ export default function App() {
       <Toasts />
       <ContextMenuHost />
       <ImportHost />
+      <CreateTableHost />
+      <DialogHost />
     </div>
   );
 }

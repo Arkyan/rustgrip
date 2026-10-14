@@ -1,0 +1,106 @@
+import { useEffect, useState } from "react";
+import { TriangleAlert, X } from "lucide-react";
+
+/** Promise-based confirm / prompt dialogs in the app's style (instead of window.confirm). */
+type Request =
+  | { kind: "confirm"; title: string; message: React.ReactNode; confirmLabel: string; danger: boolean; requireText?: string; resolve: (ok: boolean) => void }
+  | { kind: "prompt"; title: string; label: string; initial: string; confirmLabel: string; resolve: (v: string | null) => void };
+
+let push: ((r: Request) => void) | null = null;
+
+export function confirmDialog(opts: { title: string; message: React.ReactNode; confirmLabel?: string; danger?: boolean; requireText?: string }) {
+  return new Promise<boolean>((resolve) => {
+    if (!push) return resolve(false);
+    push({ kind: "confirm", confirmLabel: opts.confirmLabel ?? "OK", danger: opts.danger ?? false, ...opts, resolve });
+  });
+}
+
+export function promptDialog(opts: { title: string; label: string; initial?: string; confirmLabel?: string }) {
+  return new Promise<string | null>((resolve) => {
+    if (!push) return resolve(null);
+    push({ kind: "prompt", initial: opts.initial ?? "", confirmLabel: opts.confirmLabel ?? "OK", ...opts, resolve });
+  });
+}
+
+export function DialogHost() {
+  const [req, setReq] = useState<Request | null>(null);
+  const [text, setText] = useState("");
+
+  useEffect(() => {
+    push = (r) => {
+      setText(r.kind === "prompt" ? r.initial : "");
+      setReq(r);
+    };
+    return () => {
+      push = null;
+    };
+  }, []);
+
+  if (!req) return null;
+
+  const close = (ok: boolean) => {
+    setReq(null);
+    if (req.kind === "confirm") req.resolve(ok);
+    else req.resolve(ok && text.trim() ? text.trim() : null);
+  };
+  const blocked = req.kind === "confirm" ? !!req.requireText && text !== req.requireText : !text.trim();
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close(false)}>
+      <div
+        className="modal small-modal"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") close(false);
+          if (e.key === "Enter" && !blocked) close(true);
+        }}
+      >
+        <div className="modal-head">
+          <h2>
+            {req.kind === "confirm" && req.danger && <TriangleAlert size={15} className="err" />} {req.title}
+          </h2>
+          <button className="icon-btn" onClick={() => close(false)}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="modal-body">
+          {req.kind === "confirm" ? (
+            <>
+              <div className="dialog-message">{req.message}</div>
+              {req.requireText && (
+                <label className="dialog-label">
+                  Type <b className="mono">{req.requireText}</b> to confirm
+                  <input className="text-input wide-input" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+                </label>
+              )}
+            </>
+          ) : (
+            <label className="dialog-label">
+              {req.label}
+              <input
+                className="text-input wide-input"
+                autoFocus
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+          )}
+        </div>
+        <div className="modal-foot">
+          <div className="grow" />
+          <button className="btn btn-ghost" onClick={() => close(false)}>
+            Cancel
+          </button>
+          <button
+            className={`btn ${req.kind === "confirm" && req.danger ? "btn-danger" : "btn-primary"}`}
+            disabled={blocked}
+            autoFocus={req.kind === "confirm" && !req.requireText}
+            onClick={() => close(true)}
+          >
+            {req.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

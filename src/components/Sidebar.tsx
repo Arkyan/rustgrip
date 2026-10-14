@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import {
   ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
-  RefreshCw, Search, SquareTerminal, Table, TableProperties, Trash2, Unplug,
+  Eraser, PencilLine, RefreshCw, Search, SquareTerminal, Table, TableProperties, Grid2x2Plus, Trash2, Unplug,
 } from "lucide-react";
 import { openMenu } from "./ContextMenu";
 import { commands } from "../history";
 import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
+import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
 import { KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
@@ -28,6 +29,8 @@ interface Props {
   onDelete: (c: ConnectionConfig) => void;
   onOpenConsole: (connId: string, namespace?: string | null, sql?: string) => void;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure") => void;
+  onTableRenamed: (connId: string, namespace: string, from: string, to: string) => void;
+  onTableDropped: (connId: string, namespace: string, table: string) => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -175,6 +178,8 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
               filter={filter}
               onOpenConsole={p.onOpenConsole}
               onOpenTable={p.onOpenTable}
+              onTableRenamed={p.onTableRenamed}
+              onTableDropped={p.onTableDropped}
             />
           ))}
         </div>
@@ -192,6 +197,8 @@ function NamespaceNode(props: {
   filter: string;
   onOpenConsole: Props["onOpenConsole"];
   onOpenTable: Props["onOpenTable"];
+  onTableRenamed: Props["onTableRenamed"];
+  onTableDropped: Props["onTableDropped"];
 }) {
   const { c, ns, filter } = props;
   const [open, setOpen] = useState(props.defaultOpen);
@@ -214,6 +221,20 @@ function NamespaceNode(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // Table created / dropped / renamed somewhere: reload the list.
+  useEffect(
+    () =>
+      schema.onTablesChanged((connId, n) => {
+        if (connId === c.id && n === ns) {
+          setOpen(true);
+          load(true);
+        }
+      }),
+    [c.id, ns], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const create = () => newTable({ connId: c.id, kind: c.kind, namespace: ns }, (name) => props.onOpenTable(c.id, ns, name, "structure"));
+
   const shown = tables?.filter((t) => !filter || t.name.toLowerCase().includes(filter));
   if (filter && tables && !shown?.length) return null;
 
@@ -224,6 +245,7 @@ function NamespaceNode(props: {
         onClick={() => setOpen(!open)}
         onContextMenu={(e) =>
           openMenu(e, [
+            { label: "New table…", icon: <Grid2x2Plus size={13} />, run: create },
             { label: "New console here", icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
             {
               label: "Refresh",
@@ -250,6 +272,9 @@ function NamespaceNode(props: {
         {tables && <span className="count">{tables.length}</span>}
         {loading && <LoaderCircle size={13} className="spin muted" />}
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" title="New table" onClick={create}>
+            <Grid2x2Plus size={14} />
+          </button>
           <button className="icon-btn" title="New console here" onClick={() => props.onOpenConsole(c.id, ns)}>
             <SquareTerminal size={14} />
           </button>
@@ -261,7 +286,16 @@ function NamespaceNode(props: {
       {open && shown && (
         <div className="children">
           {shown.map((t) => (
-            <TableNode key={t.name} c={c} ns={ns} t={t} onOpenConsole={props.onOpenConsole} onOpenTable={props.onOpenTable} />
+            <TableNode
+              key={t.name}
+              c={c}
+              ns={ns}
+              t={t}
+              onOpenConsole={props.onOpenConsole}
+              onOpenTable={props.onOpenTable}
+              onTableRenamed={props.onTableRenamed}
+              onTableDropped={props.onTableDropped}
+            />
           ))}
           {shown.length === 0 && <div className="row dim">No tables</div>}
         </div>
@@ -270,13 +304,16 @@ function NamespaceNode(props: {
   );
 }
 
-function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
+function TableNode({ c, ns, t, onOpenConsole, onOpenTable, onTableRenamed, onTableDropped }: {
   c: ConnectionConfig;
   ns: string;
   t: TableInfo;
   onOpenConsole: Props["onOpenConsole"];
   onOpenTable: Props["onOpenTable"];
+  onTableRenamed: Props["onTableRenamed"];
+  onTableDropped: Props["onTableDropped"];
 }) {
+  const ref = { connId: c.id, kind: c.kind, namespace: ns, table: t.name };
   const [open, setOpen] = useState(false);
   const [cols, setCols] = useState<ColumnInfo[] | null>(null);
 
@@ -324,6 +361,24 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
               run: () => {
                 schema.invalidate(c.id, ns, t.name);
                 setOpen(true);
+              },
+            },
+            "-",
+            t.kind === "table" && {
+              label: "Rename…",
+              icon: <PencilLine size={13} />,
+              run: async () => {
+                const to = await renameTable(ref);
+                if (to) onTableRenamed(c.id, ns, t.name, to);
+              },
+            },
+            t.kind === "table" && { label: "Empty table…", icon: <Eraser size={13} />, danger: true, run: () => truncateTable(ref) },
+            t.kind === "table" && {
+              label: "Drop table…",
+              icon: <Trash2 size={13} />,
+              danger: true,
+              run: async () => {
+                if (await dropTable(ref)) onTableDropped(c.id, ns, t.name);
               },
             },
           ])

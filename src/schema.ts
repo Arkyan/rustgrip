@@ -9,6 +9,7 @@ interface ConnSchema {
 
 const cache = new Map<string, ConnSchema>();
 const listeners = new Set<(connId: string, ns: string, table: string) => void>();
+const tableListeners = new Set<(connId: string, ns: string) => void>();
 
 function entry(connId: string): ConnSchema {
   let e = cache.get(connId);
@@ -60,6 +61,23 @@ export const schema = {
   invalidate(connId: string, ns: string, table: string) {
     cache.get(connId)?.columns.delete(`${ns}.${table}`);
     listeners.forEach((l) => l(connId, ns, table));
+  },
+
+  /** Forget a schema's table list (table created / dropped / renamed). */
+  invalidateTables(connId: string, ns: string) {
+    const e = cache.get(connId);
+    if (e) {
+      e.tables.delete(ns);
+      for (const k of [...e.columns.keys()]) if (k.startsWith(`${ns}.`)) e.columns.delete(k);
+    }
+    tableListeners.forEach((l) => l(connId, ns));
+  },
+
+  onTablesChanged(l: (connId: string, ns: string) => void) {
+    tableListeners.add(l);
+    return () => {
+      tableListeners.delete(l);
+    };
   },
 
   onInvalidate(l: (connId: string, ns: string, table: string) => void) {
