@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import {
-  ChevronDown, ChevronRight, ClipboardCopy, Database, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
+  ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
   RefreshCw, Search, SquareTerminal, Table, TableProperties, Trash2, Unplug,
 } from "lucide-react";
 import { openMenu } from "./ContextMenu";
 import { commands } from "../history";
+import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
@@ -101,6 +102,14 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
         onContextMenu={(e) =>
           openMenu(e, [
             { label: "New console", icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(c.id) },
+            {
+              label: "Open SQL file…",
+              icon: <FileCode size={13} />,
+              run: async () => {
+                const f = await pickSqlFile();
+                if (f) p.onOpenConsole(c.id, null, f.text);
+              },
+            },
             "-",
             status === "connected"
               ? { label: "Disconnect", icon: <Unplug size={13} />, run: () => p.onDisconnect(c.id) }
@@ -225,6 +234,13 @@ function NamespaceNode(props: {
               },
             },
             { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(ns, "schema name") },
+            "-",
+            {
+              label: c.kind === "postgres" ? "Dump data to SQL file…" : "Dump to SQL file (structure + data)…",
+              icon: <DatabaseBackup size={13} />,
+              run: () => dumpSchema(c.id, ns, true),
+            },
+            c.kind !== "postgres" && { label: "Dump structure only…", icon: <ArchiveRestore size={13} />, run: () => dumpSchema(c.id, ns, false) },
           ])
         }
       >
@@ -297,6 +313,10 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
             "-",
             { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(t.name, "table name") },
             { label: "Copy SELECT", icon: <ClipboardCopy size={13} />, run: () => copyText(`SELECT * FROM ${quoteIdent(c.kind, t.name)}`, "query") },
+            "-",
+            { label: "Export as CSV…", icon: <FileSpreadsheet size={13} />, run: () => exportTable(c.id, ns, t.name, "csv") },
+            { label: "Export as SQL INSERTs…", icon: <FileCode size={13} />, run: () => exportTable(c.id, ns, t.name, "sql") },
+            { label: "Import CSV…", icon: <FileUp size={13} />, run: () => importCsv({ connId: c.id, namespace: ns, table: t.name }) },
             "-",
             {
               label: "Refresh columns",

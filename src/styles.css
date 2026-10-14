@@ -1944,3 +1944,56 @@ kbd {
   color: var(--fg-3);
   white-space: nowrap;
 }
+
+/* ---------- import dialog ---------- */
+.modal.import-dialog {
+  width: min(980px, calc(100vw - 32px));
+}
+.import-opts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.import-table-wrap {
+  overflow: auto;
+  max-height: 340px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.import-table {
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+  min-width: 100%;
+}
+.import-table th {
+  position: sticky;
+  top: 0;
+  padding: 6px 8px;
+  background: var(--bg-2);
+  text-align: left;
+  font-weight: 500;
+  border-bottom: 1px solid var(--line-2);
+  min-width: 140px;
+}
+.import-table th .select {
+  margin-top: 4px;
+  width: 100%;
+  max-width: none;
+  height: 26px;
+  font-size: 12px;
+}
+.import-table th .select.skip {
+  color: var(--fg-3);
+}
+.import-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid #ffffff08;
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.import-table td.skip {
+  opacity: 0.35;
+}

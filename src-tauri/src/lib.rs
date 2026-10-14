@@ -175,6 +175,55 @@ async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
+async fn export_table(state: State<'_, AppState>, id: String, request: db::transfer::ExportRequest) -> Result<u64> {
+    state.session(&id).await?.export_table(request).await
+}
+
+#[tauri::command]
+async fn dump_schema(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+    path: String,
+    include_data: bool,
+) -> Result<u64> {
+    state.session(&id).await?.dump_schema(&namespace, &path, include_data).await
+}
+
+#[tauri::command]
+async fn preview_csv(path: String, delimiter: Option<String>) -> Result<db::transfer::CsvPreview> {
+    tokio::task::spawn_blocking(move || db::transfer::preview_csv(&path, delimiter))
+        .await
+        .map_err(|e| Error::msg(e.to_string()))?
+}
+
+#[tauri::command]
+async fn import_csv(state: State<'_, AppState>, id: String, request: db::transfer::CsvImport) -> Result<u64> {
+    state.session(&id).await?.import_csv(request).await
+}
+
+/// Reads a text file the user picked (e.g. a .sql script to open in a console).
+#[tauri::command]
+async fn read_text_file(path: String) -> Result<String> {
+    const LIMIT: u64 = 50 * 1024 * 1024;
+    if tokio::fs::metadata(&path).await?.len() > LIMIT {
+        return Err(Error::msg("File is larger than 50 MB"));
+    }
+    let bytes = tokio::fs::read(&path).await?;
+    String::from_utf8(bytes).map_err(|_| Error::msg("The file isn't UTF-8 text"))
+}
+
+/// Writes a file the user picked in a save dialog (exported query results).
+#[tauri::command]
+async fn save_text_file(path: String, contents: String) -> Result<()> {
+    if !std::path::Path::new(&path).is_absolute() {
+        return Err(Error::msg("Path must be absolute"));
+    }
+    tokio::fs::write(&path, contents).await?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn docker_discover() -> Result<Vec<docker::DockerCandidate>> {
     docker::discover().await
 }
@@ -206,6 +255,12 @@ pub fn run() {
             apply_changes,
             run_ddl,
             table_meta,
+            export_table,
+            dump_schema,
+            preview_csv,
+            import_csv,
+            read_text_file,
+            save_text_file,
             docker_discover,
         ])
         .run(tauri::generate_context!())

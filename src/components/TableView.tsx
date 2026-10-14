@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
+import { ArrowDownToLine, Braces, ChevronLeft, ChevronRight, CircleAlert, FileCode, FileSpreadsheet, FileUp, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
 import { api, errorMessage, quoteIdent, type Cell, type ColumnInfo, type DbKind, type ForeignKey, type KeyValue, type TableChanges, type TableMeta, type TablePage } from "../api";
 import { schema } from "../schema";
 import { ResultGrid, editKey, type Edits, type FocusRequest, type Sort } from "./ResultGrid";
 import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
 import { WhereInput } from "./WhereInput";
+import { openMenu } from "./ContextMenu";
+import { exportTable, importCsv } from "../transfer";
 import { StructureEditor } from "./StructureEditor";
 
 const PAGE = 500;
@@ -101,6 +103,17 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
   useEffect(() => {
     load();
   }, [load]);
+
+  // Reload after an import / structure change made elsewhere (tree menu, import dialog).
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(
+    () =>
+      schema.onInvalidate((c, n, t) => {
+        if (c === connId && n === namespace && t === table && !pendingRef.current) loadRef.current();
+      }),
+    [connId, namespace, table],
+  );
 
   // Following a relation into an already open tab replaces its filter.
   const firstFilter = useRef(true);
@@ -315,6 +328,23 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
             <ChevronRight size={15} />
           </button>
         </div>
+        <button
+          className="btn btn-ghost"
+          title="Export / import"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            const where = filter ? " (filtered)" : "";
+            openMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} }, [
+              { label: `Export as CSV${where}…`, icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "csv", filter) },
+              { label: `Export as JSON${where}…`, icon: <Braces size={13} />, run: () => exportTable(connId, namespace, table, "json", filter) },
+              { label: `Export as SQL INSERTs${where}…`, icon: <FileCode size={13} />, run: () => exportTable(connId, namespace, table, "sql", filter) },
+              "-",
+              { label: "Import CSV…", icon: <FileUp size={13} />, run: () => importCsv({ connId, namespace, table }) },
+            ]);
+          }}
+        >
+          <ArrowDownToLine size={14} /> Export
+        </button>
         <div className="sep" />
         <button className="btn btn-ghost" onClick={addRow} disabled={!loaded} title="Add row (Alt+Insert)">
           <Plus size={14} /> Row

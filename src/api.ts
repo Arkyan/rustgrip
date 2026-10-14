@@ -128,6 +128,22 @@ export interface TableChanges {
   inserts: KeyValue[][];
 }
 
+export interface CsvPreview {
+  delimiter: string;
+  rows: string[][];
+}
+
+export interface CsvImport {
+  namespace: string;
+  table: string;
+  path: string;
+  delimiter: string;
+  header: boolean;
+  /** Target column for each CSV column (null = skip). */
+  mapping: (string | null)[];
+  emptyAsNull: boolean;
+}
+
 export interface DockerCandidate {
   containerId: string;
   name: string;
@@ -161,6 +177,16 @@ export const api = {
     invoke<number>("apply_changes", { id, namespace, table, changes }),
   tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
+  exportTable: (
+    id: string,
+    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string },
+  ) => invoke<number>("export_table", { id, request }),
+  dumpSchema: (id: string, namespace: string, path: string, includeData: boolean) =>
+    invoke<number>("dump_schema", { id, namespace, path, includeData }),
+  previewCsv: (path: string, delimiter: string | null) => invoke<CsvPreview>("preview_csv", { path, delimiter }),
+  importCsv: (id: string, request: CsvImport) => invoke<number>("import_csv", { id, request }),
+  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  saveTextFile: (path: string, contents: string) => invoke<void>("save_text_file", { path, contents }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
 };
 

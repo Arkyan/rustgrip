@@ -128,6 +128,27 @@ const handlers: Record<string, (a: any) => unknown> = {
     elapsedMs: 0.8,
   }),
   docker_discover: () => [],
+  export_table: ({ request }) => {
+    console.info("[mock] export", request);
+    return tables[request.table].rows.length;
+  },
+  dump_schema: ({ namespace }) => {
+    console.info("[mock] dump", namespace);
+    return Object.values(tables).reduce((n, t) => n + t.rows.length, 0);
+  },
+  preview_csv: ({ delimiter }) => ({
+    delimiter: delimiter ?? ",",
+    rows: [["email", "name", "score"], ["new1@example.com", "New One", "1.5"], ["new2@example.com", "New Two", ""]],
+  }),
+  import_csv: ({ request }) => {
+    const t = tables[request.table];
+    t.rows.push([Math.max(...t.rows.map((r) => Number(r[0]))) + 1, "new1@example.com", "New One", 1.5, null, null, null]);
+    return 2;
+  },
+  read_text_file: () => "-- opened from a file\nSELECT 1;",
+  save_text_file: ({ path }) => console.info("[mock] save", path),
+  "plugin:dialog|save": () => "C:/Users/demo/export.csv",
+  "plugin:dialog|open": () => "C:/Users/demo/data.csv",
 };
 
 (window as any).__TAURI_INTERNALS__ = {

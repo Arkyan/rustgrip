@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, ArrowUpRight, Braces, CircleSlash, ClipboardCopy, Columns3, KeyRound, Link2, LoaderCircle, Pencil, Plus, Rows3, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, Braces, CircleSlash, ClipboardCopy, Columns3, KeyRound, Link2, LoaderCircle, Pencil, Plus, Rows3, Search, Trash2 } from "lucide-react";
 import { openMenu } from "./ContextMenu";
+import { exportResult } from "../transfer";
 import type { Cell, StatementResult } from "../api";
 import { fromPickerValue, nowFor, pickerKind, toPickerValue } from "../cellTypes";
 import { fmtMs } from "./ResultsPanel";
@@ -341,6 +342,21 @@ export function ResultGrid(p: Props) {
         <button className="btn btn-ghost" onClick={() => copy(asDelimited(","), `${view.length} rows (CSV)`)}>
           <ClipboardCopy size={13} /> CSV
         </button>
+        {!p.onEdit && (
+          <button
+            className="btn btn-ghost"
+            title="Save the result to a file"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              openMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} }, [
+                { label: "Save as CSV…", icon: <Rows3 size={13} />, run: () => exportResult(result, "csv") },
+                { label: "Save as JSON…", icon: <Braces size={13} />, run: () => exportResult(result, "json") },
+              ]);
+            }}
+          >
+            <ArrowDownToLine size={13} /> Save
+          </button>
+        )}
         <div className="grow" />
         {p.running && <LoaderCircle size={13} className="spin muted" />}
         {p.status ?? (

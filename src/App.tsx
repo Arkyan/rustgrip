@@ -6,6 +6,7 @@ import { Workspace } from "./components/Workspace";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Toasts, toast } from "./components/Toasts";
 import { ContextMenuHost } from "./components/ContextMenu";
+import { ImportHost } from "./components/ImportDialog";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
@@ -322,6 +323,7 @@ export default function App() {
       )}
       <Toasts />
       <ContextMenuHost />
+      <ImportHost />
     </div>
   );
 }
