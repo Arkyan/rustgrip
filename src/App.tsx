@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, type ConnectInfo, type ConnectionConfig, type ScriptResult } from "./api";
+import { api, errorMessage, quoteIdent, type ConnectInfo, type ConnectionConfig, type ScriptResult } from "./api";
 import { schema } from "./schema";
 import { Sidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Toasts, toast } from "./components/Toasts";
 import { ContextMenuHost } from "./components/ContextMenu";
-import { history } from "./history";
+import { commands, history } from "./history";
+import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
 
 export interface ConsoleTab {
@@ -231,6 +232,22 @@ export default function App() {
     }
   };
 
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => commands.on("palette:open", () => setPaletteOpen(true)), []);
+  useEffect(() => {
+    // Capture phase: Ctrl+K must win over the SQL editor's own Ctrl+K chords.
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (k === "k" || k === "p")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   // Global shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -284,6 +301,25 @@ export default function App() {
         onOpenTable={openTable}
       />
       {dialog && <ConnectionDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={saved} />}
+      {paletteOpen && (
+        <CommandPalette
+          connections={connections}
+          conn={conn}
+          tabs={tabs}
+          onClose={() => setPaletteOpen(false)}
+          onOpenTable={openTable}
+          onOpenConsole={openConsole}
+          onSelectTab={setActive}
+          onConnect={connect}
+          onNewConnection={() => setDialog({ editing: null })}
+          onHistory={() => commands.emit("history:open")}
+          onCloseAll={() => closeTabs(tabsRef.current.map((t) => t.id))}
+          quote={(connId, name) => {
+            const kind = connections.find((c) => c.id === connId)?.kind;
+            return kind ? quoteIdent(kind, name) : name;
+          }}
+        />
+      )}
       <Toasts />
       <ContextMenuHost />
     </div>

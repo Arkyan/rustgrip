@@ -4,6 +4,7 @@ import {
   RefreshCw, Search, SquareTerminal, Table, TableProperties, Trash2, Unplug,
 } from "lucide-react";
 import { openMenu } from "./ContextMenu";
+import { commands } from "../history";
 import { KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
@@ -42,9 +43,14 @@ export function Sidebar(p: Props) {
           <span className="brand-mark" />
           Rustgrip
         </div>
-        <button className="icon-btn" title="New connection (Ctrl+Shift+N)" onClick={p.onNew}>
-          <Plus size={16} />
-        </button>
+        <div className="head-actions">
+          <button className="icon-btn" title="Search everything (Ctrl+K)" onClick={() => commands.emit("palette:open")}>
+            <Search size={15} />
+          </button>
+          <button className="icon-btn" title="New connection (Ctrl+Shift+N)" onClick={p.onNew}>
+            <Plus size={16} />
+          </button>
+        </div>
       </div>
       <div className="search">
         <Search size={14} />

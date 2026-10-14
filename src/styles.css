@@ -1899,3 +1899,48 @@ kbd {
 .err {
   color: var(--err);
 }
+
+/* ---------- command palette ---------- */
+.head-actions {
+  display: flex;
+  gap: 2px;
+}
+.pal-group {
+  padding: 8px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--fg-3);
+}
+.pal-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.pal-item.active {
+  background: var(--accent-bg);
+}
+.pal-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  color: var(--fg-2);
+}
+.pal-label {
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pal-detail {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
