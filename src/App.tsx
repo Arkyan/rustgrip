@@ -9,6 +9,9 @@ import { disposeModel } from "./components/SqlEditor";
 
 export interface ConsoleTab {
   id: string;
+  /** "table" = data editor for `table`; default is a SQL console. */
+  kind?: "console" | "table";
+  table?: string;
   connId: string | null;
   namespace: string | null;
   title: string;
@@ -106,6 +109,17 @@ export default function App() {
     [connections, conn, connect],
   );
 
+  const openTable = useCallback(
+    (connId: string, namespace: string, table: string) => {
+      const existing = tabsRef.current.find((t) => t.kind === "table" && t.connId === connId && t.namespace === namespace && t.table === table);
+      if (existing) return setActive(existing.id);
+      const tab: ConsoleTab = { id: newId(), kind: "table", connId, namespace, table, title: table, sql: "" };
+      setTabs((t) => [...t, tab]);
+      setActive(tab.id);
+    },
+    [],
+  );
+
   const closeConsole = useCallback((id: string) => {
     disposeModel(id);
     setTabs((t) => {
@@ -188,6 +202,7 @@ export default function App() {
         onEdit={(c) => setDialog({ editing: c })}
         onDelete={remove}
         onOpenConsole={openConsole}
+        onOpenTable={openTable}
       />
       <Workspace
         tabs={tabs}
@@ -201,6 +216,7 @@ export default function App() {
         onUpdate={updateTab}
         onRun={run}
         onNewConnection={() => setDialog({ editing: null })}
+        onConnect={connect}
       />
       {dialog && <ConnectionDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={saved} />}
       <Toasts />

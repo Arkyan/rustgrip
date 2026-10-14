@@ -66,6 +66,26 @@ export interface ScriptResult {
   elapsedMs: number;
 }
 
+export interface TableQuery {
+  namespace: string;
+  table: string;
+  filter: string | null;
+  orderBy: { column: string; desc: boolean } | null;
+  limit: number;
+  offset: number;
+}
+
+export interface TablePage {
+  result: StatementResult;
+  total: number | null;
+}
+
+export interface CellEdit {
+  key: { column: string; value: string | null }[];
+  column: string;
+  value: string | null;
+}
+
 export interface DockerCandidate {
   containerId: string;
   name: string;
@@ -93,6 +113,9 @@ export const api = {
     invoke<ColumnInfo[]>("list_columns", { id, namespace, table }),
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
+  fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
+  updateCells: (id: string, namespace: string, table: string, edits: CellEdit[]) =>
+    invoke<number>("update_cells", { id, namespace, table, edits }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
 };
 

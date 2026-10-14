@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use futures_util::TryStreamExt;
 use rust_decimal::Decimal;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow};
@@ -63,6 +63,45 @@ pub struct ColumnInfo {
     pub nullable: bool,
     pub primary_key: bool,
     pub default: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderBy {
+    pub column: String,
+    pub desc: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableQuery {
+    pub namespace: String,
+    pub table: String,
+    pub filter: Option<String>,
+    pub order_by: Option<OrderBy>,
+    pub limit: u64,
+    pub offset: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TablePage {
+    pub result: StatementResult,
+    pub total: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct KeyValue {
+    pub column: String,
+    pub value: Option<String>,
+}
+
+/// Sets `column = value` on the row identified by `key` (its primary key values).
+#[derive(Deserialize)]
+pub struct CellEdit {
+    pub key: Vec<KeyValue>,
+    pub column: String,
+    pub value: Option<String>,
 }
 
 enum Backend {
@@ -163,6 +202,139 @@ impl Session {
                 run_script(&mut *c, sql, pg_cell, PgQueryResult::rows_affected).await
             }
         }
+    }
+
+    /// One page of a table for the data editor. Runs on the pool, so it never
+    /// disturbs the console session. `filter` is a raw SQL WHERE condition typed by the user.
+    pub async fn fetch_table(&self, q: TableQuery) -> Result<TablePage> {
+        let target = self.qualified(&q.namespace, &q.table);
+        let filter = q.filter.as_deref().map(str::trim).filter(|f| !f.is_empty());
+        let where_sql = filter.map(|f| format!(" WHERE {f}")).unwrap_or_default();
+        let order_sql = q
+            .order_by
+            .as_ref()
+            .map(|o| format!(" ORDER BY {} {}", self.quote(&o.column), if o.desc { "DESC" } else { "ASC" }))
+            .unwrap_or_default();
+        let page_sql = format!("SELECT * FROM {target}{where_sql}{order_sql} LIMIT {} OFFSET {}", q.limit.min(MAX_ROWS as u64), q.offset);
+        let count_sql = format!("SELECT COUNT(*) FROM {target}{where_sql}");
+
+        let (page, count) = match &self.backend {
+            Backend::Sqlite { pool, .. } => (
+                run_script(pool, page_sql, sqlite_cell, SqliteQueryResult::rows_affected).await,
+                run_script(pool, count_sql, sqlite_cell, SqliteQueryResult::rows_affected).await,
+            ),
+            Backend::MySql { pool, .. } => (
+                run_script(pool, page_sql, mysql_cell, MySqlQueryResult::rows_affected).await,
+                run_script(pool, count_sql, mysql_cell, MySqlQueryResult::rows_affected).await,
+            ),
+            Backend::Postgres { pool, .. } => (
+                run_script(pool, page_sql, pg_cell, PgQueryResult::rows_affected).await,
+                run_script(pool, count_sql, pg_cell, PgQueryResult::rows_affected).await,
+            ),
+        };
+        if let Some(e) = page.error {
+            return Err(Error::msg(e));
+        }
+        let mut result = page.results.into_iter().next().unwrap_or_default();
+        if result.columns.is_empty() {
+            // Empty page: still show the headers.
+            result.columns = self
+                .columns(&q.namespace, &q.table)
+                .await?
+                .into_iter()
+                .map(|c| ColumnMeta { name: c.name, type_name: c.data_type })
+                .collect();
+        }
+        let total = count
+            .results
+            .first()
+            .and_then(|r| r.rows.first())
+            .and_then(|row| row.first())
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+        Ok(TablePage { result, total })
+    }
+
+    /// Applies cell edits in one transaction: all or nothing. Each edit must hit
+    /// exactly one row (matched on the primary key), otherwise everything is rolled back.
+    pub async fn update_cells(&self, ns: &str, table: &str, edits: Vec<CellEdit>) -> Result<u64> {
+        if edits.is_empty() {
+            return Ok(0);
+        }
+        let target = self.qualified(ns, table);
+        let is_pg = matches!(self.backend, Backend::Postgres { .. });
+        // Postgres is strictly typed: bind everything as text and cast to the column type.
+        let types: std::collections::HashMap<String, String> = if is_pg {
+            self.columns(ns, table).await?.into_iter().map(|c| (c.name, c.data_type)).collect()
+        } else {
+            Default::default()
+        };
+
+        let placeholder = |col: &str, n: &mut usize| {
+            *n += 1;
+            if is_pg {
+                let ty = types.get(col).map(String::as_str).unwrap_or("text");
+                format!("${n}::{ty}")
+            } else {
+                "?".to_owned()
+            }
+        };
+
+        let mut statements = Vec::with_capacity(edits.len());
+        for e in &edits {
+            if e.key.is_empty() {
+                return Err(Error::msg("Cannot edit a row without a primary key"));
+            }
+            let mut n = 0;
+            let set = format!("{} = {}", self.quote(&e.column), placeholder(&e.column, &mut n));
+            let conds: Vec<String> = e
+                .key
+                .iter()
+                .map(|k| format!("{} = {}", self.quote(&k.column), placeholder(&k.column, &mut n)))
+                .collect();
+            let sql = format!("UPDATE {target} SET {set} WHERE {}", conds.join(" AND "));
+            let mut binds = vec![e.value.clone()];
+            binds.extend(e.key.iter().map(|k| k.value.clone()));
+            statements.push((sql, binds));
+        }
+
+        macro_rules! apply {
+            ($pool:expr) => {{
+                let mut tx = $pool.begin().await?;
+                let mut total = 0;
+                for (sql, binds) in statements {
+                    let mut q = sqlx::query(AssertSqlSafe(sql));
+                    for b in binds {
+                        q = q.bind(b);
+                    }
+                    let affected = q.execute(&mut *tx).await?.rows_affected();
+                    if affected != 1 {
+                        tx.rollback().await?;
+                        return Err(Error::msg(format!(
+                            "An edit matched {affected} rows instead of 1 (row changed or deleted meanwhile?). Nothing was saved."
+                        )));
+                    }
+                    total += affected;
+                }
+                tx.commit().await?;
+                total
+            }};
+        }
+        Ok(match &self.backend {
+            Backend::Sqlite { pool, .. } => apply!(pool),
+            Backend::MySql { pool, .. } => apply!(pool),
+            Backend::Postgres { pool, .. } => apply!(pool),
+        })
+    }
+
+    fn quote(&self, ident: &str) -> String {
+        match self.backend {
+            Backend::MySql { .. } => quote_mysql(ident),
+            _ => quote_ansi(ident),
+        }
+    }
+
+    fn qualified(&self, ns: &str, table: &str) -> String {
+        if ns.is_empty() { self.quote(table) } else { format!("{}.{}", self.quote(ns), self.quote(table)) }
     }
 
     async fn switch_namespace(&self, ns: &str) -> Result<()> {
@@ -462,7 +634,7 @@ fn quote_ansi(ident: &str) -> String {
 mod tests {
     use super::*;
 
-    fn sqlite_cfg(path: &std::path::Path) -> ConnectionConfig {
+    pub(super) fn sqlite_cfg(path: &std::path::Path) -> ConnectionConfig {
         ConnectionConfig {
             id: "t".into(),
             name: "t".into(),
@@ -518,6 +690,61 @@ mod tests {
         assert_eq!(cols[2].data_type, "REAL");
 
         session.close().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sqlite_table_page_and_cell_edits() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = super::tests::sqlite_cfg(&dir.join("t.db"));
+        cfg.id = "e".into();
+        let s = Session::open(&cfg, None, None).await.unwrap();
+        s.execute(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, n INTEGER);
+             INSERT INTO t (name, n) VALUES ('a', 1), ('b', 2), ('c', 3);"
+                .into(),
+            None,
+        )
+        .await;
+
+        let page = |filter: Option<&str>| TableQuery {
+            namespace: "main".into(),
+            table: "t".into(),
+            filter: filter.map(Into::into),
+            order_by: Some(OrderBy { column: "id".into(), desc: true }),
+            limit: 2,
+            offset: 0,
+        };
+        let p = s.fetch_table(page(None)).await.unwrap();
+        assert_eq!(p.total, Some(3));
+        assert_eq!(p.result.rows.len(), 2);
+        assert_eq!(p.result.rows[0][1], Value::from("c"), "ordered desc");
+
+        let empty = s.fetch_table(page(Some("n > 100"))).await.unwrap();
+        assert_eq!(empty.total, Some(0));
+        assert_eq!(empty.result.columns.len(), 3, "headers even without rows");
+
+        let key = |id: &str| vec![KeyValue { column: "id".into(), value: Some(id.into()) }];
+        let edit = |id: &str, col: &str, v: Option<&str>| CellEdit { key: key(id), column: col.into(), value: v.map(Into::into) };
+        assert_eq!(s.update_cells("main", "t", vec![edit("1", "name", Some("z")), edit("2", "n", None)]).await.unwrap(), 2);
+
+        // Second edit targets a missing row: the whole batch must roll back.
+        let err = s.update_cells("main", "t", vec![edit("3", "name", Some("x")), edit("99", "name", Some("y"))]).await;
+        assert!(err.is_err());
+
+        let r = s.execute("SELECT name, n FROM t ORDER BY id".into(), None).await;
+        let rows = &r.results[0].rows;
+        assert_eq!(rows[0][0], Value::from("z"));
+        assert_eq!(rows[1][1], Value::Null);
+        assert_eq!(rows[2][0], Value::from("c"), "rolled back");
+
+        s.close().await;
         let _ = std::fs::remove_dir_all(dir);
     }
 }

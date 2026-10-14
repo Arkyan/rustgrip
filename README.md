@@ -14,6 +14,10 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Schema-aware autocompletion** (tables, columns, `alias.` → columns)
 - **Virtualized grid**: 10k rows smooth, sorting, filtering, resizable columns, keyboard navigation, TSV/CSV copy
 - Lazy-loaded schema tree (connections → schemas → tables/views → columns, PK, types)
+- **Data editor**: clicking a table opens its data (500-row pages, server-side sorting, `WHERE` filter).
+  Double-click / `Enter` / typing to edit a cell, `Ctrl+Alt+N` = NULL, `Ctrl+S` to submit.
+  Changes are applied in **one transaction** via parameterized UPDATEs on the primary key; if a row no longer matches exactly, nothing is saved.
+  Tables without a primary key are read-only.
 
 ## Development
 
@@ -29,6 +33,8 @@ Release build (installer in `src-tauri/target/release/bundle/`):
 ```bash
 npm run tauri build
 ```
+
+UI only in a browser (mocked backend, no DB needed): `npm run dev` then http://localhost:1420
 
 Backend tests:
 
@@ -57,7 +63,8 @@ src/
 ## Roadmap
 
 - [ ] Query cancellation (`KILL QUERY` / `pg_cancel_backend`)
-- [ ] Inline grid editing (UPDATE generated from the PK)
+- [ ] Insert / delete rows in the data editor
+- [ ] Edit the table structure (columns, indexes)
 - [ ] CSV / JSON / SQL export to file, import
 - [ ] Query history, favorites
 - [ ] DDL view, indexes, foreign keys, ER diagram

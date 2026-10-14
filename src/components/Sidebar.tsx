@@ -18,6 +18,7 @@ interface Props {
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
   onOpenConsole: (connId: string, namespace?: string | null, sql?: string) => void;
+  onOpenTable: (connId: string, namespace: string, table: string) => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -119,6 +120,7 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
               defaultOpen={sorted.length === 1 || ns === c.database}
               filter={filter}
               onOpenConsole={p.onOpenConsole}
+              onOpenTable={p.onOpenTable}
             />
           ))}
         </div>
@@ -135,6 +137,7 @@ function NamespaceNode(props: {
   defaultOpen: boolean;
   filter: string;
   onOpenConsole: Props["onOpenConsole"];
+  onOpenTable: Props["onOpenTable"];
 }) {
   const { c, ns, filter } = props;
   const [open, setOpen] = useState(props.defaultOpen);
@@ -180,7 +183,7 @@ function NamespaceNode(props: {
       {open && shown && (
         <div className="children">
           {shown.map((t) => (
-            <TableNode key={t.name} c={c} ns={ns} t={t} onOpenConsole={props.onOpenConsole} />
+            <TableNode key={t.name} c={c} ns={ns} t={t} onOpenConsole={props.onOpenConsole} onOpenTable={props.onOpenTable} />
           ))}
           {shown.length === 0 && <div className="row dim">No tables</div>}
         </div>
@@ -189,7 +192,13 @@ function NamespaceNode(props: {
   );
 }
 
-function TableNode({ c, ns, t, onOpenConsole }: { c: ConnectionConfig; ns: string; t: TableInfo; onOpenConsole: Props["onOpenConsole"] }) {
+function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
+  c: ConnectionConfig;
+  ns: string;
+  t: TableInfo;
+  onOpenConsole: Props["onOpenConsole"];
+  onOpenTable: Props["onOpenTable"];
+}) {
   const [open, setOpen] = useState(false);
   const [cols, setCols] = useState<ColumnInfo[] | null>(null);
 
@@ -197,7 +206,7 @@ function TableNode({ c, ns, t, onOpenConsole }: { c: ConnectionConfig; ns: strin
     if (open && !cols) schema.columns(c.id, ns, t.name).then(setCols, (e) => toast.error(errorMessage(e)));
   }, [open, cols, c.id, ns, t.name]);
 
-  const preview = () => {
+  const query = () => {
     // Warm the column cache so autocompletion knows this table right away.
     schema.columns(c.id, ns, t.name).catch(() => {});
     onOpenConsole(c.id, ns, `SELECT *\nFROM ${quoteIdent(c.kind, t.name)}\nLIMIT 500;`);
@@ -205,10 +214,24 @@ function TableNode({ c, ns, t, onOpenConsole }: { c: ConnectionConfig; ns: strin
 
   return (
     <div className="node">
-      <div className="row" onClick={() => setOpen(!open)} onDoubleClick={preview} title="Double-click to open data">
-        <Chevron open={open} />
+      <div className="row" onClick={() => onOpenTable(c.id, ns, t.name)} title="Open data">
+        <span
+          className="chev-hit"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen(!open);
+          }}
+          title="Columns"
+        >
+          <Chevron open={open} />
+        </span>
         {t.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />}
         <span className="label">{t.name}</span>
+        <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" title="Query in console" onClick={query}>
+            <SquareTerminal size={13} />
+          </button>
+        </span>
       </div>
       {open && (
         <div className="children">

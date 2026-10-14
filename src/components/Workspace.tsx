@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Database, LoaderCircle, Play, Plus, SquareTerminal, X, ListVideo } from "lucide-react";
+import { Database, LoaderCircle, Play, Plus, SquareTerminal, Table, X, ListVideo } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import { ResultsPanel } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
+import { TableView } from "./TableView";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -19,6 +20,7 @@ interface Props {
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
   onNewConnection: () => void;
+  onConnect: (id: string) => Promise<unknown>;
 }
 
 export function Workspace(p: Props) {
@@ -73,7 +75,7 @@ export function Workspace(p: Props) {
               onAuxClick={(e) => e.button === 1 && p.onClose(t.id)}
               style={{ "--tab-color": c?.color || "var(--accent)" } as React.CSSProperties}
             >
-              {c ? <KindIcon kind={c.kind} size={15} /> : <SquareTerminal size={14} />}
+              {t.kind === "table" ? <Table size={14} className="ic-table" /> : c ? <KindIcon kind={c.kind} size={15} /> : <SquareTerminal size={14} />}
               <span className="tab-title">{t.title}</span>
               {p.runs[t.id]?.running && <LoaderCircle size={12} className="spin" />}
               <button
@@ -95,6 +97,15 @@ export function Workspace(p: Props) {
 
       {!tab ? (
         <Welcome hasConnections={p.connections.length > 0} onNewConsole={p.onNewConsole} onNewConnection={p.onNewConnection} />
+      ) : tab.kind === "table" && tab.connId && tab.table ? (
+        <TableView
+          key={tab.id}
+          connId={tab.connId}
+          namespace={tab.namespace ?? ""}
+          table={tab.table}
+          connected={state?.status === "connected"}
+          onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+        />
       ) : (
         <>
           <div className="toolbar">
