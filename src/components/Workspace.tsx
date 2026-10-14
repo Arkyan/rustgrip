@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Database, LoaderCircle, Play, Plus, SquareTerminal, Table, X, ListVideo } from "lucide-react";
+import { ArrowRightToLine, Copy, Database, LoaderCircle, Play, Plus, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -7,6 +7,7 @@ import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import { ResultsPanel } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
 import { TableView } from "./TableView";
+import { openMenu } from "./ContextMenu";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -16,6 +17,8 @@ interface Props {
   runs: Record<string, RunState>;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  onCloseMany: (ids: string[]) => void;
+  onDuplicate: (id: string) => void;
   onNewConsole: () => void;
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
@@ -74,6 +77,27 @@ export function Workspace(p: Props) {
               className={`tab ${t.id === p.active ? "active" : ""}`}
               onClick={() => p.onSelect(t.id)}
               onAuxClick={(e) => e.button === 1 && p.onClose(t.id)}
+              onContextMenu={(e) => {
+                const i = p.tabs.findIndex((x) => x.id === t.id);
+                const others = p.tabs.filter((x) => x.id !== t.id).map((x) => x.id);
+                const right = p.tabs.slice(i + 1).map((x) => x.id);
+                openMenu(e, [
+                  { label: "Close", hint: "Ctrl+W", icon: <X size={13} />, run: () => p.onClose(t.id) },
+                  { label: "Close others", icon: <XCircle size={13} />, disabled: !others.length, run: () => p.onCloseMany(others) },
+                  { label: "Close tabs to the right", icon: <ArrowRightToLine size={13} />, disabled: !right.length, run: () => p.onCloseMany(right) },
+                  { label: "Close all", icon: <XCircle size={13} />, danger: true, run: () => p.onCloseMany(p.tabs.map((x) => x.id)) },
+                  "-",
+                  { label: "Duplicate", icon: <Copy size={13} />, run: () => p.onDuplicate(t.id) },
+                  t.kind === "table" && {
+                    label: t.view === "structure" ? "Show data" : "Show structure",
+                    icon: t.view === "structure" ? <Table size={13} /> : <TableProperties size={13} />,
+                    run: () => {
+                      p.onSelect(t.id);
+                      p.onUpdate(t.id, { view: t.view === "structure" ? "data" : "structure" });
+                    },
+                  },
+                ]);
+              }}
               style={{ "--tab-color": c?.color || "var(--accent)" } as React.CSSProperties}
             >
               {t.kind === "table" ? <Table size={14} className="ic-table" /> : c ? <KindIcon kind={c.kind} size={15} /> : <SquareTerminal size={14} />}

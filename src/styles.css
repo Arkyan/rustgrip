@@ -1716,3 +1716,46 @@ kbd {
   background: var(--blue);
   color: var(--bg);
 }
+
+/* ---------- shared context menu ---------- */
+.ctx-menu {
+  min-width: 230px;
+  max-width: 360px;
+  user-select: none;
+}
+.ctx-item {
+  justify-content: flex-start;
+  gap: 9px;
+}
+.ctx-item:hover {
+  background: transparent;
+}
+.ctx-item.active:not(:disabled) {
+  background: var(--accent-bg);
+}
+.ctx-item.danger.active:not(:disabled) {
+  background: #f8717122;
+}
+.ctx-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ctx-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--fg-3);
+}
+.ctx-item.active .ctx-icon {
+  color: var(--accent-2);
+}
+.ctx-item.danger .ctx-icon {
+  color: var(--err);
+}
+.ctx-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

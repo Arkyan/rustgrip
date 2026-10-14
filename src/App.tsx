@@ -5,6 +5,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Toasts, toast } from "./components/Toasts";
+import { ContextMenuHost } from "./components/ContextMenu";
 import { disposeModel } from "./components/SqlEditor";
 
 export interface ConsoleTab {
@@ -96,7 +97,7 @@ export default function App() {
   const openConsole = useCallback(
     (connId: string | null, namespace: string | null = null, sql = "") => {
       const c = connections.find((x) => x.id === connId);
-      const sameConn = tabsRef.current.filter((t) => t.connId === connId).length;
+      const sameConn = tabsRef.current.filter((t) => t.connId === connId && t.kind !== "table").length;
       const tab: ConsoleTab = {
         id: newId(),
         connId,
@@ -126,14 +127,36 @@ export default function App() {
     [],
   );
 
-  const closeConsole = useCallback((id: string) => {
-    disposeModel(id);
+  /** Closes several tabs at once; the active tab moves to the nearest survivor. */
+  const closeTabs = useCallback((ids: string[]) => {
+    if (!ids.length) return;
+    const gone = new Set(ids);
+    ids.forEach(disposeModel);
     setTabs((t) => {
-      const idx = t.findIndex((x) => x.id === id);
-      const next = t.filter((x) => x.id !== id);
-      setActive((a) => (a === id ? (next[Math.min(idx, next.length - 1)]?.id ?? null) : a));
+      const next = t.filter((x) => !gone.has(x.id));
+      setActive((a) => {
+        if (!a || !gone.has(a)) return a;
+        const idx = t.findIndex((x) => x.id === a);
+        // Prefer the closest remaining tab to the right, then to the left.
+        const after = t.slice(idx + 1).find((x) => !gone.has(x.id));
+        const before = t.slice(0, idx).reverse().find((x) => !gone.has(x.id));
+        return (after ?? before)?.id ?? null;
+      });
       return next;
     });
+  }, []);
+
+  const closeConsole = useCallback((id: string) => closeTabs([id]), [closeTabs]);
+
+  const duplicateTab = useCallback((id: string) => {
+    const src = tabsRef.current.find((t) => t.id === id);
+    if (!src) return;
+    const copy: ConsoleTab = { ...src, id: newId(), title: src.kind === "table" ? src.title : `${src.title} (copy)` };
+    setTabs((t) => {
+      const i = t.findIndex((x) => x.id === id);
+      return [...t.slice(0, i + 1), copy, ...t.slice(i + 1)];
+    });
+    setActive(copy.id);
   }, []);
 
   const updateTab = useCallback((id: string, patch: Partial<ConsoleTab>) => {
@@ -218,6 +241,8 @@ export default function App() {
         runs={runs}
         onSelect={setActive}
         onClose={closeConsole}
+        onCloseMany={closeTabs}
+        onDuplicate={duplicateTab}
         onNewConsole={() => openConsole(connections[0]?.id ?? null)}
         onUpdate={updateTab}
         onRun={run}
@@ -227,6 +252,7 @@ export default function App() {
       />
       {dialog && <ConnectionDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={saved} />}
       <Toasts />
+      <ContextMenuHost />
     </div>
   );
 }

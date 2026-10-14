@@ -47,7 +47,7 @@ export function WhereInput({ connId, kind, namespace, table, value, onChange, on
       scrollBeyondLastColumn: 0,
       scrollBeyondLastLine: false,
       wordWrap: "off",
-      contextmenu: false,
+      contextmenu: true,
       fixedOverflowWidgets: true,
       wordBasedSuggestions: "off",
       quickSuggestions: { other: true, comments: false, strings: false },

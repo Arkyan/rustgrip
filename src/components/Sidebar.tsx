@@ -1,13 +1,20 @@
 import { useEffect, useState } from "react";
 import {
-  ChevronDown, ChevronRight, Database, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
+  ChevronDown, ChevronRight, ClipboardCopy, Database, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
   RefreshCw, Search, SquareTerminal, Table, TableProperties, Trash2, Unplug,
 } from "lucide-react";
+import { openMenu } from "./ContextMenu";
 import { KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
 import { toast } from "./Toasts";
 import { KindIcon } from "./KindIcon";
+
+const copyText = (text: string, what: string) =>
+  navigator.clipboard.writeText(text).then(
+    () => toast.success(`Copied ${what}`),
+    () => toast.error("Clipboard unavailable"),
+  );
 
 interface Props {
   connections: ConnectionConfig[];
@@ -43,7 +50,12 @@ export function Sidebar(p: Props) {
         <Search size={14} />
         <input placeholder="Filter connections & tables" value={filter} onChange={(e) => setFilter(e.target.value)} />
       </div>
-      <div className="tree">
+      <div
+        className="tree"
+        onContextMenu={(e) =>
+          e.target === e.currentTarget && openMenu(e, [{ label: "New connection", hint: "Ctrl+Shift+N", icon: <Plus size={13} />, run: p.onNew }])
+        }
+      >
         {visible.map((c) => (
           <ConnectionNode key={c.id} c={c} state={p.conn[c.id]} filter={f} {...p} />
         ))}
@@ -76,7 +88,34 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
 
   return (
     <div className="node">
-      <div className="row row-conn" onClick={toggle} onDoubleClick={() => p.onOpenConsole(c.id)}>
+      <div
+        className="row row-conn"
+        onClick={toggle}
+        onDoubleClick={() => p.onOpenConsole(c.id)}
+        onContextMenu={(e) =>
+          openMenu(e, [
+            { label: "New console", icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(c.id) },
+            "-",
+            status === "connected"
+              ? { label: "Disconnect", icon: <Unplug size={13} />, run: () => p.onDisconnect(c.id) }
+              : { label: "Connect", icon: <Plug size={13} />, run: () => p.onConnect(c.id) },
+            status === "connected" && {
+              label: "Refresh schema",
+              icon: <RefreshCw size={13} />,
+              run: async () => {
+                schema.clear(c.id);
+                await p.onDisconnect(c.id);
+                await p.onConnect(c.id);
+              },
+            },
+            "-",
+            { label: "Edit connection", icon: <Pencil size={13} />, run: () => p.onEdit(c) },
+            { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(c.name, "connection name") },
+            "-",
+            { label: "Delete connection", icon: <Trash2 size={13} />, danger: true, run: () => p.onDelete(c) },
+          ])
+        }
+      >
         <Chevron open={open} />
         <span className="conn-color" style={{ background: c.color || "var(--accent)" }} />
         <KindIcon kind={c.kind} />
@@ -165,7 +204,24 @@ function NamespaceNode(props: {
 
   return (
     <div className="node">
-      <div className={`row ${props.system ? "dim" : ""}`} onClick={() => setOpen(!open)}>
+      <div
+        className={`row ${props.system ? "dim" : ""}`}
+        onClick={() => setOpen(!open)}
+        onContextMenu={(e) =>
+          openMenu(e, [
+            { label: "New console here", icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
+            {
+              label: "Refresh",
+              icon: <RefreshCw size={13} />,
+              run: () => {
+                setOpen(true);
+                load(true);
+              },
+            },
+            { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(ns, "schema name") },
+          ])
+        }
+      >
         <Chevron open={open} />
         <FolderTree size={14} className="muted" />
         <span className="label">{ns}</span>
@@ -223,7 +279,30 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
 
   return (
     <div className="node">
-      <div className="row" onClick={() => onOpenTable(c.id, ns, t.name)} title="Open data">
+      <div
+        className="row"
+        onClick={() => onOpenTable(c.id, ns, t.name)}
+        title="Open data"
+        onContextMenu={(e) =>
+          openMenu(e, [
+            { label: "Open data", icon: <Table size={13} />, run: () => onOpenTable(c.id, ns, t.name) },
+            { label: "Edit structure", icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, t.name, "structure") },
+            { label: "Query in console", icon: <SquareTerminal size={13} />, run: query },
+            "-",
+            { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(t.name, "table name") },
+            { label: "Copy SELECT", icon: <ClipboardCopy size={13} />, run: () => copyText(`SELECT * FROM ${quoteIdent(c.kind, t.name)}`, "query") },
+            "-",
+            {
+              label: "Refresh columns",
+              icon: <RefreshCw size={13} />,
+              run: () => {
+                schema.invalidate(c.id, ns, t.name);
+                setOpen(true);
+              },
+            },
+          ])
+        }
+      >
         <span
           className="chev-hit"
           onClick={(e) => {
@@ -254,6 +333,12 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
               className="row row-col"
               title={col.default ? `default ${col.default}` : undefined}
               onDoubleClick={() => onOpenTable(c.id, ns, t.name, "structure")}
+              onContextMenu={(e) =>
+                openMenu(e, [
+                  { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(col.name, "column name") },
+                  { label: "Edit structure", icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, t.name, "structure") },
+                ])
+              }
             >
               <span className="chev-space" />
               {col.primaryKey ? <KeyRound size={12} className="ic-key" /> : <span className="col-dot" />}
