@@ -159,8 +159,17 @@ enum Backend {
     Postgres { pool: PgPool, console: Mutex<PgConnection> },
 }
 
+/// How to interrupt the console connection from elsewhere.
+enum ConsoleHandle {
+    /// Raw `sqlite3*` of the console connection (`sqlite3_interrupt` is thread-safe).
+    Sqlite(usize),
+    MySql(u64),
+    Postgres(i32),
+}
+
 pub struct Session {
     backend: Backend,
+    console_handle: ConsoleHandle,
     pub version: String,
     current_ns: Mutex<Option<String>>,
     // Kept alive for as long as the session; dropping it closes the tunnel.
@@ -180,7 +189,7 @@ impl Session {
         let database = cfg.database.as_deref().filter(|d| !d.is_empty());
         let timeout = Duration::from_secs(15);
 
-        let backend = match cfg.kind {
+        let (backend, console_handle) = match cfg.kind {
             DbKind::Sqlite => {
                 let path = cfg
                     .file_path
@@ -190,8 +199,9 @@ impl Session {
                 let opts = SqliteConnectOptions::new().filename(path).create_if_missing(true);
                 let pool =
                     SqlitePoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
-                let console = pool.acquire().await?.detach();
-                Backend::Sqlite { pool, console: Mutex::new(console) }
+                let mut console = pool.acquire().await?.detach();
+                let raw = console.lock_handle().await?.as_raw_handle().as_ptr() as usize;
+                (Backend::Sqlite { pool, console: Mutex::new(console) }, ConsoleHandle::Sqlite(raw))
             }
             DbKind::Mysql | DbKind::Mariadb => {
                 let mut opts = MySqlConnectOptions::new().host(&host).port(port).username(&cfg.user).password(password);
@@ -200,8 +210,9 @@ impl Session {
                 }
                 let pool =
                     MySqlPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
-                let console = pool.acquire().await?.detach();
-                Backend::MySql { pool, console: Mutex::new(console) }
+                let mut console = pool.acquire().await?.detach();
+                let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()").fetch_one(&mut console).await?;
+                (Backend::MySql { pool, console: Mutex::new(console) }, ConsoleHandle::MySql(id))
             }
             DbKind::Postgres => {
                 let opts = PgConnectOptions::new()
@@ -212,12 +223,14 @@ impl Session {
                     .database(database.unwrap_or("postgres"))
                     .application_name("Rustgrip");
                 let pool = PgPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
-                let console = pool.acquire().await?.detach();
-                Backend::Postgres { pool, console: Mutex::new(console) }
+                let mut console = pool.acquire().await?.detach();
+                let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut console).await?;
+                (Backend::Postgres { pool, console: Mutex::new(console) }, ConsoleHandle::Postgres(pid))
             }
         };
 
-        let mut session = Session { backend, version: String::new(), current_ns: Mutex::new(None), _tunnel: tunnel };
+        let mut session =
+            Session { backend, console_handle, version: String::new(), current_ns: Mutex::new(None), _tunnel: tunnel };
         let version_sql = match cfg.kind {
             DbKind::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbKind::Mysql | DbKind::Mariadb => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
@@ -231,6 +244,26 @@ impl Session {
             _ => None,
         });
         Ok(session)
+    }
+
+    /// Interrupts whatever runs on the console connection. Goes through another
+    /// connection (or `sqlite3_interrupt`), since the console one is busy.
+    pub async fn cancel(&self) -> Result<()> {
+        match (&self.backend, &self.console_handle) {
+            (Backend::Sqlite { .. }, ConsoleHandle::Sqlite(raw)) => {
+                // SAFETY: the pointer belongs to the console connection, which lives as long as
+                // `self`; sqlite3_interrupt may be called from any thread while it is open.
+                unsafe { libsqlite3_sys::sqlite3_interrupt(*raw as *mut libsqlite3_sys::sqlite3) };
+            }
+            (Backend::MySql { pool, .. }, ConsoleHandle::MySql(id)) => {
+                pool.execute(sqlx::raw_sql(AssertSqlSafe(format!("KILL QUERY {id}")))).await?;
+            }
+            (Backend::Postgres { pool, .. }, ConsoleHandle::Postgres(pid)) => {
+                sqlx::query("SELECT pg_cancel_backend($1)").bind(*pid).execute(pool).await?;
+            }
+            _ => unreachable!("console handle always matches the backend"),
+        }
+        Ok(())
     }
 
     /// Runs a (possibly multi-statement) script on the console connection.
@@ -954,6 +987,26 @@ mod tests {
         );
         assert_eq!(sel.rows[1][2], Value::Null);
         assert_eq!(r.results[3].rows[0][0], Value::from("9007199254740993"), "unsafe JS ints become strings");
+
+        // A never-ending query is interrupted by cancel() from another task.
+        let session = std::sync::Arc::new(session);
+        let runner = {
+            let s = session.clone();
+            tokio::spawn(async move {
+                s.execute(
+                    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c".into(),
+                    None,
+                )
+                .await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        session.cancel().await.unwrap();
+        let cancelled =
+            tokio::time::timeout(std::time::Duration::from_secs(5), runner).await.expect("cancel works").unwrap();
+        assert!(cancelled.error.unwrap().to_lowercase().contains("interrupt"));
+        // The console stays usable afterwards.
+        assert!(session.execute("SELECT 1".into(), None).await.error.is_none());
 
         let err = session.execute("SELECT 1; SELECT * FROM nope;".into(), None).await;
         assert_eq!(err.results.len(), 1, "results before the failing statement are kept");

@@ -40,6 +40,8 @@ sqlx = { version = "0.9", default-features = false, features = [
 russh = { version = "0.64", default-features = false, features = ["ring", "rsa", "flate2"] }
 bollard = "0.21"
 keyring = "4"
+# Same copy sqlx links (bundled); used for sqlite3_interrupt to cancel queries.
+libsqlite3-sys = "0.37"
 
 [profile.release]
 lto = true

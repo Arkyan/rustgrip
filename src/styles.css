@@ -1759,3 +1759,31 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- running query ---------- */
+.btn-stop {
+  color: var(--err);
+  border-color: #f8717150;
+  background: #f8717114;
+}
+.btn-stop:hover:not(:disabled) {
+  background: #f8717126 !important;
+}
+.elapsed {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  opacity: 0.8;
+  min-width: 42px;
+}
+.info-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  color: var(--fg-2);
+  flex-shrink: 0;
+}

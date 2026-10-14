@@ -4185,6 +4185,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "keyring",
+ "libsqlite3-sys",
  "russh",
  "rust_decimal",
  "serde",

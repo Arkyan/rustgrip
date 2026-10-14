@@ -49,6 +49,8 @@ const fkLogsUsers = {
   onDelete: "CASCADE",
 };
 
+let cancelSlow: (() => void) | null = null;
+
 const connection = { id: "demo", name: "Demo SQLite", kind: "sqlite", host: "", port: 0, user: "", filePath: "demo.db", color: "#F97316" };
 
 /** Understands the `"col" = value` filters produced by relation navigation. */
@@ -103,7 +105,24 @@ const handlers: Record<string, (a: any) => unknown> = {
     }
     return changes.updates.length + changes.deletes.length + changes.inserts.length;
   },
-  execute: () => ({
+  cancel_query: () => {
+    cancelSlow?.();
+  },
+  // Any script containing SLEEP runs until it's cancelled (or 30 s), to try the Stop button.
+  execute: async ({ sql }) => {
+    if (/sleep/i.test(sql)) {
+      const cancelled = await new Promise<boolean>((resolve) => {
+        const t = setTimeout(() => resolve(false), 30000);
+        cancelSlow = () => {
+          clearTimeout(t);
+          resolve(true);
+        };
+      });
+      if (cancelled) return { results: [], error: "Query execution was interrupted", elapsedMs: 0 };
+    }
+    return handlers.executeResult(null);
+  },
+  executeResult: () => ({
     results: [{ columns: tables.users.columns, rows: tables.users.rows.slice(0, 50), rowsAffected: 0, truncated: false, elapsedMs: 0.8 }],
     error: null,
     elapsedMs: 0.8,

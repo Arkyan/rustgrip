@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CircleAlert, CircleCheck, LoaderCircle, Table } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleStop, LoaderCircle, Table } from "lucide-react";
 import type { RunState } from "../App";
 import { ResultGrid } from "./ResultGrid";
 
@@ -37,11 +37,18 @@ export function ResultsPanel({ run }: { run?: RunState }) {
           ))}
         </div>
       )}
-      {result.error && (
-        <div className="error-banner">
-          <CircleAlert size={15} />
-          <pre>{result.error}</pre>
+      {result.error && run?.cancelled ? (
+        <div className="info-banner">
+          <CircleStop size={15} /> Query cancelled
+          {sets.length > 0 && ` · ${sets.length} statement${sets.length > 1 ? "s" : ""} finished before`}
         </div>
+      ) : (
+        result.error && (
+          <div className="error-banner">
+            <CircleAlert size={15} />
+            <pre>{result.error}</pre>
+          </div>
+        )
       )}
       {current && current.columns.length > 0 && <ResultGrid key={idx} result={current} running={run?.running ?? false} />}
       {current && current.columns.length === 0 && !result.error && (

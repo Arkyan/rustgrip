@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Database, LoaderCircle, Play, Plus, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
+import { ArrowRightToLine, Copy, Database, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -22,6 +22,7 @@ interface Props {
   onNewConsole: () => void;
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
+  onCancel: (tabId: string) => void;
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure", filter?: string) => void;
@@ -42,6 +43,19 @@ export function Workspace(p: Props) {
       schema.tables(tab.connId, tab.namespace).catch(() => {});
     }
   }, [tab?.connId, tab?.namespace, state?.status]);
+
+  // Ctrl+F2 stops the running query (DataGrip's shortcut).
+  useEffect(() => {
+    if (!tab || !run?.running) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "F2") {
+        e.preventDefault();
+        p.onCancel(tab.id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tab, run?.running, p]);
 
   const startDrag = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -139,9 +153,16 @@ export function Workspace(p: Props) {
       ) : (
         <>
           <div className="toolbar">
-            <button className="btn btn-run" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runCurrent()} title="Run statement at cursor (Ctrl+Enter)">
-              <Play size={14} fill="currentColor" /> Run
-            </button>
+            {run?.running ? (
+              <button className="btn btn-stop" onClick={() => p.onCancel(tab.id)} disabled={run.cancelled} title="Stop the running query (Ctrl+F2)">
+                <Square size={12} fill="currentColor" /> {run.cancelled ? "Stopping…" : "Stop"}
+                <Elapsed since={run.startedAt} />
+              </button>
+            ) : (
+              <button className="btn btn-run" disabled={!tab.connId} onClick={() => editor.current?.runCurrent()} title="Run statement at cursor (Ctrl+Enter)">
+                <Play size={14} fill="currentColor" /> Run
+              </button>
+            )}
             <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title="Run whole script (Ctrl+Shift+Enter)">
               <ListVideo size={14} /> Run all
             </button>
@@ -198,6 +219,18 @@ export function Workspace(p: Props) {
       )}
     </main>
   );
+}
+
+/** Live "12.3 s" counter while a query runs. */
+function Elapsed({ since }: { since?: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(t);
+  }, []);
+  if (!since) return null;
+  const s = (now - since) / 1000;
+  return <span className="elapsed">{s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
 }
 
 function readSplit() {

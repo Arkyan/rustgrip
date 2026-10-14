@@ -153,6 +153,7 @@ export const api = {
   listTables: (id: string, namespace: string) => invoke<TableInfo[]>("list_tables", { id, namespace }),
   listColumns: (id: string, namespace: string, table: string) =>
     invoke<ColumnInfo[]>("list_columns", { id, namespace, table }),
+  cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),

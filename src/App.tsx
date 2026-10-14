@@ -31,6 +31,9 @@ export interface ConnState {
 export interface RunState {
   running: boolean;
   result?: ScriptResult;
+  startedAt?: number;
+  /** The user pressed Stop: the resulting error is a cancellation, not a failure. */
+  cancelled?: boolean;
 }
 
 const STORAGE_KEY = "rustgrip.consoles.v1";
@@ -170,10 +173,10 @@ export default function App() {
       if (conn[tab.connId]?.status !== "connected") {
         if (!(await connect(tab.connId))) return;
       }
-      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true } }));
+      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt: Date.now() } }));
       try {
         const result = await api.execute(tab.connId, sql, tab.namespace);
-        setRuns((r) => ({ ...r, [tabId]: { running: false, result } }));
+        setRuns((r) => ({ ...r, [tabId]: { running: false, result, cancelled: r[tabId]?.cancelled } }));
         // DDL may have changed the schema: drop the cache so the tree reloads.
         if (/^\s*(create|alter|drop|rename)\b/im.test(sql)) schema.clear(tab.connId);
       } catch (e) {
@@ -182,6 +185,17 @@ export default function App() {
     },
     [conn, connect],
   );
+
+  const cancel = useCallback(async (tabId: string) => {
+    const tab = tabsRef.current.find((t) => t.id === tabId);
+    if (!tab?.connId) return;
+    setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], cancelled: true } }));
+    try {
+      await api.cancelQuery(tab.connId);
+    } catch (e) {
+      toast.error(`Couldn't cancel: ${errorMessage(e)}`);
+    }
+  }, []);
 
   const saved = async (c: ConnectionConfig) => {
     setConnections((list) => (list.some((x) => x.id === c.id) ? list.map((x) => (x.id === c.id ? c : x)) : [...list, c]));
@@ -246,6 +260,7 @@ export default function App() {
         onNewConsole={() => openConsole(connections[0]?.id ?? null)}
         onUpdate={updateTab}
         onRun={run}
+        onCancel={cancel}
         onNewConnection={() => setDialog({ editing: null })}
         onConnect={connect}
         onOpenTable={openTable}

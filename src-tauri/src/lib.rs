@@ -170,6 +170,11 @@ async fn run_ddl(state: State<'_, AppState>, id: String, statements: Vec<String>
 }
 
 #[tauri::command]
+async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.session(&id).await?.cancel().await
+}
+
+#[tauri::command]
 async fn docker_discover() -> Result<Vec<docker::DockerCandidate>> {
     docker::discover().await
 }
@@ -196,6 +201,7 @@ pub fn run() {
             list_tables,
             list_columns,
             execute,
+            cancel_query,
             fetch_table,
             apply_changes,
             run_ddl,
