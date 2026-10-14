@@ -85,9 +85,7 @@ pub async fn open(
             let path = expand_home(path);
             let key = load_secret_key(&path, secret.filter(|s| !s.is_empty()))?;
             let hash = session.best_supported_rsa_hash().await?.flatten();
-            session
-                .authenticate_publickey(&ssh.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-                .await?
+            session.authenticate_publickey(&ssh.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?
         }
     };
     if !auth.success() {
@@ -105,7 +103,12 @@ pub async fn open(
             let remote_host = remote_host.clone();
             tokio::spawn(async move {
                 let channel = match session
-                    .channel_open_direct_tcpip(remote_host, remote_port as u32, peer.ip().to_string(), peer.port() as u32)
+                    .channel_open_direct_tcpip(
+                        remote_host,
+                        remote_port as u32,
+                        peer.ip().to_string(),
+                        peer.port() as u32,
+                    )
                     .await
                 {
                     Ok(c) => c,
@@ -124,10 +127,10 @@ pub async fn open(
 }
 
 fn expand_home(path: &str) -> std::path::PathBuf {
-    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-            return std::path::PathBuf::from(home).join(rest);
-        }
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
+        && let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    {
+        return std::path::PathBuf::from(home).join(rest);
     }
     path.into()
 }

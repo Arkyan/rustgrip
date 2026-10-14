@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow,
+};
 use sqlx::{AssertSqlSafe, Column, Database, Either, Executor, Row, TypeInfo};
 use tokio::sync::Mutex;
 
@@ -145,9 +147,14 @@ impl Session {
 
         let backend = match cfg.kind {
             DbKind::Sqlite => {
-                let path = cfg.file_path.as_deref().filter(|p| !p.is_empty()).ok_or_else(|| Error::msg("No SQLite file selected"))?;
+                let path = cfg
+                    .file_path
+                    .as_deref()
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| Error::msg("No SQLite file selected"))?;
                 let opts = SqliteConnectOptions::new().filename(path).create_if_missing(true);
-                let pool = SqlitePoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
+                let pool =
+                    SqlitePoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let console = pool.acquire().await?.detach();
                 Backend::Sqlite { pool, console: Mutex::new(console) }
             }
@@ -156,7 +163,8 @@ impl Session {
                 if let Some(db) = database {
                     opts = opts.database(db);
                 }
-                let pool = MySqlPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
+                let pool =
+                    MySqlPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let console = pool.acquire().await?.detach();
                 Backend::MySql { pool, console: Mutex::new(console) }
             }
@@ -180,7 +188,8 @@ impl Session {
             DbKind::Mysql | DbKind::Mariadb => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
             DbKind::Postgres => "SELECT version()",
         };
-        session.version = session.meta_strings(version_sql, &[]).await?.into_iter().flatten().flatten().next().unwrap_or_default();
+        session.version =
+            session.meta_strings(version_sql, &[]).await?.into_iter().flatten().flatten().next().unwrap_or_default();
         *session.current_ns.lock().await = database.map(str::to_owned).or(match cfg.kind {
             DbKind::Sqlite => Some("main".into()),
             DbKind::Postgres => Some("public".into()),
@@ -227,7 +236,11 @@ impl Session {
             .as_ref()
             .map(|o| format!(" ORDER BY {} {}", self.quote(&o.column), if o.desc { "DESC" } else { "ASC" }))
             .unwrap_or_default();
-        let page_sql = format!("SELECT * FROM {target}{where_sql}{order_sql} LIMIT {} OFFSET {}", q.limit.min(MAX_ROWS as u64), q.offset);
+        let page_sql = format!(
+            "SELECT * FROM {target}{where_sql}{order_sql} LIMIT {} OFFSET {}",
+            q.limit.min(MAX_ROWS as u64),
+            q.offset
+        );
         let count_sql = format!("SELECT COUNT(*) FROM {target}{where_sql}");
 
         let (page, count) = match &self.backend {
@@ -355,7 +368,11 @@ impl Session {
         for row in &inserts {
             // Columns left out get their DEFAULT (auto-increment ids, timestamps...).
             let sql = if row.is_empty() {
-                if is_mysql { format!("INSERT INTO {target} () VALUES ()") } else { format!("INSERT INTO {target} DEFAULT VALUES") }
+                if is_mysql {
+                    format!("INSERT INTO {target} () VALUES ()")
+                } else {
+                    format!("INSERT INTO {target} DEFAULT VALUES")
+                }
             } else {
                 let mut n = 0;
                 let cols: Vec<String> = row.iter().map(|v| self.quote(&v.column)).collect();
@@ -621,10 +638,10 @@ fn float(v: f64) -> Value {
 }
 
 fn blob(b: Vec<u8>) -> Value {
-    if let Ok(s) = std::str::from_utf8(&b) {
-        if !s.chars().any(|c| c.is_control() && !c.is_whitespace()) {
-            return Value::String(s.to_owned());
-        }
+    if let Ok(s) = std::str::from_utf8(&b)
+        && !s.chars().any(|c| c.is_control() && !c.is_whitespace())
+    {
+        return Value::String(s.to_owned());
     }
     let hex: String = b.iter().take(32).map(|x| format!("{x:02X}")).collect();
     let more = if b.len() > 32 { "…" } else { "" };
@@ -747,7 +764,10 @@ mod tests {
         assert_eq!(r.results[1].rows_affected, 2);
         let sel = &r.results[2];
         assert_eq!(sel.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "name", "score", "avatar"]);
-        assert_eq!(sel.rows[0], vec![Value::from(1), Value::from("ada"), Value::from(9.5), Value::from("0x00FF (2 bytes)")]);
+        assert_eq!(
+            sel.rows[0],
+            vec![Value::from(1), Value::from("ada"), Value::from(9.5), Value::from("0x00FF (2 bytes)")]
+        );
         assert_eq!(sel.rows[1][2], Value::Null);
         assert_eq!(r.results[3].rows[0][0], Value::from("9007199254740993"), "unsafe JS ints become strings");
 
@@ -806,12 +826,23 @@ mod edit_tests {
         assert_eq!(empty.result.columns.len(), 3, "headers even without rows");
 
         let key = |id: &str| vec![KeyValue { column: "id".into(), value: Some(id.into()) }];
-        let edit = |id: &str, col: &str, v: Option<&str>| CellEdit { key: key(id), column: col.into(), value: v.map(Into::into) };
+        let edit = |id: &str, col: &str, v: Option<&str>| CellEdit {
+            key: key(id),
+            column: col.into(),
+            value: v.map(Into::into),
+        };
         let updates = |u: Vec<CellEdit>| TableChanges { updates: u, ..Default::default() };
-        assert_eq!(s.apply_changes("main", "t", updates(vec![edit("1", "name", Some("z")), edit("2", "n", None)])).await.unwrap(), 2);
+        assert_eq!(
+            s.apply_changes("main", "t", updates(vec![edit("1", "name", Some("z")), edit("2", "n", None)]))
+                .await
+                .unwrap(),
+            2
+        );
 
         // Second edit targets a missing row: the whole batch must roll back.
-        let err = s.apply_changes("main", "t", updates(vec![edit("3", "name", Some("x")), edit("99", "name", Some("y"))])).await;
+        let err = s
+            .apply_changes("main", "t", updates(vec![edit("3", "name", Some("x")), edit("99", "name", Some("y"))]))
+            .await;
         assert!(err.is_err());
 
         let r = s.execute("SELECT name, n FROM t ORDER BY id".into(), None).await;
@@ -830,12 +861,20 @@ mod edit_tests {
         assert_eq!(s.apply_changes("main", "t", changes).await.unwrap(), 3);
         let r = s.execute("SELECT id, name, n FROM t ORDER BY id".into(), None).await;
         let ids: Vec<_> = r.results[0].rows.iter().map(|r| r[0].clone()).collect();
-        assert_eq!(ids, [Value::from(1), Value::from(3), Value::from(4), Value::from(5)], "row 2 deleted, ids auto-assigned");
+        assert_eq!(
+            ids,
+            [Value::from(1), Value::from(3), Value::from(4), Value::from(5)],
+            "row 2 deleted, ids auto-assigned"
+        );
         assert_eq!(r.results[0].rows[2][1], Value::from("new"));
         assert_eq!(r.results[0].rows[3][1], Value::Null);
 
         // Deleting a missing row rolls back the insert done in the same batch.
-        let bad = TableChanges { deletes: vec![key("99")], inserts: vec![vec![kv("name", Some("ghost"))]], ..Default::default() };
+        let bad = TableChanges {
+            deletes: vec![key("99")],
+            inserts: vec![vec![kv("name", Some("ghost"))]],
+            ..Default::default()
+        };
         assert!(s.apply_changes("main", "t", bad).await.is_err());
         let r = s.execute("SELECT COUNT(*) FROM t WHERE name = 'ghost'".into(), None).await;
         assert_eq!(r.results[0].rows[0][0], Value::from(0));

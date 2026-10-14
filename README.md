@@ -1,5 +1,7 @@
 # Rustgrip
 
+[![CI](https://github.com/yazouv/rustgrip/actions/workflows/ci.yml/badge.svg)](https://github.com/yazouv/rustgrip/actions/workflows/ci.yml)
+
 A fast, modern database client: a lightweight alternative to DataGrip.
 **Tauri 2** (100% Rust backend) + **React** / **Monaco** frontend.
 
@@ -50,6 +52,27 @@ Backend tests:
 cd src-tauri && cargo test
 ```
 
+## CI/CD
+
+- **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck + build, `npm audit`,
+  `cargo fmt`, `clippy -D warnings` and tests on Windows / macOS / Linux, and `cargo-deny`
+  (security advisories, licenses, crates.io only).
+- **Release** (`.github/workflows/release.yml`): push a tag matching the app version to build the
+  Windows, macOS (universal) and Linux installers into a **draft** GitHub release:
+
+  ```bash
+  git tag v0.1.0 && git push origin v0.1.0
+  ```
+
+  Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` first; the workflow
+  refuses a tag that doesn't match. Without signing secrets the installers are unsigned (SmartScreen /
+  Gatekeeper warnings); macOS signing reads the `APPLE_*` repository secrets.
+- **Dependabot** keeps Cargo, npm and the GitHub Actions up to date (weekly, grouped).
+
+Supply-chain hygiene: every action is pinned to a commit SHA, workflows run with read-only tokens
+(only the release job can write), checkouts don't keep credentials, `npm ci --ignore-scripts`,
+the Rust cache is only written from `master`, and release builds don't use caches.
+
 ## Architecture
 
 ```
@@ -79,3 +102,11 @@ src/
 - [ ] SSH agent / ProxyJump, SSL certificates
 - [ ] Pagination of large results (server-side cursor) instead of the 10k cap
 - [ ] Redis, MongoDB, ClickHouse
+
+## Security
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
+## License
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.

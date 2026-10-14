@@ -169,13 +169,7 @@ fn save_secrets(id: &str, secrets: &Secrets) -> Result<()> {
 
 /// Fills missing secrets from the keychain.
 pub fn resolve_secrets(id: &str, given: Secrets) -> Secrets {
-    let read = |slot: &str| {
-        keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}"))
-            .and_then(|e| e.get_password())
-            .ok()
-    };
-    Secrets {
-        password: given.password.or_else(|| read("db")),
-        ssh_secret: given.ssh_secret.or_else(|| read("ssh")),
-    }
+    let read =
+        |slot: &str| keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}")).and_then(|e| e.get_password()).ok();
+    Secrets { password: given.password.or_else(|| read("db")), ssh_secret: given.ssh_secret.or_else(|| read("ssh")) }
 }

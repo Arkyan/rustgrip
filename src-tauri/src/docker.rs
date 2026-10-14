@@ -74,7 +74,9 @@ pub async fn discover() -> Result<Vec<DockerCandidate>> {
                 var(&["POSTGRES_DB"]).or_else(|| var(&["POSTGRES_USER"])),
             ),
             _ => match var(&["MYSQL_USER", "MARIADB_USER"]) {
-                Some(user) => (user, var(&["MYSQL_PASSWORD", "MARIADB_PASSWORD"]), var(&["MYSQL_DATABASE", "MARIADB_DATABASE"])),
+                Some(user) => {
+                    (user, var(&["MYSQL_PASSWORD", "MARIADB_PASSWORD"]), var(&["MYSQL_DATABASE", "MARIADB_DATABASE"]))
+                }
                 None => (
                     "root".into(),
                     var(&["MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"]),

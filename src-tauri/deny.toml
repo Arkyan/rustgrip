@@ -1,0 +1,54 @@
+# cargo-deny policy, checked in CI. Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Check what actually ships on the three desktop platforms.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+
+[advisories]
+# Vulnerabilities fail the build; "unmaintained" notices for deep transitive crates are reviewed below.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = [
+    # Marvin attack (timing side channel on RSA private-key operations) in the `rsa` crate,
+    # pulled in by russh for RSA SSH keys. No fixed version exists. Exploiting it needs many
+    # timed private-key operations observed by the attacker; Rustgrip signs once per SSH login
+    # with the user's own key, so the exposure is negligible. Revisit when `rsa` ships a fix.
+    { id = "RUSTSEC-2023-0071", reason = "no fix available; one RSA signature per SSH login, see comment" },
+]
+
+[licenses]
+# Permissive licenses only, so the app can be distributed under any license we pick.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "BSL-1.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io: no git dependencies or alternative registries sneaking in.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

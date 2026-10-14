@@ -12,7 +12,7 @@ use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 
 use config::{ConnectionConfig, Secrets, Store};
-use db::{ColumnInfo, ScriptResult, Session, TableInfo, TableChanges, TablePage, TableQuery};
+use db::{ColumnInfo, ScriptResult, Session, TableChanges, TableInfo, TablePage, TableQuery};
 use error::{Error, Result};
 
 struct AppState {
@@ -42,7 +42,8 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
             let key = format!("{}:{}", ssh.host, ssh.port);
             let known = state.store.lock().await.known_host(&key);
             let remote_port = if cfg.port == 0 { cfg.kind.default_port() } else { cfg.port };
-            let (t, fingerprint) = tunnel::open(ssh, secrets.ssh_secret.as_deref(), known.clone(), &cfg.host, remote_port).await?;
+            let (t, fingerprint) =
+                tunnel::open(ssh, secrets.ssh_secret.as_deref(), known.clone(), &cfg.host, remote_port).await?;
             if known.is_none() && !fingerprint.is_empty() {
                 state.store.lock().await.trust_host(key, fingerprint)?;
             }
@@ -65,7 +66,11 @@ async fn list_connections(state: State<'_, AppState>) -> Result<Vec<ConnectionCo
 }
 
 #[tauri::command]
-async fn save_connection(state: State<'_, AppState>, config: ConnectionConfig, secrets: Secrets) -> Result<ConnectionConfig> {
+async fn save_connection(
+    state: State<'_, AppState>,
+    config: ConnectionConfig,
+    secrets: Secrets,
+) -> Result<ConnectionConfig> {
     state.store.lock().await.upsert(config, &secrets)
 }
 
@@ -119,12 +124,22 @@ async fn list_tables(state: State<'_, AppState>, id: String, namespace: String) 
 }
 
 #[tauri::command]
-async fn list_columns(state: State<'_, AppState>, id: String, namespace: String, table: String) -> Result<Vec<ColumnInfo>> {
+async fn list_columns(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+    table: String,
+) -> Result<Vec<ColumnInfo>> {
     state.session(&id).await?.columns(&namespace, &table).await
 }
 
 #[tauri::command]
-async fn execute(state: State<'_, AppState>, id: String, sql: String, namespace: Option<String>) -> Result<ScriptResult> {
+async fn execute(
+    state: State<'_, AppState>,
+    id: String,
+    sql: String,
+    namespace: Option<String>,
+) -> Result<ScriptResult> {
     Ok(state.session(&id).await?.execute(sql, namespace).await)
 }
 

@@ -3,3 +3,30 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 *.log
+
+# Never commit local data or secrets (the repo is public).
+.env
+.env.*
+!.env.example
+*.db
+*.db3
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+connections.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.tauri-key
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
