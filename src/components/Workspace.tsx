@@ -21,6 +21,7 @@ interface Props {
   onRun: (tabId: string, sql: string) => void;
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
+  onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure", filter?: string) => void;
 }
 
 export function Workspace(p: Props) {
@@ -104,6 +105,8 @@ export function Workspace(p: Props) {
           kind={connection?.kind ?? null}
           mode={tab.view ?? "data"}
           onModeChange={(view) => p.onUpdate(tab.id, { view })}
+          initialFilter={tab.filter}
+          onOpenTable={(ns, table, view, filter) => p.onOpenTable(tab.connId!, ns, table, view, filter)}
           namespace={tab.namespace ?? ""}
           table={tab.table}
           connected={state?.status === "connected"}

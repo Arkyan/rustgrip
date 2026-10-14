@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, LoaderCircle, Plus, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
-import { api, errorMessage, type DbKind } from "../api";
-import { canAlterColumn, draftFrom, generateDdl, TYPE_SUGGESTIONS, type ColumnDraft } from "../ddl";
+import { ArrowRight, KeyRound, Link2, ListTree, LoaderCircle, Plus, RotateCcw, Save, Trash2, TriangleAlert, Undo2 } from "lucide-react";
+import { api, errorMessage, type DbKind, type ForeignKey } from "../api";
+import {
+  canAlterColumn,
+  defaultIndexName,
+  draftFrom,
+  fkFromMeta,
+  generateDdl,
+  indexFromMeta,
+  TYPE_SUGGESTIONS,
+  type ColumnDraft,
+  type FkDraft,
+  type IndexDraft,
+} from "../ddl";
 import { schema } from "../schema";
+import { RelationDialog } from "./RelationDialog";
 import { toast } from "./Toasts";
 
 interface Props {
@@ -12,21 +24,31 @@ interface Props {
   table: string;
   /** Called after the structure changed, so the data view can reload. */
   onChanged: () => void;
+  onOpenTable: (namespace: string, table: string, view: "data" | "structure") => void;
 }
 
 let seq = 0;
 
-export function StructureEditor({ connId, kind, namespace, table, onChanged }: Props) {
+export function StructureEditor({ connId, kind, namespace, table, onChanged, onOpenTable }: Props) {
   const [drafts, setDrafts] = useState<ColumnDraft[] | null>(null);
+  const [fks, setFks] = useState<FkDraft[]>([]);
+  const [indexes, setIndexes] = useState<IndexDraft[]>([]);
+  const [referencedBy, setReferencedBy] = useState<ForeignKey[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [relation, setRelation] = useState<{ column?: string } | null>(null);
+  const [indexForm, setIndexForm] = useState<{ columns: string[]; unique: boolean; name: string } | null>(null);
 
   const load = async () => {
     setError(null);
     try {
       schema.invalidate(connId, namespace, table);
-      const cols = await schema.columns(connId, namespace, table);
+      const [cols, meta] = await Promise.all([schema.columns(connId, namespace, table), api.tableMeta(connId, namespace, table)]);
       setDrafts(cols.map((c, i) => draftFrom(kind, c, i)));
+      setFks(meta.foreignKeys.map(fkFromMeta));
+      setIndexes(meta.indexes.map(indexFromMeta));
+      setReferencedBy(meta.referencedBy);
+      setIndexForm(null);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -36,8 +58,13 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
     load();
   }, [connId, namespace, table]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const statements = useMemo(() => (drafts ? generateDdl(kind, namespace, table, drafts) : []), [drafts, kind, namespace, table]);
+  const plan = useMemo(
+    () => (drafts ? generateDdl(kind, namespace, table, drafts, fks, indexes) : { statements: [], problems: [] }),
+    [drafts, fks, indexes, kind, namespace, table],
+  );
+  const { statements, problems } = plan;
   const alterable = canAlterColumn(kind);
+  const liveColumns = drafts?.filter((d) => !d.dropped) ?? [];
 
   const update = (key: string, patch: Partial<ColumnDraft>) => setDrafts((ds) => ds!.map((d) => (d.key === key ? { ...d, ...patch } : d)));
 
@@ -45,12 +72,20 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
     setDrafts((ds) => [...ds!, { key: `n${++seq}`, name: "", type: TYPE_SUGGESTIONS[kind][kind === "sqlite" ? 2 : 7], nullable: true, default: "", dropped: false }]);
 
   const removeOrDrop = (d: ColumnDraft) => {
-    if (!d.orig) setDrafts((ds) => ds!.filter((x) => x.key !== d.key));
-    else update(d.key, { dropped: !d.dropped });
+    if (!d.orig) {
+      setDrafts((ds) => ds!.filter((x) => x.key !== d.key));
+      // A relation created along with this new column goes away with it.
+      setFks((fs) => fs.filter((f) => f.orig || !f.columns.includes(d.name)));
+    } else update(d.key, { dropped: !d.dropped });
   };
 
+  const toggle = <T extends { key: string; orig?: unknown; dropped: boolean }>(set: React.Dispatch<React.SetStateAction<T[]>>, item: T) =>
+    set((xs) => (item.orig ? xs.map((x) => (x.key === item.key ? { ...x, dropped: !x.dropped } : x)) : xs.filter((x) => x.key !== item.key)));
+
+  const fkOf = (column: string) => fks.find((f) => !f.dropped && f.columns.length === 1 && f.columns[0] === column);
+
   const apply = async () => {
-    if (!statements.length) return;
+    if (!statements.length || problems.length) return;
     const drops = drafts!.filter((d) => d.orig && d.dropped).map((d) => d.orig!.name);
     if (drops.length && !confirm(`Drop column${drops.length > 1 ? "s" : ""} ${drops.join(", ")}? Their data will be permanently deleted.`)) return;
     setSaving(true);
@@ -66,7 +101,12 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
     }
   };
 
-  if (error) return <div className="error-banner"><pre>{error}</pre></div>;
+  if (error)
+    return (
+      <div className="error-banner">
+        <pre>{error}</pre>
+      </div>
+    );
   if (!drafts)
     return (
       <div className="results-empty">
@@ -77,15 +117,26 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
   return (
     <div className="structure">
       <div className="structure-scroll">
+        {/* ---------------- columns ---------------- */}
+        <div className="section-head">
+          <h3>Columns</h3>
+          <span className="count">{liveColumns.length}</span>
+          <div className="grow" />
+          <button className="btn btn-ghost" onClick={addColumn}>
+            <Plus size={14} /> Add column
+          </button>
+        </div>
         <table className="struct-table">
           <thead>
             <tr>
               <th style={{ width: 28 }} />
               <th>Name</th>
               <th>Type</th>
-              <th style={{ width: 80 }}>Not null</th>
-              <th>Default <span className="hint">(SQL expression)</span></th>
-              <th style={{ width: 150 }}>Extra</th>
+              <th style={{ width: 70 }}>Not null</th>
+              <th>
+                Default <span className="hint">(SQL expression)</span>
+              </th>
+              <th style={{ width: 200 }}>Relation</th>
               <th style={{ width: 40 }} />
             </tr>
           </thead>
@@ -95,11 +146,12 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
               const lockedAttr = !!o && !alterable;
               const changed =
                 !o || d.name !== o.name || d.type.trim() !== o.dataType || d.nullable !== o.nullable || d.default.trim() !== draftFrom(kind, o, 0).default.trim();
+              const fk = fkOf(d.name);
               return (
                 <tr key={d.key} className={`${d.dropped ? "dropped" : ""} ${!o ? "added" : changed ? "changed" : ""}`}>
                   <td className="center">{o?.primaryKey && <KeyRound size={12} className="ic-key" />}</td>
                   <td>
-                    <input value={d.name} placeholder="column_name" disabled={d.dropped} autoFocus={!o} onChange={(e) => update(d.key, { name: e.target.value })} />
+                    <input value={d.name} placeholder="column_name" disabled={d.dropped} autoFocus={!o && !d.name} onChange={(e) => update(d.key, { name: e.target.value })} />
                   </td>
                   <td>
                     <input
@@ -111,23 +163,26 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
                     />
                   </td>
                   <td className="center">
-                    <input
-                      type="checkbox"
-                      checked={!d.nullable}
-                      disabled={d.dropped || lockedAttr}
-                      onChange={(e) => update(d.key, { nullable: !e.target.checked })}
-                    />
+                    <input type="checkbox" checked={!d.nullable} disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { nullable: !e.target.checked })} />
                   </td>
                   <td>
-                    <input
-                      className="mono"
-                      value={d.default}
-                      placeholder="none"
-                      disabled={d.dropped || lockedAttr}
-                      onChange={(e) => update(d.key, { default: e.target.value })}
-                    />
+                    <input className="mono" value={d.default} placeholder="none" disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { default: e.target.value })} />
                   </td>
-                  <td className="muted small mono">{o?.extra ?? ""}</td>
+                  <td>
+                    {fk ? (
+                      <button className="fk-chip" title={`${fk.name} · on delete ${fk.onDelete}`} onClick={() => onOpenTable(fk.refNamespace, fk.refTable, "structure")}>
+                        <ArrowRight size={11} /> {fk.refTable}.{fk.refColumns[0] || "pk"}
+                      </button>
+                    ) : (
+                      !d.dropped &&
+                      d.name && (
+                        <button className="link-btn" onClick={() => setRelation({ column: d.name })} disabled={kind === "sqlite" && !!o}
+                          title={kind === "sqlite" && o ? "SQLite: only on a column being added" : "Add a relation from this column"}>
+                          <Link2 size={12} /> link
+                        </button>
+                      )
+                    )}
+                  </td>
                   <td className="center">
                     <button className="icon-btn danger" title={!o ? "Remove" : d.dropped ? "Keep column" : "Drop column"} onClick={() => removeOrDrop(d)}>
                       {d.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
@@ -143,28 +198,190 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged }: P
             <option key={t} value={t} />
           ))}
         </datalist>
-        <button className="btn btn-ghost add-col" onClick={addColumn}>
-          <Plus size={14} /> Add column
-        </button>
         {!alterable && <p className="muted small note">SQLite can add, drop and rename columns; changing type, NOT NULL or DEFAULT of an existing column needs a table rebuild (not supported yet).</p>}
+
+        {/* ---------------- relations ---------------- */}
+        <div className="section-head">
+          <h3>Relations</h3>
+          <span className="count">{fks.filter((f) => !f.dropped).length}</span>
+          <div className="grow" />
+          <button className="btn btn-ghost" onClick={() => setRelation({})}>
+            <Link2 size={14} /> Add relation
+          </button>
+        </div>
+        {fks.length === 0 && <p className="muted small note">No foreign keys. Use “Add relation” or the link button on a column.</p>}
+        <div className="rel-list">
+          {fks.map((f) => (
+            <div key={f.key} className={`rel-row ${f.dropped ? "dropped" : ""} ${!f.orig ? "added" : ""}`}>
+              <span className="mono">{f.columns.join(", ")}</span>
+              <ArrowRight size={13} className="muted" />
+              <button className="link-plain mono" onClick={() => onOpenTable(f.refNamespace, f.refTable, "structure")}>
+                {f.refNamespace !== namespace && `${f.refNamespace}.`}
+                {f.refTable}({f.refColumns.map((c) => c || "pk").join(", ")})
+              </button>
+              {f.onDelete !== "NO ACTION" && <span className="badge">ON DELETE {f.onDelete}</span>}
+              {f.onUpdate !== "NO ACTION" && <span className="badge">ON UPDATE {f.onUpdate}</span>}
+              <span className="muted small rel-name">{kind !== "sqlite" && f.name}</span>
+              <button className="icon-btn danger" title={!f.orig ? "Remove" : f.dropped ? "Keep" : "Drop relation"} onClick={() => toggle(setFks, f)}>
+                {f.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {/* ---------------- referenced by ---------------- */}
+        {referencedBy.length > 0 && (
+          <>
+            <div className="section-head">
+              <h3>Referenced by</h3>
+              <span className="count">{referencedBy.length}</span>
+            </div>
+            <div className="rel-list">
+              {referencedBy.map((f, i) => (
+                <div key={i} className="rel-row">
+                  <button className="link-plain mono" onClick={() => onOpenTable(f.namespace, f.table, "structure")}>
+                    {f.namespace !== namespace && `${f.namespace}.`}
+                    {f.table}({f.columns.join(", ")})
+                  </button>
+                  <ArrowRight size={13} className="muted" />
+                  <span className="mono">{f.refColumns.map((c) => c || "pk").join(", ")}</span>
+                  {f.onDelete !== "NO ACTION" && <span className="badge">ON DELETE {f.onDelete}</span>}
+                  <span className="grow" />
+                  <button className="btn btn-ghost" onClick={() => onOpenTable(f.namespace, f.table, "data")}>
+                    Open data
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* ---------------- indexes ---------------- */}
+        <div className="section-head">
+          <h3>Indexes</h3>
+          <span className="count">{indexes.filter((x) => !x.dropped).length}</span>
+          <div className="grow" />
+          <button className="btn btn-ghost" onClick={() => setIndexForm({ columns: [], unique: false, name: "" })}>
+            <ListTree size={14} /> Add index
+          </button>
+        </div>
+        <div className="rel-list">
+          {indexes.map((ix) => (
+            <div key={ix.key} className={`rel-row ${ix.dropped ? "dropped" : ""} ${!ix.orig ? "added" : ""}`}>
+              {ix.orig?.primary ? <KeyRound size={12} className="ic-key" /> : <ListTree size={12} className="muted" />}
+              <span className="mono">{ix.name || defaultIndexName(table, ix.columns, ix.unique)}</span>
+              <span className="muted mono">({ix.columns.join(", ")})</span>
+              {ix.orig?.primary ? <span className="badge">PRIMARY</span> : ix.unique && <span className="badge">UNIQUE</span>}
+              <span className="grow" />
+              {!ix.orig?.primary && (
+                <button className="icon-btn danger" title={!ix.orig ? "Remove" : ix.dropped ? "Keep" : "Drop index"} onClick={() => toggle(setIndexes, ix)}>
+                  {ix.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {indexForm && (
+          <div className="index-form">
+            <span className="small muted">Columns (in order):</span>
+            <div className="chips">
+              {liveColumns
+                .filter((c) => c.name)
+                .map((c) => {
+                  const pos = indexForm.columns.indexOf(c.name);
+                  return (
+                    <button
+                      key={c.key}
+                      className={`chip ${pos >= 0 ? "on" : ""}`}
+                      onClick={() =>
+                        setIndexForm({
+                          ...indexForm,
+                          columns: pos >= 0 ? indexForm.columns.filter((x) => x !== c.name) : [...indexForm.columns, c.name],
+                        })
+                      }
+                    >
+                      {pos >= 0 && <span className="chip-n">{pos + 1}</span>}
+                      {c.name}
+                    </button>
+                  );
+                })}
+            </div>
+            <div className="index-form-row">
+              <label className="check small">
+                <input type="checkbox" checked={indexForm.unique} onChange={(e) => setIndexForm({ ...indexForm, unique: e.target.checked })} /> Unique
+              </label>
+              <input
+                className="text-input"
+                value={indexForm.name}
+                placeholder={indexForm.columns.length ? defaultIndexName(table, indexForm.columns, indexForm.unique) : "index name"}
+                onChange={(e) => setIndexForm({ ...indexForm, name: e.target.value })}
+              />
+              <div className="grow" />
+              <button className="btn btn-ghost" onClick={() => setIndexForm(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn"
+                disabled={!indexForm.columns.length}
+                onClick={() => {
+                  setIndexes((xs) => [
+                    ...xs,
+                    {
+                      key: `ni${++seq}`,
+                      name: indexForm.name.trim() || defaultIndexName(table, indexForm.columns, indexForm.unique),
+                      columns: indexForm.columns,
+                      unique: indexForm.unique,
+                      dropped: false,
+                    },
+                  ]);
+                  setIndexForm(null);
+                }}
+              >
+                <Plus size={13} /> Add
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
+      {/* ---------------- SQL preview ---------------- */}
       <div className="ddl-preview">
         <div className="ddl-head">
           <span className="small muted">{statements.length ? `SQL to run (${statements.length})` : "No changes"}</span>
           <div className="grow" />
-          <button className="btn btn-ghost" onClick={load} disabled={saving || !statements.length}>
+          <button className="btn btn-ghost" onClick={load} disabled={saving || (!statements.length && !problems.length)}>
             <RotateCcw size={13} /> Reset
           </button>
-          <button className="btn btn-primary" onClick={apply} disabled={saving || !statements.length}>
+          <button className="btn btn-primary" onClick={apply} disabled={saving || !statements.length || problems.length > 0}>
             {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} Apply
           </button>
         </div>
+        {problems.map((p) => (
+          <div key={p} className="warn-line">
+            <TriangleAlert size={13} /> {p}
+          </div>
+        ))}
         {statements.length > 0 && <pre className="ddl-sql">{statements.map((s) => s + ";").join("\n")}</pre>}
         {(kind === "mysql" || kind === "mariadb") && statements.length > 1 && (
           <p className="warn small note">MySQL commits each structure change immediately: if one fails, the ones before it stay applied.</p>
         )}
       </div>
+
+      {relation && (
+        <RelationDialog
+          kind={kind}
+          connId={connId}
+          namespace={namespace}
+          table={table}
+          columns={liveColumns.filter((c) => c.name)}
+          initialColumn={relation.column}
+          onAdd={(fk, newColumn) => {
+            if (newColumn) setDrafts((ds) => [...ds!, newColumn]);
+            setFks((fs) => [...fs, fk]);
+          }}
+          onClose={() => setRelation(null)}
+        />
+      )}
     </div>
   );
 }

@@ -52,6 +52,33 @@ export interface ColumnInfo {
   extra: string | null;
 }
 
+export interface ForeignKey {
+  name: string;
+  namespace: string;
+  table: string;
+  columns: string[];
+  refNamespace: string;
+  refTable: string;
+  /** Empty entries (SQLite) mean "the referenced table's primary key". */
+  refColumns: string[];
+  onUpdate: string;
+  onDelete: string;
+}
+
+export interface IndexInfo {
+  name: string;
+  columns: string[];
+  unique: boolean;
+  primary: boolean;
+}
+
+export interface TableMeta {
+  foreignKeys: ForeignKey[];
+  /** Foreign keys of other tables pointing at this one. */
+  referencedBy: ForeignKey[];
+  indexes: IndexInfo[];
+}
+
 export type Cell = string | number | boolean | null;
 
 export interface StatementResult {
@@ -131,6 +158,7 @@ export const api = {
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
   applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
     invoke<number>("apply_changes", { id, namespace, table, changes }),
+  tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
 };

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
-import { api, errorMessage, type Cell, type ColumnInfo, type DbKind, type KeyValue, type TableChanges, type TablePage } from "../api";
+import { api, errorMessage, quoteIdent, type Cell, type ColumnInfo, type DbKind, type ForeignKey, type KeyValue, type TableChanges, type TableMeta, type TablePage } from "../api";
 import { schema } from "../schema";
 import { ResultGrid, editKey, type Edits, type FocusRequest, type Sort } from "./ResultGrid";
 import { fmtMs } from "./ResultsPanel";
@@ -17,6 +17,9 @@ interface Props {
   kind: DbKind | null;
   mode: TableMode;
   onModeChange: (m: TableMode) => void;
+  /** WHERE filter to apply on open (set when following a relation). */
+  initialFilter?: string;
+  onOpenTable: (namespace: string, table: string, view: TableMode, filter?: string) => void;
   namespace: string;
   table: string;
   connected: boolean;
@@ -26,14 +29,15 @@ interface Props {
 const toText = (v: Cell): string | null => (v === null ? null : String(v));
 const isBinaryType = (t: string) => /blob|binary|bytea|geometry|point/i.test(t);
 
-export function TableView({ connId, kind, mode, onModeChange, namespace, table, connected, onEnsureConnected }: Props) {
+export function TableView({ connId, kind, mode, onModeChange, initialFilter, onOpenTable, namespace, table, connected, onEnsureConnected }: Props) {
   const [page, setPage] = useState<TablePage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState<Sort>(null);
-  const [filterDraft, setFilterDraft] = useState("");
-  const [filter, setFilter] = useState("");
+  const [filterDraft, setFilterDraft] = useState(initialFilter ?? "");
+  const [filter, setFilter] = useState(initialFilter ?? "");
+  const [meta, setMeta] = useState<TableMeta | null>(null);
   const [cols, setCols] = useState<ColumnInfo[] | null>(null);
   // Pending changes. Rows >= `base` are new rows appended after the loaded page.
   const [edits, setEdits] = useState<Edits>(new Map());
@@ -97,6 +101,25 @@ export function TableView({ connId, kind, mode, onModeChange, namespace, table, 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Following a relation into an already open tab replaces its filter.
+  const firstFilter = useRef(true);
+  useEffect(() => {
+    if (firstFilter.current) {
+      firstFilter.current = false;
+      return;
+    }
+    if (initialFilter === undefined) return;
+    setFilterDraft(initialFilter);
+    setOffset(0);
+    setFilter(initialFilter);
+  }, [initialFilter]);
+
+  // Relations, for navigating from a foreign key value to its row (and back).
+  useEffect(() => {
+    if (!connected) return;
+    api.tableMeta(connId, namespace, table).then(setMeta, () => setMeta(null));
+  }, [connId, namespace, table, connected]);
 
   /** Runs `fn` unless there are unsaved changes the user doesn't want to drop. */
   const guard = (fn: () => void) => {
@@ -164,6 +187,40 @@ export function TableView({ connId, kind, mode, onModeChange, namespace, table, 
       });
       setNewRows((n) => n - fresh.length);
     }
+  };
+
+  const literal = (v: Cell) => (typeof v === "number" ? String(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : `'${String(v).replace(/'/g, "''")}'`);
+  const q = (n: string) => (kind ? quoteIdent(kind, n) : n);
+  const outgoing = (col: number): ForeignKey | undefined =>
+    loaded ? meta?.foreignKeys.find((f) => f.columns.length === 1 && f.columns[0] === loaded.columns[col].name) : undefined;
+
+  /** Opens the row a foreign key value points to. */
+  const follow = async (row: number, col: number) => {
+    const fk = outgoing(col);
+    const v = result?.rows[row]?.[col];
+    if (!fk || v === null || v === undefined) return;
+    let refCol = fk.refColumns[0];
+    if (!refCol) refCol = (await schema.columns(connId, fk.refNamespace, fk.refTable)).find((c) => c.primaryKey)?.name ?? "id";
+    onOpenTable(fk.refNamespace, fk.refTable, "data", `${q(refCol)} = ${literal(v)}`);
+  };
+
+  const menuExtra = (row: number, col: number) => {
+    if (!loaded || row >= base) return [];
+    const v = loaded.rows[row][col];
+    if (v === null) return [];
+    const items: { label: string; run: () => void }[] = [];
+    const fk = outgoing(col);
+    if (fk) items.push({ label: `Go to ${fk.refTable} (${String(v).slice(0, 24)})`, run: () => follow(row, col) });
+    // Rows of other tables pointing at this value.
+    const colName = loaded.columns[col].name;
+    const pk = cols?.find((c) => c.primaryKey)?.name;
+    for (const f of meta?.referencedBy ?? []) {
+      if (f.columns.length !== 1) continue;
+      const target = f.refColumns[0] || pk;
+      if (target !== colName) continue;
+      items.push({ label: `Show ${f.table} rows where ${f.columns[0]} = ${String(v).slice(0, 24)}`, run: () => onOpenTable(f.namespace, f.table, "data", `${q(f.columns[0])} = ${literal(v)}`) });
+    }
+    return items;
   };
 
   const submit = async () => {
@@ -297,6 +354,7 @@ export function TableView({ connId, kind, mode, onModeChange, namespace, table, 
           kind={kind}
           namespace={namespace}
           table={table}
+          onOpenTable={(ns, t, view) => onOpenTable(ns, t, view)}
           onChanged={() => {
             setSort(null);
             load();
@@ -325,6 +383,12 @@ export function TableView({ connId, kind, mode, onModeChange, namespace, table, 
           onDeleteRows={deleteRows}
           onAddRow={addRow}
           focus={focus}
+          link={(c) => {
+            const fk = outgoing(c);
+            return fk ? `${fk.refTable}.${fk.refColumns[0] || "pk"}` : null;
+          }}
+          onFollow={follow}
+          menuExtra={menuExtra}
           sort={sort}
           onSort={(s) =>
             guard(() => {

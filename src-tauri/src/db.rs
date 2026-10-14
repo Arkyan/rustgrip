@@ -69,6 +69,41 @@ pub struct ColumnInfo {
     pub extra: Option<String>,
 }
 
+/// A foreign key, from `namespace.table(columns)` to `ref_namespace.ref_table(ref_columns)`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKey {
+    pub name: String,
+    pub namespace: String,
+    pub table: String,
+    pub columns: Vec<String>,
+    pub ref_namespace: String,
+    pub ref_table: String,
+    /// Empty entries on SQLite mean "the referenced table's primary key".
+    pub ref_columns: Vec<String>,
+    pub on_update: String,
+    pub on_delete: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexInfo {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    pub primary: bool,
+}
+
+/// Relations and indexes of one table, for the structure editor.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableMeta {
+    pub foreign_keys: Vec<ForeignKey>,
+    /// Foreign keys of other tables pointing at this one.
+    pub referenced_by: Vec<ForeignKey>,
+    pub indexes: Vec<IndexInfo>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderBy {
@@ -536,6 +571,115 @@ impl Session {
             .collect())
     }
 
+    pub async fn table_meta(&self, ns: &str, table: &str) -> Result<TableMeta> {
+        // Every FK query returns: name, ns, table, column, ref ns, ref table, ref column, on update, on delete.
+        macro_rules! pg_fk {
+            ($where:literal) => {
+                concat!(
+                    "SELECT c.conname::text, n.nspname::text, t.relname::text, a.attname::text, \
+                       rn.nspname::text, rc.relname::text, ra.attname::text, \
+                       CASE c.confupdtype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' \
+                         WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END, \
+                       CASE c.confdeltype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' \
+                         WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END \
+                     FROM pg_constraint c \
+                     JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+                     JOIN pg_class rc ON rc.oid = c.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
+                     CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(attnum, refattnum, ord) \
+                     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum \
+                     JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.refattnum \
+                     WHERE c.contype = 'f' AND ",
+                    $where,
+                    " ORDER BY 2, 3, 1, k.ord"
+                )
+            };
+        }
+        macro_rules! my_fk {
+            ($where:literal) => {
+                concat!(
+                    "SELECT k.CONSTRAINT_NAME, k.TABLE_SCHEMA, k.TABLE_NAME, k.COLUMN_NAME, \
+                       k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, \
+                       r.UPDATE_RULE, r.DELETE_RULE \
+                     FROM information_schema.KEY_COLUMN_USAGE k \
+                     JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA \
+                       AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME \
+                     WHERE k.REFERENCED_TABLE_NAME IS NOT NULL AND ",
+                    $where,
+                    " ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+                )
+            };
+        }
+
+        let (out_rows, in_rows, idx_rows) = match &self.backend {
+            Backend::Sqlite { .. } => {
+                let outgoing = self
+                    .meta_strings(
+                        "SELECT 'fk_' || f.id, ?, ?, f.\"from\", ?, f.\"table\", COALESCE(f.\"to\", ''), f.on_update, f.on_delete \
+                         FROM pragma_foreign_key_list(?, ?) f ORDER BY f.id, f.seq",
+                        &[ns, table, ns, table, ns],
+                    )
+                    .await?;
+                // Incoming relations are found by scanning every table of the main schema.
+                let incoming = if ns == "main" {
+                    self.meta_strings(
+                        "SELECT 'fk_' || f.id, 'main', m.name, f.\"from\", 'main', f.\"table\", COALESCE(f.\"to\", ''), \
+                           f.on_update, f.on_delete \
+                         FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f \
+                         WHERE m.type = 'table' AND f.\"table\" = ? COLLATE NOCASE ORDER BY m.name, f.id, f.seq",
+                        &[table],
+                    )
+                    .await?
+                } else {
+                    vec![]
+                };
+                let indexes = self
+                    .meta_strings(
+                        "SELECT il.name, COALESCE(ii.name, '(expression)'), CASE WHEN il.\"unique\" THEN 'YES' ELSE 'NO' END, \
+                           CASE WHEN il.origin = 'pk' THEN 'YES' ELSE 'NO' END \
+                         FROM pragma_index_list(?, ?) il JOIN pragma_index_info(il.name, ?) ii ORDER BY il.name, ii.seqno",
+                        &[table, ns, ns],
+                    )
+                    .await?;
+                (outgoing, incoming, indexes)
+            }
+            Backend::MySql { .. } => (
+                self.meta_strings(my_fk!("k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ?"), &[ns, table]).await?,
+                self.meta_strings(my_fk!("k.REFERENCED_TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME = ?"), &[ns, table])
+                    .await?,
+                self.meta_strings(
+                    "SELECT INDEX_NAME, COALESCE(COLUMN_NAME, '(expression)'), CASE WHEN NON_UNIQUE = 0 THEN 'YES' ELSE 'NO' END, \
+                       CASE WHEN INDEX_NAME = 'PRIMARY' THEN 'YES' ELSE 'NO' END \
+                     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+                     ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+                    &[ns, table],
+                )
+                .await?,
+            ),
+            Backend::Postgres { .. } => (
+                self.meta_strings(pg_fk!("n.nspname = $1 AND t.relname = $2"), &[ns, table]).await?,
+                self.meta_strings(pg_fk!("rn.nspname = $1 AND rc.relname = $2"), &[ns, table]).await?,
+                self.meta_strings(
+                    "SELECT i.relname::text, COALESCE(a.attname::text, '(expression)'), \
+                       CASE WHEN ix.indisunique THEN 'YES' ELSE 'NO' END, CASE WHEN ix.indisprimary THEN 'YES' ELSE 'NO' END \
+                     FROM pg_index ix \
+                     JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+                     JOIN pg_class i ON i.oid = ix.indexrelid \
+                     CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) \
+                     LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0 \
+                     WHERE n.nspname = $1 AND t.relname = $2 ORDER BY 1, k.ord",
+                    &[ns, table],
+                )
+                .await?,
+            ),
+        };
+
+        Ok(TableMeta {
+            foreign_keys: group_foreign_keys(out_rows),
+            referenced_by: group_foreign_keys(in_rows),
+            indexes: group_indexes(idx_rows),
+        })
+    }
+
     /// Runs an introspection query on the pool, every cell rendered as text.
     async fn meta_strings(&self, sql: &'static str, binds: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
         macro_rules! run {
@@ -562,6 +706,46 @@ impl Session {
             Backend::Postgres { pool, .. } => pool.close().await,
         }
     }
+}
+
+/// Multi-column keys come back one row per column: fold consecutive rows of the same constraint.
+fn group_foreign_keys(rows: Vec<Vec<Option<String>>>) -> Vec<ForeignKey> {
+    let mut out: Vec<ForeignKey> = Vec::new();
+    for r in rows {
+        let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+        let (name, namespace, table) = (get(0), get(1), get(2));
+        match out.last_mut() {
+            Some(fk) if fk.name == name && fk.namespace == namespace && fk.table == table => {
+                fk.columns.push(get(3));
+                fk.ref_columns.push(get(6));
+            }
+            _ => out.push(ForeignKey {
+                name,
+                namespace,
+                table,
+                columns: vec![get(3)],
+                ref_namespace: get(4),
+                ref_table: get(5),
+                ref_columns: vec![get(6)],
+                on_update: get(7).to_uppercase(),
+                on_delete: get(8).to_uppercase(),
+            }),
+        }
+    }
+    out
+}
+
+fn group_indexes(rows: Vec<Vec<Option<String>>>) -> Vec<IndexInfo> {
+    let mut out: Vec<IndexInfo> = Vec::new();
+    for r in rows {
+        let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+        let name = get(0);
+        match out.last_mut() {
+            Some(ix) if ix.name == name => ix.columns.push(get(1)),
+            _ => out.push(IndexInfo { columns: vec![get(1)], unique: get(2) == "YES", primary: get(3) == "YES", name }),
+        }
+    }
+    out
 }
 
 async fn run_script<'e, DB, E>(
@@ -878,6 +1062,41 @@ mod edit_tests {
         assert!(s.apply_changes("main", "t", bad).await.is_err());
         let r = s.execute("SELECT COUNT(*) FROM t WHERE name = 'ghost'".into(), None).await;
         assert_eq!(r.results[0].rows[0][0], Value::from(0));
+
+        // Relations and indexes.
+        s.execute(
+            "CREATE TABLE owner (id INTEGER PRIMARY KEY, code TEXT UNIQUE);
+             CREATE TABLE pet (id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES owner(id) ON DELETE CASCADE,
+                               a INTEGER, b INTEGER, FOREIGN KEY (a, b) REFERENCES t(id, n));
+             CREATE INDEX pet_ab ON pet (a, b);"
+                .into(),
+            None,
+        )
+        .await;
+        let meta = s.table_meta("main", "pet").await.unwrap();
+        assert_eq!(meta.foreign_keys.len(), 2);
+        let to_owner = meta.foreign_keys.iter().find(|f| f.ref_table == "owner").unwrap();
+        assert_eq!((to_owner.columns.clone(), to_owner.on_delete.as_str()), (vec!["owner_id".to_string()], "CASCADE"));
+        let composite = meta.foreign_keys.iter().find(|f| f.ref_table == "t").unwrap();
+        assert_eq!(composite.columns, ["a", "b"]);
+        assert_eq!(composite.ref_columns, ["id", "n"]);
+        assert_eq!(meta.indexes.iter().find(|i| i.name == "pet_ab").unwrap().columns, ["a", "b"]);
+        let owner = s.table_meta("main", "owner").await.unwrap();
+        assert_eq!(owner.referenced_by.len(), 1, "pet -> owner seen from owner");
+        assert_eq!(owner.referenced_by[0].table, "pet");
+        assert!(owner.indexes.iter().any(|i| i.unique && i.columns == ["code"]));
+
+        // The exact SQL the structure editor generates for SQLite: relation on a new column + unique index.
+        s.run_ddl(vec![
+            r#"ALTER TABLE "main"."owner" ADD COLUMN "pet_id" INTEGER REFERENCES "pet" ("id") ON DELETE SET NULL"#
+                .into(),
+            r#"CREATE UNIQUE INDEX "main"."uq_owner_code_pet_id" ON "owner" ("code", "pet_id")"#.into(),
+        ])
+        .await
+        .unwrap();
+        let owner = s.table_meta("main", "owner").await.unwrap();
+        assert_eq!(owner.foreign_keys[0].on_delete, "SET NULL");
+        assert!(owner.indexes.iter().any(|i| i.name == "uq_owner_code_pet_id" && i.unique));
 
         // Structure change: add + rename a column, in one transaction.
         s.run_ddl(vec![

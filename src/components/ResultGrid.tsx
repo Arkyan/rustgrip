@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Braces, ClipboardCopy, KeyRound, LoaderCircle, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, Braces, ClipboardCopy, KeyRound, Link2, LoaderCircle, Search } from "lucide-react";
 import type { Cell, StatementResult } from "../api";
 import { fromPickerValue, nowFor, pickerKind, toPickerValue } from "../cellTypes";
 import { fmtMs } from "./ResultsPanel";
@@ -38,6 +38,11 @@ interface Props {
   onDeleteRows?: (rows: number[]) => void;
   onAddRow?: () => void;
   focus?: FocusRequest | null;
+  /** Foreign key columns: target shown in the header, values get a "go to" arrow. */
+  link?: (col: number) => string | null;
+  onFollow?: (row: number, col: number) => void;
+  /** Extra context menu entries for a cell (relation navigation...). */
+  menuExtra?: (row: number, col: number) => { label: string; run: () => void }[];
   /** Server-side sort (table editor). Without it, sorting is done locally. */
   sort?: Sort;
   onSort?: (s: Sort) => void;
@@ -274,6 +279,12 @@ export function ResultGrid(p: Props) {
       p.onEdit!(row, sel.c, null);
       return;
     }
+    // Ctrl+B / F4 follows a relation, like in DataGrip.
+    if (((mod && e.key.toLowerCase() === "b") || e.key === "F4") && p.onFollow && p.link?.(sel.c)) {
+      e.preventDefault();
+      p.onFollow(row, sel.c);
+      return;
+    }
     if (e.key === "Enter" && e.shiftKey) {
       e.preventDefault();
       setValueEd({ row, col: sel.c });
@@ -331,7 +342,10 @@ export function ResultGrid(p: Props) {
     const editableCell = canEdit(m.row, m.col);
     const rowsSel = targetRows(m.row);
     const plural = rowsSel.length > 1 ? `${rowsSel.length} rows` : "row";
+    const extra = p.menuExtra?.(m.row, m.col) ?? [];
     return [
+      ...extra.map((x, i) => ({ ...x, hint: i === 0 && p.link?.(m.col) ? "Ctrl+B" : undefined })),
+      extra.length > 0 && "-",
       { label: editableCell ? "Open in editor" : "View value", hint: "Shift+Enter", run: () => setValueEd({ row: m.row, col: m.col }) },
       editableCell && { label: "Edit cell", hint: "Enter", run: () => beginEdit(vr, m.col) },
       editableCell && { label: "Set NULL", hint: "Ctrl+Alt+N", run: () => p.onEdit!(m.row, m.col, null) },
@@ -374,6 +388,11 @@ export function ResultGrid(p: Props) {
             {columns.map((c, i) => (
               <div key={i} className="gh" style={{ width: widths[i] }} onClick={() => toggleSort(i)} title={`${c.name} · ${c.typeName}`}>
                 {p.keyColumns?.has(i) && <KeyRound size={11} className="ic-key" />}
+                {p.link?.(i) && (
+                  <span className="fk-head" title={`References ${p.link(i)}`}>
+                    <Link2 size={11} />
+                  </span>
+                )}
                 <span className="gh-name">{c.name}</span>
                 <span className="gh-type">{c.typeName.toLowerCase()}</span>
                 {sort?.col === i && (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
@@ -468,6 +487,19 @@ export function ResultGrid(p: Props) {
                       >
                         {json && <Braces size={11} className="json-ic" />}
                         {isDef ? "DEFAULT" : v === null ? "NULL" : String(v)}
+                        {v !== null && !isDef && p.onFollow && p.link?.(ci) && (
+                          <button
+                            className="fk-go"
+                            title={`Go to ${p.link(ci)} (Ctrl+B)`}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              p.onFollow!(ri, ci);
+                            }}
+                          >
+                            <ArrowUpRight size={12} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}

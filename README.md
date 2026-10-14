@@ -24,6 +24,10 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Cell editors**: native date / datetime / timestamp / time pickers (with a "now" button); JSON cells
   (JSON columns or text that parses as JSON) open a full editor with highlighting, folding, Format / Minify and live validation.
   Right-click a cell for the context menu (editor, NULL, copy, add / delete rows).
+- **Relations**: in the Structure tab, add a foreign key from a column (`link` button) or with *Add relation*
+  (existing or new column, target table / column, ON DELETE / ON UPDATE, type checks); see which tables reference
+  this one; add / drop indexes. In the data grid, foreign key values get an arrow to jump to the referenced row
+  (`Ctrl+B`), and right-click on a key shows the rows pointing at it.
 - **WHERE filter with autocompletion** (the table's columns first, then the other tables and SQL keywords).
 - **Structure editor** (Data / Structure tab, or the icon on a table in the tree): add, drop, rename columns, change
   type / NOT NULL / DEFAULT, with a preview of the generated `ALTER TABLE` before applying. Postgres and SQLite apply it in a
@@ -95,7 +99,7 @@ src/
 
 - [ ] Query cancellation (`KILL QUERY` / `pg_cancel_backend`)
 
-- [ ] Structure: indexes, foreign keys, create / drop table, SQLite table rebuild
+- [ ] Structure: create / drop table, ER diagram, SQLite table rebuild (FK on existing columns, type changes)
 - [ ] CSV / JSON / SQL export to file, import
 - [ ] Query history, favorites
 - [ ] DDL view, indexes, foreign keys, ER diagram
