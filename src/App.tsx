@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errorMessage, type ConnectInfo, type ConnectionConfig, type ScriptResult } from "./api";
+import { schema } from "./schema";
+import { Sidebar } from "./components/Sidebar";
+import { Workspace } from "./components/Workspace";
+import { ConnectionDialog } from "./components/ConnectionDialog";
+import { Toasts, toast } from "./components/Toasts";
+import { disposeModel } from "./components/SqlEditor";
+
+export interface ConsoleTab {
+  id: string;
+  connId: string | null;
+  namespace: string | null;
+  title: string;
+  sql: string;
+}
+
+export interface ConnState {
+  status: "idle" | "connecting" | "connected" | "error";
+  info?: ConnectInfo;
+  error?: string;
+}
+
+export interface RunState {
+  running: boolean;
+  result?: ScriptResult;
+}
+
+const STORAGE_KEY = "rustgrip.consoles.v1";
+
+function loadConsoles(): { tabs: ConsoleTab[]; active: string | null } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    /* storage unavailable: start fresh */
+  }
+  return { tabs: [], active: null };
+}
+
+let counter = 0;
+const newId = () => `c${Date.now().toString(36)}${(counter++).toString(36)}`;
+
+export default function App() {
+  const [connections, setConnections] = useState<ConnectionConfig[]>([]);
+  const [conn, setConn] = useState<Record<string, ConnState>>({});
+  const [tabs, setTabs] = useState<ConsoleTab[]>(() => loadConsoles().tabs);
+  const [active, setActive] = useState<string | null>(() => loadConsoles().active);
+  const [runs, setRuns] = useState<Record<string, RunState>>({});
+  const [dialog, setDialog] = useState<{ editing: ConnectionConfig | null } | null>(null);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+
+  useEffect(() => {
+    api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)));
+  }, []);
+
+  // Persist consoles (debounced) so SQL survives restarts, like DataGrip scratch consoles.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ tabs, active }));
+      } catch {
+        /* ignore */
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [tabs, active]);
+
+  const connect = useCallback(async (id: string): Promise<ConnectInfo | null> => {
+    setConn((s) => ({ ...s, [id]: { ...s[id], status: "connecting", error: undefined } }));
+    try {
+      const info = await api.connect(id);
+      setConn((s) => ({ ...s, [id]: { status: "connected", info } }));
+      return info;
+    } catch (e) {
+      const error = errorMessage(e);
+      setConn((s) => ({ ...s, [id]: { status: "error", error } }));
+      toast.error(error);
+      return null;
+    }
+  }, []);
+
+  const disconnect = useCallback(async (id: string) => {
+    await api.disconnect(id).catch(() => {});
+    schema.clear(id);
+    setConn((s) => ({ ...s, [id]: { status: "idle" } }));
+  }, []);
+
+  const openConsole = useCallback(
+    (connId: string | null, namespace: string | null = null, sql = "") => {
+      const c = connections.find((x) => x.id === connId);
+      const sameConn = tabsRef.current.filter((t) => t.connId === connId).length;
+      const tab: ConsoleTab = {
+        id: newId(),
+        connId,
+        namespace: namespace ?? c?.database ?? null,
+        title: c ? (sameConn ? `${c.name} (${sameConn + 1})` : c.name) : "Console",
+        sql,
+      };
+      setTabs((t) => [...t, tab]);
+      setActive(tab.id);
+      if (connId && conn[connId]?.status !== "connected") connect(connId);
+      return tab.id;
+    },
+    [connections, conn, connect],
+  );
+
+  const closeConsole = useCallback((id: string) => {
+    disposeModel(id);
+    setTabs((t) => {
+      const idx = t.findIndex((x) => x.id === id);
+      const next = t.filter((x) => x.id !== id);
+      setActive((a) => (a === id ? (next[Math.min(idx, next.length - 1)]?.id ?? null) : a));
+      return next;
+    });
+  }, []);
+
+  const updateTab = useCallback((id: string, patch: Partial<ConsoleTab>) => {
+    setTabs((t) => t.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  }, []);
+
+  const run = useCallback(
+    async (tabId: string, sql: string) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab?.connId || !sql.trim()) return;
+      if (conn[tab.connId]?.status !== "connected") {
+        if (!(await connect(tab.connId))) return;
+      }
+      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true } }));
+      try {
+        const result = await api.execute(tab.connId, sql, tab.namespace);
+        setRuns((r) => ({ ...r, [tabId]: { running: false, result } }));
+        // DDL may have changed the schema: drop the cache so the tree reloads.
+        if (/^\s*(create|alter|drop|rename)\b/im.test(sql)) schema.clear(tab.connId);
+      } catch (e) {
+        setRuns((r) => ({ ...r, [tabId]: { running: false, result: { results: [], error: errorMessage(e), elapsedMs: 0 } } }));
+      }
+    },
+    [conn, connect],
+  );
+
+  const saved = async (c: ConnectionConfig) => {
+    setConnections((list) => (list.some((x) => x.id === c.id) ? list.map((x) => (x.id === c.id ? c : x)) : [...list, c]));
+    setDialog(null);
+    if (conn[c.id]?.status === "connected") await disconnect(c.id);
+  };
+
+  const remove = async (c: ConnectionConfig) => {
+    if (!confirm(`Delete connection "${c.name}"?`)) return;
+    try {
+      await api.deleteConnection(c.id);
+      setConnections((list) => list.filter((x) => x.id !== c.id));
+      setTabs((t) => t.map((x) => (x.connId === c.id ? { ...x, connId: null } : x)));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  // Global shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        const cur = tabsRef.current.find((t) => t.id === active);
+        openConsole(cur?.connId ?? connections[0]?.id ?? null, cur?.namespace ?? null);
+      } else if (mod && e.key.toLowerCase() === "w" && active) {
+        e.preventDefault();
+        closeConsole(active);
+      } else if (mod && e.key.toLowerCase() === "n" && e.shiftKey) {
+        e.preventDefault();
+        setDialog({ editing: null });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, connections, openConsole, closeConsole]);
+
+  return (
+    <div className="app">
+      <Sidebar
+        connections={connections}
+        conn={conn}
+        onConnect={connect}
+        onDisconnect={disconnect}
+        onNew={() => setDialog({ editing: null })}
+        onEdit={(c) => setDialog({ editing: c })}
+        onDelete={remove}
+        onOpenConsole={openConsole}
+      />
+      <Workspace
+        tabs={tabs}
+        active={active}
+        connections={connections}
+        conn={conn}
+        runs={runs}
+        onSelect={setActive}
+        onClose={closeConsole}
+        onNewConsole={() => openConsole(connections[0]?.id ?? null)}
+        onUpdate={updateTab}
+        onRun={run}
+        onNewConnection={() => setDialog({ editing: null })}
+      />
+      {dialog && <ConnectionDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={saved} />}
+      <Toasts />
+    </div>
+  );
+}

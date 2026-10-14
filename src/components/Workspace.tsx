@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState } from "react";
+import { Database, LoaderCircle, Play, Plus, SquareTerminal, X, ListVideo } from "lucide-react";
+import type { ConnectionConfig } from "../api";
+import type { ConnState, ConsoleTab, RunState } from "../App";
+import { schema } from "../schema";
+import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
+import { ResultsPanel } from "./ResultsPanel";
+import { KindIcon } from "./KindIcon";
+
+interface Props {
+  tabs: ConsoleTab[];
+  active: string | null;
+  connections: ConnectionConfig[];
+  conn: Record<string, ConnState>;
+  runs: Record<string, RunState>;
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+  onNewConsole: () => void;
+  onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
+  onRun: (tabId: string, sql: string) => void;
+  onNewConnection: () => void;
+}
+
+export function Workspace(p: Props) {
+  const tab = p.tabs.find((t) => t.id === p.active) ?? null;
+  const connection = p.connections.find((c) => c.id === tab?.connId) ?? null;
+  const state = tab?.connId ? p.conn[tab.connId] : undefined;
+  const run = tab ? p.runs[tab.id] : undefined;
+  const editor = useRef<SqlEditorHandle>(null);
+  const [split, setSplit] = useState(() => readSplit());
+  const body = useRef<HTMLDivElement>(null);
+
+  // Prefetch tables of the console's namespace so autocompletion is instant.
+  useEffect(() => {
+    if (tab?.connId && tab.namespace && state?.status === "connected") {
+      schema.tables(tab.connId, tab.namespace).catch(() => {});
+    }
+  }, [tab?.connId, tab?.namespace, state?.status]);
+
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const rect = body.current!.getBoundingClientRect();
+    const move = (ev: PointerEvent) => {
+      const ratio = Math.min(0.85, Math.max(0.15, (ev.clientY - rect.top) / rect.height));
+      setSplit(ratio);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setSplit((s) => {
+        try {
+          localStorage.setItem("rustgrip.split", String(s));
+        } catch {
+          /* ignore */
+        }
+        return s;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  return (
+    <main className="workspace">
+      <div className="tabbar">
+        {p.tabs.map((t) => {
+          const c = p.connections.find((x) => x.id === t.connId);
+          return (
+            <div
+              key={t.id}
+              className={`tab ${t.id === p.active ? "active" : ""}`}
+              onClick={() => p.onSelect(t.id)}
+              onAuxClick={(e) => e.button === 1 && p.onClose(t.id)}
+              style={{ "--tab-color": c?.color || "var(--accent)" } as React.CSSProperties}
+            >
+              {c ? <KindIcon kind={c.kind} size={15} /> : <SquareTerminal size={14} />}
+              <span className="tab-title">{t.title}</span>
+              {p.runs[t.id]?.running && <LoaderCircle size={12} className="spin" />}
+              <button
+                className="tab-close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.onClose(t.id);
+                }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
+        <button className="icon-btn tab-new" title="New console (Ctrl+T)" onClick={p.onNewConsole}>
+          <Plus size={15} />
+        </button>
+      </div>
+
+      {!tab ? (
+        <Welcome hasConnections={p.connections.length > 0} onNewConsole={p.onNewConsole} onNewConnection={p.onNewConnection} />
+      ) : (
+        <>
+          <div className="toolbar">
+            <button className="btn btn-run" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runCurrent()} title="Run statement at cursor (Ctrl+Enter)">
+              <Play size={14} fill="currentColor" /> Run
+            </button>
+            <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title="Run whole script (Ctrl+Shift+Enter)">
+              <ListVideo size={14} /> Run all
+            </button>
+            <div className="sep" />
+            <select
+              className="select"
+              value={tab.connId ?? ""}
+              onChange={(e) => {
+                const c = p.connections.find((x) => x.id === e.target.value);
+                p.onUpdate(tab.id, { connId: c?.id ?? null, namespace: c?.database ?? null, title: c?.name ?? "Console" });
+              }}
+            >
+              <option value="">— no connection —</option>
+              {p.connections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            {state?.info && state.info.namespaces.length > 1 && (
+              <select className="select" value={tab.namespace ?? ""} onChange={(e) => p.onUpdate(tab.id, { namespace: e.target.value || null })}>
+                <option value="">— schema —</option>
+                {state.info.namespaces.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="grow" />
+            {state?.status === "connecting" && (
+              <span className="muted small">
+                <LoaderCircle size={12} className="spin" /> connecting…
+              </span>
+            )}
+            {state?.info && <span className="muted small ellipsis" title={state.info.version}>{state.info.version}</span>}
+          </div>
+          <div className="console-body" ref={body}>
+            <div className="editor-pane" style={{ height: `${split * 100}%` }}>
+              <SqlEditor
+                ref={editor}
+                tab={tab}
+                kind={connection?.kind ?? null}
+                onChange={(sql) => p.onUpdate(tab.id, { sql })}
+                onRun={(sql) => p.onRun(tab.id, sql)}
+              />
+            </div>
+            <div className="splitter" onPointerDown={startDrag} />
+            <div className="results-pane">
+              <ResultsPanel run={run} key={tab.id} />
+            </div>
+          </div>
+        </>
+      )}
+    </main>
+  );
+}
+
+function readSplit() {
+  try {
+    const v = Number(localStorage.getItem("rustgrip.split"));
+    if (v > 0.1 && v < 0.9) return v;
+  } catch {
+    /* ignore */
+  }
+  return 0.45;
+}
+
+function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewConnection: () => void }) {
+  return (
+    <div className="welcome">
+      <Database size={44} strokeWidth={1.2} className="welcome-icon" />
+      <h1>Rustgrip</h1>
+      <p className="muted">Fast, native database client. SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
+      <div className="welcome-actions">
+        <button className="btn btn-primary" onClick={p.onNewConnection}>
+          <Plus size={14} /> New connection
+        </button>
+        {p.hasConnections && (
+          <button className="btn" onClick={p.onNewConsole}>
+            <SquareTerminal size={14} /> New console
+          </button>
+        )}
+      </div>
+      <div className="shortcuts">
+        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run statement · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> run all · <kbd>Ctrl</kbd>+<kbd>T</kbd> new console ·{" "}
+        <kbd>Ctrl</kbd>+<kbd>W</kbd> close
+      </div>
+    </div>
+  );
+}

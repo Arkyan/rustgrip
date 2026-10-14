@@ -1,0 +1,99 @@
+//! Detects database containers running in the local Docker daemon and turns
+//! them into ready-to-save connection drafts (port, user, password, db).
+
+use std::collections::HashMap;
+
+use bollard::Docker;
+use bollard::query_parameters::ListContainersOptions;
+use serde::Serialize;
+
+use crate::config::DbKind;
+use crate::error::Result;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerCandidate {
+    pub container_id: String,
+    pub name: String,
+    pub image: String,
+    pub kind: DbKind,
+    /// Port published on the host, if any.
+    pub host_port: Option<u16>,
+    pub user: String,
+    pub password: Option<String>,
+    pub database: Option<String>,
+    pub status: String,
+}
+
+fn guess_kind(image: &str) -> Option<DbKind> {
+    let image = image.rsplit('/').next().unwrap_or(image).to_lowercase();
+    if image.starts_with("mariadb") {
+        Some(DbKind::Mariadb)
+    } else if image.starts_with("mysql") || image.starts_with("percona") {
+        Some(DbKind::Mysql)
+    } else if image.starts_with("postgres") || image.starts_with("postgis") || image.starts_with("timescale") {
+        Some(DbKind::Postgres)
+    } else {
+        None
+    }
+}
+
+pub async fn discover() -> Result<Vec<DockerCandidate>> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let containers = docker.list_containers(Some(ListContainersOptions { all: false, ..Default::default() })).await?;
+
+    let mut out = Vec::new();
+    for c in containers {
+        let image = c.image.clone().unwrap_or_default();
+        let Some(kind) = guess_kind(&image) else { continue };
+        let id = c.id.clone().unwrap_or_default();
+        let internal = kind.default_port();
+        let host_port = c
+            .ports
+            .iter()
+            .flatten()
+            .find(|p| p.private_port == internal && p.public_port.is_some())
+            .and_then(|p| p.public_port);
+
+        let env: HashMap<String, String> = docker
+            .inspect_container(&id, None)
+            .await
+            .ok()
+            .and_then(|i| i.config)
+            .and_then(|cfg| cfg.env)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
+            .collect();
+        let var = |keys: &[&str]| keys.iter().find_map(|k| env.get(*k).cloned());
+
+        let (user, password, database) = match kind {
+            DbKind::Postgres => (
+                var(&["POSTGRES_USER"]).unwrap_or_else(|| "postgres".into()),
+                var(&["POSTGRES_PASSWORD"]),
+                var(&["POSTGRES_DB"]).or_else(|| var(&["POSTGRES_USER"])),
+            ),
+            _ => match var(&["MYSQL_USER", "MARIADB_USER"]) {
+                Some(user) => (user, var(&["MYSQL_PASSWORD", "MARIADB_PASSWORD"]), var(&["MYSQL_DATABASE", "MARIADB_DATABASE"])),
+                None => (
+                    "root".into(),
+                    var(&["MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"]),
+                    var(&["MYSQL_DATABASE", "MARIADB_DATABASE"]),
+                ),
+            },
+        };
+
+        out.push(DockerCandidate {
+            container_id: id,
+            name: c.names.unwrap_or_default().first().map(|n| n.trim_start_matches('/').to_owned()).unwrap_or_default(),
+            image,
+            kind,
+            host_port,
+            user,
+            password,
+            database,
+            status: c.status.unwrap_or_default(),
+        });
+    }
+    Ok(out)
+}

@@ -1,0 +1,120 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
+
+export type SshAuth = { type: "password" } | { type: "key"; path: string };
+
+export interface SshConfig {
+  host: string;
+  port: number;
+  user: string;
+  auth: SshAuth;
+}
+
+export interface ConnectionConfig {
+  id: string;
+  name: string;
+  kind: DbKind;
+  host: string;
+  port: number;
+  user: string;
+  database?: string | null;
+  filePath?: string | null;
+  ssh?: SshConfig | null;
+  color?: string | null;
+  dockerContainer?: string | null;
+}
+
+/** `undefined` keeps the stored secret, `""` clears it. */
+export interface Secrets {
+  password?: string;
+  sshSecret?: string;
+}
+
+export interface ConnectInfo {
+  version: string;
+  namespaces: string[];
+  tunnelPort: number | null;
+}
+
+export interface TableInfo {
+  name: string;
+  kind: "table" | "view";
+}
+
+export interface ColumnInfo {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  default: string | null;
+}
+
+export type Cell = string | number | boolean | null;
+
+export interface StatementResult {
+  columns: { name: string; typeName: string }[];
+  rows: Cell[][];
+  rowsAffected: number;
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+export interface ScriptResult {
+  results: StatementResult[];
+  error: string | null;
+  elapsedMs: number;
+}
+
+export interface DockerCandidate {
+  containerId: string;
+  name: string;
+  image: string;
+  kind: DbKind;
+  hostPort: number | null;
+  user: string;
+  password: string | null;
+  database: string | null;
+  status: string;
+}
+
+export const api = {
+  listConnections: () => invoke<ConnectionConfig[]>("list_connections"),
+  saveConnection: (config: ConnectionConfig, secrets: Secrets) =>
+    invoke<ConnectionConfig>("save_connection", { config, secrets }),
+  deleteConnection: (id: string) => invoke<void>("delete_connection", { id }),
+  testConnection: (config: ConnectionConfig, secrets: Secrets) =>
+    invoke<string>("test_connection", { config, secrets }),
+  connect: (id: string) => invoke<ConnectInfo>("connect", { id }),
+  disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  listNamespaces: (id: string) => invoke<string[]>("list_namespaces", { id }),
+  listTables: (id: string, namespace: string) => invoke<TableInfo[]>("list_tables", { id, namespace }),
+  listColumns: (id: string, namespace: string, table: string) =>
+    invoke<ColumnInfo[]>("list_columns", { id, namespace, table }),
+  execute: (id: string, sql: string, namespace: string | null) =>
+    invoke<ScriptResult>("execute", { id, sql, namespace }),
+  dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
+};
+
+export const KIND_LABEL: Record<DbKind, string> = {
+  sqlite: "SQLite",
+  mysql: "MySQL",
+  mariadb: "MariaDB",
+  postgres: "PostgreSQL",
+};
+
+export const DEFAULT_PORT: Record<DbKind, number> = {
+  sqlite: 0,
+  mysql: 3306,
+  mariadb: 3306,
+  postgres: 5432,
+};
+
+export function quoteIdent(kind: DbKind, name: string): string {
+  if (kind === "mysql" || kind === "mariadb") return "`" + name.replace(/`/g, "``") + "`";
+  return '"' + name.replace(/"/g, '""') + '"';
+}
+
+export function errorMessage(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}

@@ -1,0 +1,135 @@
+import { useEffect, useImperativeHandle, useRef } from "react";
+import { monaco, setEditorContext } from "../monaco";
+import { statementAt } from "../sql";
+import type { DbKind } from "../api";
+import type { ConsoleTab } from "../App";
+
+export interface SqlEditorHandle {
+  runCurrent: () => void;
+  runAll: () => void;
+}
+
+interface Props {
+  ref?: React.Ref<SqlEditorHandle>;
+  tab: ConsoleTab;
+  kind: DbKind | null;
+  onChange: (sql: string) => void;
+  onRun: (sql: string) => void;
+}
+
+const language = (kind: DbKind | null) => (kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : "sql");
+
+// One model per console: keeps undo history and cursor when switching tabs.
+const models = new Map<string, monaco.editor.ITextModel>();
+const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
+
+export function disposeModel(tabId: string) {
+  models.get(tabId)?.dispose();
+  models.delete(tabId);
+  viewStates.delete(tabId);
+}
+
+export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const cbs = useRef({ onChange, onRun });
+  cbs.current = { onChange, onRun };
+  const currentTab = useRef<string | null>(null);
+  const flash = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+
+  const runCurrent = () => {
+    const ed = editor.current;
+    const model = ed?.getModel();
+    if (!ed || !model) return;
+    const sel = ed.getSelection();
+    if (sel && !sel.isEmpty()) return cbs.current.onRun(model.getValueInRange(sel));
+    const text = model.getValue();
+    const span = statementAt(text, model.getOffsetAt(ed.getPosition()!));
+    if (!span) return;
+    const start = model.getPositionAt(span.start);
+    const end = model.getPositionAt(span.end);
+    flash.current?.set([
+      { range: monaco.Range.fromPositions(start, end), options: { className: "stmt-flash", isWholeLine: false } },
+    ]);
+    setTimeout(() => flash.current?.clear(), 450);
+    cbs.current.onRun(text.slice(span.start, span.end));
+  };
+
+  const runAll = () => {
+    const v = editor.current?.getModel()?.getValue();
+    if (v) cbs.current.onRun(v);
+  };
+
+  const actions = useRef({ runCurrent, runAll });
+  actions.current = { runCurrent, runAll };
+  useImperativeHandle(ref, () => ({ runCurrent: () => actions.current.runCurrent(), runAll: () => actions.current.runAll() }), []);
+
+  useEffect(() => {
+    const ed = monaco.editor.create(host.current!, {
+      theme: "rustgrip-dark",
+      automaticLayout: true,
+      minimap: { enabled: false },
+      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+      fontSize: 13.5,
+      lineHeight: 21,
+      fontLigatures: true,
+      padding: { top: 10 },
+      scrollBeyondLastLine: false,
+      renderLineHighlight: "line",
+      smoothScrolling: true,
+      cursorBlinking: "smooth",
+      cursorSmoothCaretAnimation: "on",
+      tabSize: 2,
+      wordBasedSuggestions: "off",
+      quickSuggestions: { other: true, comments: false, strings: false },
+      suggest: { showWords: false },
+      model: null,
+    });
+    editor.current = ed;
+    flash.current = ed.createDecorationsCollection();
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => actions.current.runCurrent());
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => actions.current.runAll());
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sub = ed.onDidChangeModelContent(() => {
+      clearTimeout(timer);
+      const value = ed.getValue();
+      timer = setTimeout(() => cbs.current.onChange(value), 250);
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.dispose();
+      if (currentTab.current) viewStates.set(currentTab.current, ed.saveViewState());
+      ed.dispose();
+      editor.current = null;
+    };
+  }, []);
+
+  // Swap model when the active console changes.
+  useEffect(() => {
+    const ed = editor.current;
+    if (!ed) return;
+    if (currentTab.current && currentTab.current !== tab.id) viewStates.set(currentTab.current, ed.saveViewState());
+    let model = models.get(tab.id);
+    if (!model) {
+      model = monaco.editor.createModel(tab.sql, language(kind), monaco.Uri.parse(`inmemory://console/${tab.id}.sql`));
+      models.set(tab.id, model);
+    }
+    if (ed.getModel() !== model) {
+      ed.setModel(model);
+      const vs = viewStates.get(tab.id);
+      if (vs) ed.restoreViewState(vs);
+    }
+    currentTab.current = tab.id;
+    ed.focus();
+  }, [tab.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const model = models.get(tab.id);
+    if (!model) return;
+    monaco.editor.setModelLanguage(model, language(kind));
+    setEditorContext(model, tab.connId, tab.namespace);
+  }, [tab.id, tab.connId, tab.namespace, kind]);
+
+  return <div className="editor-host" ref={host} />;
+}

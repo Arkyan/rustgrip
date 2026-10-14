@@ -1,0 +1,181 @@
+//! Saved connections, persisted as JSON in the app config dir.
+//! Secrets never touch that file: they live in the OS keychain.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Result;
+
+const KEYRING_SERVICE: &str = "rustgrip";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DbKind {
+    Sqlite,
+    Mysql,
+    Mariadb,
+    Postgres,
+}
+
+impl DbKind {
+    pub fn default_port(self) -> u16 {
+        match self {
+            DbKind::Sqlite => 0,
+            DbKind::Mysql | DbKind::Mariadb => 3306,
+            DbKind::Postgres => 5432,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum SshAuth {
+    Password,
+    Key { path: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: SshAuth,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionConfig {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub kind: DbKind,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    /// SQLite only.
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub ssh: Option<SshConfig>,
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Set when the connection was created from a detected Docker container.
+    #[serde(default)]
+    pub docker_container: Option<String>,
+}
+
+/// Secrets supplied alongside a config. `None` means "keep what is stored".
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Secrets {
+    pub password: Option<String>,
+    /// SSH password, or passphrase of the SSH key.
+    pub ssh_secret: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct StoreFile {
+    connections: Vec<ConnectionConfig>,
+    /// "host:port" -> SHA256 fingerprint, trust-on-first-use.
+    #[serde(default)]
+    known_hosts: HashMap<String, String>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    data: StoreFile,
+}
+
+impl Store {
+    pub fn load(dir: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("connections.json");
+        let data = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => StoreFile::default(),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self { path, data })
+    }
+
+    fn flush(&self) -> Result<()> {
+        let tmp = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.data)?)?;
+        std::fs::rename(tmp, &self.path)?;
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<ConnectionConfig> {
+        self.data.connections.clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<ConnectionConfig> {
+        self.data.connections.iter().find(|c| c.id == id).cloned()
+    }
+
+    pub fn upsert(&mut self, mut cfg: ConnectionConfig, secrets: &Secrets) -> Result<ConnectionConfig> {
+        if cfg.id.is_empty() {
+            cfg.id = uuid::Uuid::new_v4().to_string();
+        }
+        save_secrets(&cfg.id, secrets)?;
+        match self.data.connections.iter_mut().find(|c| c.id == cfg.id) {
+            Some(existing) => *existing = cfg.clone(),
+            None => self.data.connections.push(cfg.clone()),
+        }
+        self.flush()?;
+        Ok(cfg)
+    }
+
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        self.data.connections.retain(|c| c.id != id);
+        for slot in ["db", "ssh"] {
+            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}")) {
+                let _ = entry.delete_credential();
+            }
+        }
+        self.flush()
+    }
+
+    pub fn known_host(&self, host_port: &str) -> Option<String> {
+        self.data.known_hosts.get(host_port).cloned()
+    }
+
+    pub fn trust_host(&mut self, host_port: String, fingerprint: String) -> Result<()> {
+        self.data.known_hosts.insert(host_port, fingerprint);
+        self.flush()
+    }
+}
+
+fn save_secrets(id: &str, secrets: &Secrets) -> Result<()> {
+    for (slot, value) in [("db", &secrets.password), ("ssh", &secrets.ssh_secret)] {
+        let Some(value) = value else { continue };
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}"))?;
+        if value.is_empty() {
+            let _ = entry.delete_credential();
+        } else {
+            entry.set_password(value)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fills missing secrets from the keychain.
+pub fn resolve_secrets(id: &str, given: Secrets) -> Secrets {
+    let read = |slot: &str| {
+        keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}"))
+            .and_then(|e| e.get_password())
+            .ok()
+    };
+    Secrets {
+        password: given.password.or_else(|| read("db")),
+        ssh_secret: given.ssh_secret.or_else(|| read("ssh")),
+    }
+}
