@@ -8,6 +8,7 @@ interface ConnSchema {
 }
 
 const cache = new Map<string, ConnSchema>();
+const listeners = new Set<(connId: string, ns: string, table: string) => void>();
 
 function entry(connId: string): ConnSchema {
   let e = cache.get(connId);
@@ -53,5 +54,18 @@ export const schema = {
 
   clear(connId: string) {
     cache.delete(connId);
+  },
+
+  /** Forget a table's columns (after a structure change) and tell the views showing it. */
+  invalidate(connId: string, ns: string, table: string) {
+    cache.get(connId)?.columns.delete(`${ns}.${table}`);
+    listeners.forEach((l) => l(connId, ns, table));
+  },
+
+  onInvalidate(l: (connId: string, ns: string, table: string) => void) {
+    listeners.add(l);
+    return () => {
+      listeners.delete(l);
+    };
   },
 };

@@ -101,6 +101,9 @@ export function Workspace(p: Props) {
         <TableView
           key={tab.id}
           connId={tab.connId}
+          kind={connection?.kind ?? null}
+          mode={tab.view ?? "data"}
+          onModeChange={(view) => p.onUpdate(tab.id, { view })}
           namespace={tab.namespace ?? ""}
           table={tab.table}
           connected={state?.status === "connected"}

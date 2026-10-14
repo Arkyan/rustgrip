@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ChevronDown, ChevronRight, Database, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
-  RefreshCw, Search, SquareTerminal, Table, Trash2, Unplug,
+  RefreshCw, Search, SquareTerminal, Table, TableProperties, Trash2, Unplug,
 } from "lucide-react";
 import { KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
@@ -18,7 +18,7 @@ interface Props {
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
   onOpenConsole: (connId: string, namespace?: string | null, sql?: string) => void;
-  onOpenTable: (connId: string, namespace: string, table: string) => void;
+  onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure") => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -206,6 +206,15 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
     if (open && !cols) schema.columns(c.id, ns, t.name).then(setCols, (e) => toast.error(errorMessage(e)));
   }, [open, cols, c.id, ns, t.name]);
 
+  // Refresh the column list after a structure change made elsewhere.
+  useEffect(
+    () =>
+      schema.onInvalidate((connId, n, table) => {
+        if (connId === c.id && n === ns && table === t.name) setCols(null);
+      }),
+    [c.id, ns, t.name],
+  );
+
   const query = () => {
     // Warm the column cache so autocompletion knows this table right away.
     schema.columns(c.id, ns, t.name).catch(() => {});
@@ -228,6 +237,9 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
         {t.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />}
         <span className="label">{t.name}</span>
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" title="Edit structure" onClick={() => onOpenTable(c.id, ns, t.name, "structure")}>
+            <TableProperties size={13} />
+          </button>
           <button className="icon-btn" title="Query in console" onClick={query}>
             <SquareTerminal size={13} />
           </button>
@@ -237,7 +249,12 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable }: {
         <div className="children">
           {!cols && <div className="row dim">Loading…</div>}
           {cols?.map((col) => (
-            <div key={col.name} className="row row-col" title={col.default ? `default ${col.default}` : undefined}>
+            <div
+              key={col.name}
+              className="row row-col"
+              title={col.default ? `default ${col.default}` : undefined}
+              onDoubleClick={() => onOpenTable(c.id, ns, t.name, "structure")}
+            >
               <span className="chev-space" />
               {col.primaryKey ? <KeyRound size={12} className="ic-key" /> : <span className="col-dot" />}
               <span className="label">{col.name}</span>

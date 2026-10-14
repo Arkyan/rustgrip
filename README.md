@@ -19,6 +19,13 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   Changes are applied in **one transaction** via parameterized UPDATEs on the primary key; if a row no longer matches exactly, nothing is saved.
   `Alt+Insert` adds a row (unset cells = DEFAULT), `Delete` marks the selected rows for deletion (Shift/Ctrl+click for multi-select).
   Tables without a primary key: insert only.
+- **Cell editors**: native date / datetime / timestamp / time pickers (with a "now" button); JSON cells
+  (JSON columns or text that parses as JSON) open a full editor with highlighting, folding, Format / Minify and live validation.
+  Right-click a cell for the context menu (editor, NULL, copy, add / delete rows).
+- **WHERE filter with autocompletion** (the table's columns first, then the other tables and SQL keywords).
+- **Structure editor** (Data / Structure tab, or the icon on a table in the tree): add, drop, rename columns, change
+  type / NOT NULL / DEFAULT, with a preview of the generated `ALTER TABLE` before applying. Postgres and SQLite apply it in a
+  transaction; on SQLite, changing the type / NULL / DEFAULT of an existing column (table rebuild) isn't supported yet.
 
 ## Development
 
@@ -65,7 +72,7 @@ src/
 
 - [ ] Query cancellation (`KILL QUERY` / `pg_cancel_backend`)
 
-- [ ] Edit the table structure (columns, indexes)
+- [ ] Structure: indexes, foreign keys, create / drop table, SQLite table rebuild
 - [ ] CSV / JSON / SQL export to file, import
 - [ ] Query history, favorites
 - [ ] DDL view, indexes, foreign keys, ER diagram

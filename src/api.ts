@@ -48,6 +48,8 @@ export interface ColumnInfo {
   nullable: boolean;
   primaryKey: boolean;
   default: string | null;
+  /** MySQL EXTRA (auto_increment, on update ...), "identity" on Postgres. */
+  extra: string | null;
 }
 
 export type Cell = string | number | boolean | null;
@@ -129,6 +131,7 @@ export const api = {
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
   applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
     invoke<number>("apply_changes", { id, namespace, table, changes }),
+  runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
 };
 

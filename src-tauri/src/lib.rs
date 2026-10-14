@@ -145,6 +145,11 @@ async fn apply_changes(
 }
 
 #[tauri::command]
+async fn run_ddl(state: State<'_, AppState>, id: String, statements: Vec<String>) -> Result<()> {
+    state.session(&id).await?.run_ddl(statements).await
+}
+
+#[tauri::command]
 async fn docker_discover() -> Result<Vec<docker::DockerCandidate>> {
     docker::discover().await
 }
@@ -173,6 +178,7 @@ pub fn run() {
             execute,
             fetch_table,
             apply_changes,
+            run_ddl,
             docker_discover,
         ])
         .run(tauri::generate_context!())

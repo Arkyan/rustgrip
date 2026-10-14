@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, ClipboardCopy, KeyRound, LoaderCircle, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, Braces, ClipboardCopy, KeyRound, LoaderCircle, Search } from "lucide-react";
 import type { Cell, StatementResult } from "../api";
+import { fromPickerValue, nowFor, pickerKind, toPickerValue } from "../cellTypes";
 import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
+import { ValueEditor, looksLikeJson } from "./ValueEditor";
 
 const ROW_H = 26;
 const NUM_W = 56;
@@ -45,6 +47,20 @@ interface Props {
   status?: React.ReactNode;
 }
 
+interface Editing {
+  r: number; // view index
+  c: number;
+  draft: string;
+  touched: boolean;
+}
+
+interface Menu {
+  x: number;
+  y: number;
+  row: number; // data index
+  col: number;
+}
+
 export function ResultGrid(p: Props) {
   const { result, edits } = p;
   const { columns, rows } = result;
@@ -55,7 +71,9 @@ export function ResultGrid(p: Props) {
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
   const [selRows, setSelRows] = useState<Set<number>>(new Set());
   const anchor = useRef<number | null>(null);
-  const [editing, setEditing] = useState<{ r: number; c: number; draft: string } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [valueEd, setValueEd] = useState<{ row: number; col: number } | null>(null);
   const [widths, setWidths] = useState<number[]>(() => initialWidths(result));
   const scroller = useRef<HTMLDivElement>(null);
   const canEdit = (row: number, c: number) => !!p.onEdit && !!p.editable?.(row, c);
@@ -94,6 +112,24 @@ export function ResultGrid(p: Props) {
   useEffect(() => {
     if ([...selRows].some((r) => r >= rows.length)) setRows(new Set([...selRows].filter((r) => r < rows.length)));
   }, [rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Close the context menu on any outside click, scroll or Escape.
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", close);
+    scroller.current?.addEventListener("scroll", close);
+    const el = scroller.current;
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", close);
+      el?.removeEventListener("scroll", close);
+    };
+  }, [menu]);
 
   /** Click on a cell or a row number: plain, Shift (range) or Ctrl (toggle). */
   const pick = (vr: number, c: number, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
@@ -150,13 +186,28 @@ export function ResultGrid(p: Props) {
     virt.scrollToIndex(r);
   };
 
+  /** JSON values open the full editor; everything else edits inline. */
+  const openCell = (r: number, c: number, initial?: string) => {
+    const row = view[r];
+    if (row === undefined) return;
+    if (initial === undefined && (looksLikeJson(columns[c].typeName, value(row, c)) || !canEdit(row, c))) {
+      setValueEd({ row, col: c });
+      return;
+    }
+    beginEdit(r, c, initial);
+  };
+
   const beginEdit = (r: number, c: number, initial?: string) => {
     const row = view[r];
     if (row === undefined || !canEdit(row, c)) return;
+    const kind = pickerKind(columns[c].typeName);
     const v = value(row, c);
     const isDef = p.isDefault?.(row, c);
+    const current = v === null || isDef ? "" : String(v);
     settled.current = false;
-    setEditing({ r, c, draft: initial ?? (v === null || isDef ? "" : String(v)) });
+    // Typing a character over a date cell just opens the picker on the current value.
+    if (kind) setEditing({ r, c, draft: toPickerValue(kind, current), touched: false });
+    else setEditing({ r, c, draft: initial ?? current, touched: initial !== undefined });
   };
 
   // External focus requests (e.g. "add row" jumps into the new row's first cell).
@@ -176,11 +227,12 @@ export function ResultGrid(p: Props) {
     if (!editing || settled.current) return;
     settled.current = true;
     const row = view[editing.r];
+    const kind = pickerKind(columns[editing.c].typeName);
+    const draft = kind ? fromPickerValue(kind, editing.draft, columns[editing.c].typeName) : editing.draft;
     const before = value(row, editing.c);
-    const draft = editing.draft;
     const isDef = p.isDefault?.(row, editing.c);
-    // Leaving an input empty keeps NULL / DEFAULT; otherwise only record real changes.
-    const changed = isDef ? draft !== "" : !(before === null && draft === "") && String(before) !== draft;
+    // Only record real changes; leaving an empty input keeps NULL / DEFAULT.
+    const changed = editing.touched && (isDef ? draft !== "" : !(before === null && draft === "") && String(before) !== draft);
     if (changed) p.onEdit!(row, editing.c, draft);
     setEditing(null);
     if (move) select(clamp(editing.r + move[0], 0, view.length - 1), clamp(editing.c + move[1], 0, columns.length - 1));
@@ -192,6 +244,8 @@ export function ResultGrid(p: Props) {
     setEditing(null);
     scroller.current?.focus();
   };
+
+  const targetRows = (row: number) => (selRows.has(row) && selRows.size ? [...selRows] : [row]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (editing) return;
@@ -206,7 +260,7 @@ export function ResultGrid(p: Props) {
     if (row === undefined) return;
     if ((e.key === "Delete" || (mod && e.key === "Backspace")) && p.onDeleteRows) {
       e.preventDefault();
-      p.onDeleteRows(selRows.size ? [...selRows] : [row]);
+      p.onDeleteRows(targetRows(row));
       return;
     }
     if (mod && e.key.toLowerCase() === "c") {
@@ -220,9 +274,14 @@ export function ResultGrid(p: Props) {
       p.onEdit!(row, sel.c, null);
       return;
     }
-    if ((e.key === "Enter" || e.key === "F2") && canEdit(row, sel.c)) {
+    if (e.key === "Enter" && e.shiftKey) {
       e.preventDefault();
-      beginEdit(sel.r, sel.c);
+      setValueEd({ row, col: sel.c });
+      return;
+    }
+    if (e.key === "Enter" || e.key === "F2") {
+      e.preventDefault();
+      openCell(sel.r, sel.c);
       return;
     }
     // Typing a character starts editing with it, like a spreadsheet.
@@ -247,12 +306,42 @@ export function ResultGrid(p: Props) {
     }
   };
 
+  const tsv = (rowIdx: number[]) =>
+    rowIdx.map((i) => rows[i].map((_, c) => (value(i, c) === null ? "" : String(value(i, c)).replace(/[\t\n]/g, " "))).join("\t")).join("\n");
+
   const asDelimited = (sep: string) => {
     const esc = (v: Cell) => {
       const s = v === null ? "" : String(v);
       return sep === "," && /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s.replace(/[\t\n]/g, " ");
     };
     return [columns.map((c) => esc(c.name)).join(sep), ...view.map((i) => rows[i].map((_, c) => esc(value(i, c))).join(sep))].join("\n");
+  };
+
+  const onContextMenu = (e: React.MouseEvent, vr: number, c: number) => {
+    e.preventDefault();
+    const row = view[vr];
+    // Right-clicking inside a multi-row selection keeps it.
+    if (!selRows.has(row)) pick(vr, c, { shiftKey: false, ctrlKey: false, metaKey: false });
+    else setSel({ r: vr, c });
+    setMenu({ x: e.clientX, y: e.clientY, row, col: c });
+  };
+
+  const menuItems = (m: Menu) => {
+    const vr = view.indexOf(m.row);
+    const editableCell = canEdit(m.row, m.col);
+    const rowsSel = targetRows(m.row);
+    const plural = rowsSel.length > 1 ? `${rowsSel.length} rows` : "row";
+    return [
+      { label: editableCell ? "Open in editor" : "View value", hint: "Shift+Enter", run: () => setValueEd({ row: m.row, col: m.col }) },
+      editableCell && { label: "Edit cell", hint: "Enter", run: () => beginEdit(vr, m.col) },
+      editableCell && { label: "Set NULL", hint: "Ctrl+Alt+N", run: () => p.onEdit!(m.row, m.col, null) },
+      "-",
+      { label: "Copy value", hint: "Ctrl+C", run: () => copy(fmtCopy(value(m.row, m.col)), "cell") },
+      { label: `Copy ${plural} (TSV)`, run: () => copy(tsv(rowsSel), plural) },
+      (p.onAddRow || p.onDeleteRows) && "-",
+      p.onAddRow && { label: "Add row", hint: "Alt+Insert", run: () => p.onAddRow!() },
+      p.onDeleteRows && { label: `Delete ${plural}`, hint: "Delete", danger: true, run: () => p.onDeleteRows!(rowsSel) },
+    ].filter(Boolean) as ({ label: string; hint?: string; danger?: boolean; run: () => void } | "-")[];
   };
 
   return (
@@ -299,21 +388,40 @@ export function ResultGrid(p: Props) {
               return (
                 <div
                   key={vr.key}
-                  className={`gr ${vr.index % 2 ? "odd" : ""} ${selRows.has(ri) ? "row-sel" : ""} ${extra}`}
+                  className={`gr ${vr.index % 2 ? "odd" : ""} ${selRows.has(ri) ? "row-sel" : ""} ${extra} ${editing?.r === vr.index ? "has-editor" : ""}`}
                   style={{ transform: `translateY(${vr.start}px)`, width: total }}
                 >
-                  <div className="gc num" style={{ width: NUM_W }} onMouseDown={(e) => pick(vr.index, sel?.c ?? 0, e)}>
+                  <div
+                    className="gc num"
+                    style={{ width: NUM_W }}
+                    onMouseDown={(e) => e.button === 0 && pick(vr.index, sel?.c ?? 0, e)}
+                    onContextMenu={(e) => onContextMenu(e, vr.index, sel?.c ?? 0)}
+                  >
                     {extra.includes("row-new") ? "+" : (p.rowOffset ?? 0) + ri + 1}
                   </div>
-                  {columns.map((_, ci) => {
+                  {columns.map((col, ci) => {
                     if (editing && editing.r === vr.index && editing.c === ci) {
+                      const kind = pickerKind(col.typeName);
                       return (
-                        <div key={ci} className="gc editing" style={{ width: widths[ci] }}>
+                        <div key={ci} className={`gc editing ${kind ? "picker" : ""}`} style={{ width: widths[ci] }}>
                           <input
                             autoFocus
+                            type={kind === "date" ? "date" : kind === "time" ? "time" : kind === "datetime" ? "datetime-local" : "text"}
+                            step={kind && kind !== "date" ? 1 : undefined}
                             value={editing.draft}
                             placeholder={p.isDefault?.(ri, ci) ? "DEFAULT" : ""}
-                            onChange={(e) => setEditing({ ...editing, draft: e.target.value })}
+                            ref={(el) => {
+                              // Open the calendar right away for date/time columns.
+                              if (el && kind && !el.dataset.opened) {
+                                el.dataset.opened = "1";
+                                try {
+                                  el.showPicker();
+                                } catch {
+                                  /* needs a user gesture; the calendar icon still works */
+                                }
+                              }
+                            }}
+                            onChange={(e) => setEditing({ ...editing, draft: e.target.value, touched: true })}
                             onBlur={() => commit()}
                             onKeyDown={(e) => {
                               e.stopPropagation();
@@ -329,20 +437,36 @@ export function ResultGrid(p: Props) {
                               }
                             }}
                           />
+                          {kind && (
+                            <button
+                              className="now-btn"
+                              title="Now"
+                              onMouseDown={(e) => {
+                                // Keep focus in the input so it doesn't blur-commit.
+                                e.preventDefault();
+                                setEditing({ ...editing, draft: nowFor(kind, col.typeName), touched: true });
+                              }}
+                            >
+                              now
+                            </button>
+                          )}
                         </div>
                       );
                     }
                     const isDef = p.isDefault?.(ri, ci);
                     const v = value(ri, ci);
                     const edited = edits?.has(editKey(ri, ci));
+                    const json = typeof v === "string" && (v[0] === "{" || v[0] === "[");
                     return (
                       <div
                         key={ci}
                         className={`gc ${isDef ? "def" : cellClass(v)} ${edited ? "edited" : ""} ${sel?.r === vr.index && sel.c === ci ? "sel" : ""}`}
                         style={{ width: widths[ci] }}
-                        onMouseDown={(e) => pick(vr.index, ci, e)}
-                        onDoubleClick={() => (canEdit(ri, ci) ? beginEdit(vr.index, ci) : copy(fmtCopy(v), "cell"))}
+                        onMouseDown={(e) => e.button === 0 && pick(vr.index, ci, e)}
+                        onDoubleClick={() => openCell(vr.index, ci)}
+                        onContextMenu={(e) => onContextMenu(e, vr.index, ci)}
                       >
+                        {json && <Braces size={11} className="json-ic" />}
                         {isDef ? "DEFAULT" : v === null ? "NULL" : String(v)}
                       </div>
                     );
@@ -353,6 +477,46 @@ export function ResultGrid(p: Props) {
           </div>
         </div>
       </div>
+
+      {menu && (
+        <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()}>
+          {menuItems(menu).map((it, i) =>
+            it === "-" ? (
+              <div key={i} className="ctx-sep" />
+            ) : (
+              <button
+                key={i}
+                className={`ctx-item ${it.danger ? "danger" : ""}`}
+                onClick={() => {
+                  setMenu(null);
+                  it.run();
+                  scroller.current?.focus();
+                }}
+              >
+                <span>{it.label}</span>
+                {it.hint && <kbd>{it.hint}</kbd>}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+
+      {valueEd && (
+        <ValueEditor
+          column={columns[valueEd.col].name}
+          typeName={columns[valueEd.col].typeName}
+          value={p.isDefault?.(valueEd.row, valueEd.col) ? null : value(valueEd.row, valueEd.col)}
+          readOnly={!canEdit(valueEd.row, valueEd.col)}
+          onApply={(v) => {
+            const before = value(valueEd.row, valueEd.col);
+            if (String(before) !== String(v)) p.onEdit!(valueEd.row, valueEd.col, v);
+          }}
+          onClose={() => {
+            setValueEd(null);
+            setTimeout(() => scroller.current?.focus(), 0);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -5,12 +5,25 @@
 type Row = (string | number | null)[];
 
 const columns = [
-  { name: "id", typeName: "INTEGER", dataType: "INTEGER", primaryKey: true },
-  { name: "email", typeName: "TEXT", dataType: "TEXT", primaryKey: false },
-  { name: "name", typeName: "TEXT", dataType: "TEXT", primaryKey: false },
-  { name: "score", typeName: "REAL", dataType: "REAL", primaryKey: false },
+  { name: "id", typeName: "INTEGER", dataType: "INTEGER", primaryKey: true, extra: "auto_increment" },
+  { name: "email", typeName: "TEXT", dataType: "TEXT", primaryKey: false, extra: null },
+  { name: "name", typeName: "TEXT", dataType: "TEXT", primaryKey: false, extra: null },
+  { name: "score", typeName: "REAL", dataType: "REAL", primaryKey: false, extra: null },
+  { name: "created_at", typeName: "DATETIME", dataType: "DATETIME", primaryKey: false, extra: null },
+  { name: "birthday", typeName: "DATE", dataType: "DATE", primaryKey: false, extra: null },
+  { name: "vehicle", typeName: "JSON", dataType: "JSON", primaryKey: false, extra: null },
 ];
-const rows: Row[] = Array.from({ length: 1234 }, (_, i) => [i + 1, `user${i + 1}@example.com`, `User ${i + 1}`, i % 7 ? Math.round(i * 13.7) / 10 : null]);
+const vehicle = (i: number) =>
+  JSON.stringify({ model: -1041692462 + i, plate: `CXO${8670 + i}`, fuelLevel: 65.0, neonEnabled: [false, false, false, false], extras: { "1": false, "2": 1 }, neonColor: [255, 0, 255] });
+const rows: Row[] = Array.from({ length: 1234 }, (_, i) => [
+  i + 1,
+  `user${i + 1}@example.com`,
+  `User ${i + 1}`,
+  i % 7 ? Math.round(i * 13.7) / 10 : null,
+  `2024-0${(i % 9) + 1}-1${i % 10} 1${i % 10}:2${i % 10}:0${i % 10}`,
+  i % 3 ? `199${i % 10}-0${(i % 9) + 1}-2${i % 9}` : null,
+  i % 4 ? vehicle(i) : null,
+]);
 
 const connection = { id: "demo", name: "Demo SQLite", kind: "sqlite", host: "", port: 0, user: "", filePath: "demo.db", color: "#F97316" };
 
@@ -19,7 +32,11 @@ const handlers: Record<string, (a: any) => unknown> = {
   connect: () => ({ version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null }),
   list_namespaces: () => ["main"],
   list_tables: () => [{ name: "users", kind: "table" }, { name: "logs", kind: "table" }],
-  list_columns: () => columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey, default: null })),
+  list_columns: () =>
+    columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey, default: null, extra: c.extra })),
+  run_ddl: ({ statements }) => {
+    console.info("[mock] DDL", statements);
+  },
   fetch_table: ({ query }) => {
     let r = [...rows];
     if (query.orderBy) {

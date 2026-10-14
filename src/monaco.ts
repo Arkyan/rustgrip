@@ -4,6 +4,8 @@ import EditorWorker from "monaco-editor/editor/editor.worker.start?worker";
 import { schema } from "./schema";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+// Handy for poking at editors from devtools.
+if (import.meta.env.DEV) (window as unknown as { monaco: typeof monaco }).monaco = monaco;
 
 monaco.editor.defineTheme("rustgrip-dark", {
   base: "vs-dark",
@@ -34,10 +36,15 @@ monaco.editor.defineTheme("rustgrip-dark", {
 });
 
 /** Which connection/namespace the focused editor belongs to; drives completion. */
-const editorContext = new Map<string, { connId: string | null; namespace: string | null }>();
+const editorContext = new Map<string, { connId: string | null; namespace: string | null; table?: string }>();
 
-export function setEditorContext(model: monaco.editor.ITextModel, connId: string | null, namespace: string | null) {
-  editorContext.set(model.uri.toString(), { connId, namespace });
+/** `table`: the table being filtered (WHERE box); its columns rank first. */
+export function setEditorContext(model: monaco.editor.ITextModel, connId: string | null, namespace: string | null, table?: string) {
+  editorContext.set(model.uri.toString(), { connId, namespace, table });
+}
+
+export function clearEditorContext(model: monaco.editor.ITextModel) {
+  editorContext.delete(model.uri.toString());
 }
 
 const KEYWORDS = [
@@ -79,7 +86,7 @@ for (const lang of ["sql", "mysql", "pgsql"]) {
 
       // Columns of tables already referenced in the script rank first.
       const text = model.getValue();
-      const referenced = new Set<string>();
+      const referenced = new Set<string>(ctx.table ? [ctx.table] : []);
       for (const m of text.matchAll(/(?:from|join|update|into)\s+[`"]?([\w$]+)/gi)) referenced.add(m[1]);
       if (namespace) {
         await Promise.all(
@@ -119,3 +126,28 @@ function resolveAlias(sql: string, alias: string): string {
 }
 
 export { monaco };
+
+// Lightweight JSON highlighting for the value editor (no language worker needed).
+monaco.languages.register({ id: "json-lite" });
+monaco.languages.setLanguageConfiguration("json-lite", {
+  brackets: [
+    ["{", "}"],
+    ["[", "]"],
+  ],
+  autoClosingPairs: [
+    { open: "{", close: "}" },
+    { open: "[", close: "]" },
+    { open: '"', close: '"', notIn: ["string"] },
+  ],
+});
+monaco.languages.setMonarchTokensProvider("json-lite", {
+  tokenizer: {
+    root: [
+      [/"(?:[^"\\]|\\.)*"(?=\s*:)/, "type"],
+      [/"(?:[^"\\]|\\.)*"/, "string"],
+      [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"],
+      [/\b(?:true|false|null)\b/, "keyword"],
+      [/[{}[\],:]/, "delimiter"],
+    ],
+  },
+});

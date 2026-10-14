@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
-import { api, errorMessage, type Cell, type ColumnInfo, type KeyValue, type TableChanges, type TablePage } from "../api";
+import { api, errorMessage, type Cell, type ColumnInfo, type DbKind, type KeyValue, type TableChanges, type TablePage } from "../api";
 import { schema } from "../schema";
 import { ResultGrid, editKey, type Edits, type FocusRequest, type Sort } from "./ResultGrid";
 import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
+import { WhereInput } from "./WhereInput";
+import { StructureEditor } from "./StructureEditor";
 
 const PAGE = 500;
 
+export type TableMode = "data" | "structure";
+
 interface Props {
   connId: string;
+  kind: DbKind | null;
+  mode: TableMode;
+  onModeChange: (m: TableMode) => void;
   namespace: string;
   table: string;
   connected: boolean;
@@ -19,7 +26,7 @@ interface Props {
 const toText = (v: Cell): string | null => (v === null ? null : String(v));
 const isBinaryType = (t: string) => /blob|binary|bytea|geometry|point/i.test(t);
 
-export function TableView({ connId, namespace, table, connected, onEnsureConnected }: Props) {
+export function TableView({ connId, kind, mode, onModeChange, namespace, table, connected, onEnsureConnected }: Props) {
   const [page, setPage] = useState<TablePage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,22 +212,34 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
   return (
     <div className="table-view">
       <div className="toolbar">
+        <div className="segmented">
+          <button className={mode === "data" ? "on" : ""} onClick={() => onModeChange("data")}>
+            Data
+          </button>
+          <button className={mode === "structure" ? "on" : ""} onClick={() => guard(() => onModeChange("structure"))}>
+            Structure
+          </button>
+        </div>
+        {mode === "data" && (
+          <>
         <button className="icon-btn" title="Reload" onClick={() => guard(load)} disabled={loading}>
           <RefreshCw size={14} className={loading ? "spin" : ""} />
         </button>
         <div className="where">
           <span className="where-kw">WHERE</span>
-          <input
-            placeholder="id > 10 AND name LIKE 'a%'"
+          <WhereInput
+            connId={connId}
+            kind={kind}
+            namespace={namespace}
+            table={table}
             value={filterDraft}
-            onChange={(e) => setFilterDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter")
-                guard(() => {
-                  setOffset(0);
-                  setFilter(filterDraft.trim());
-                });
-            }}
+            onChange={setFilterDraft}
+            onSubmit={(v) =>
+              guard(() => {
+                setOffset(0);
+                setFilter(v);
+              })
+            }
           />
         </div>
         <div className="pager">
@@ -268,16 +287,31 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
             </button>
           </>
         )}
+          </>
+        )}
       </div>
 
-      {error && (
+      {mode === "structure" && kind && (
+        <StructureEditor
+          connId={connId}
+          kind={kind}
+          namespace={namespace}
+          table={table}
+          onChanged={() => {
+            setSort(null);
+            load();
+          }}
+        />
+      )}
+
+      {mode === "data" && error && (
         <div className="error-banner">
           <CircleAlert size={15} />
           <pre>{error}</pre>
         </div>
       )}
 
-      {result ? (
+      {mode !== "data" ? null : result ? (
         <ResultGrid
           key={`${connId}/${namespace}/${table}`}
           result={result}

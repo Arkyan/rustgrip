@@ -63,6 +63,8 @@ pub struct ColumnInfo {
     pub nullable: bool,
     pub primary_key: bool,
     pub default: Option<String>,
+    /// MySQL EXTRA (auto_increment, on update ...), "identity" on Postgres.
+    pub extra: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -264,6 +266,40 @@ impl Session {
         Ok(TablePage { result, total })
     }
 
+    /// Runs DDL statements (structure changes). Postgres and SQLite run them in one
+    /// transaction; MySQL commits each DDL implicitly, so they run one by one.
+    pub async fn run_ddl(&self, statements: Vec<String>) -> Result<()> {
+        macro_rules! run {
+            ($pool:expr, $tx:expr) => {{
+                if $tx {
+                    let mut tx = $pool.begin().await?;
+                    for (i, sql) in statements.into_iter().enumerate() {
+                        tx.execute(sqlx::raw_sql(AssertSqlSafe(sql)))
+                            .await
+                            .map_err(|e| Error::msg(format!("Statement {} failed: {e}. Nothing was changed.", i + 1)))?;
+                    }
+                    tx.commit().await?;
+                } else {
+                    let total = statements.len();
+                    for (i, sql) in statements.into_iter().enumerate() {
+                        $pool.execute(sqlx::raw_sql(AssertSqlSafe(sql))).await.map_err(|e| {
+                            Error::msg(format!(
+                                "Statement {} of {total} failed: {e}. The {i} statement(s) before it were already applied (MySQL can't roll back DDL).",
+                                i + 1
+                            ))
+                        })?;
+                    }
+                }
+            }};
+        }
+        match &self.backend {
+            Backend::Sqlite { pool, .. } => run!(pool, true),
+            Backend::MySql { pool, .. } => run!(pool, false),
+            Backend::Postgres { pool, .. } => run!(pool, true),
+        }
+        Ok(())
+    }
+
     /// Applies updates, deletes and inserts in one transaction: all or nothing.
     /// Updates and deletes must hit exactly one row (matched on the primary key),
     /// otherwise everything is rolled back.
@@ -442,11 +478,11 @@ impl Session {
         let (sql, binds): (&'static str, [&str; 2]) = match &self.backend {
             Backend::Sqlite { .. } => (
                 "SELECT name, type, CASE WHEN \"notnull\" = 1 THEN 'NO' ELSE 'YES' END, \
-                 CASE WHEN pk > 0 THEN 'PRI' ELSE '' END, dflt_value FROM pragma_table_info(?, ?)",
+                 CASE WHEN pk > 0 THEN 'PRI' ELSE '' END, dflt_value, NULL FROM pragma_table_info(?, ?)",
                 [table, ns],
             ),
             Backend::MySql { .. } => (
-                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT \
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA \
                  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
                 [ns, table],
             ),
@@ -455,7 +491,8 @@ impl Session {
                    CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, \
                    CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary \
                      AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END, \
-                   pg_get_expr(d.adbin, d.adrelid) \
+                   pg_get_expr(d.adbin, d.adrelid), \
+                   CASE WHEN a.attidentity <> '' THEN 'identity' ELSE NULL END \
                  FROM pg_attribute a \
                  JOIN pg_class c ON c.oid = a.attrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -476,6 +513,7 @@ impl Session {
                     nullable: get(2).as_deref() != Some("NO"),
                     primary_key: get(3).as_deref() == Some("PRI"),
                     default: get(4),
+                    extra: get(5).filter(|e| !e.is_empty()),
                 }
             })
             .collect())
@@ -801,6 +839,23 @@ mod edit_tests {
         assert!(s.apply_changes("main", "t", bad).await.is_err());
         let r = s.execute("SELECT COUNT(*) FROM t WHERE name = 'ghost'".into(), None).await;
         assert_eq!(r.results[0].rows[0][0], Value::from(0));
+
+        // Structure change: add + rename a column, in one transaction.
+        s.run_ddl(vec![
+            "ALTER TABLE \"main\".\"t\" ADD COLUMN \"flag\" INTEGER NOT NULL DEFAULT 7".into(),
+            "ALTER TABLE \"main\".\"t\" RENAME COLUMN \"n\" TO \"qty\"".into(),
+        ])
+        .await
+        .unwrap();
+        let cols = s.columns("main", "t").await.unwrap();
+        assert_eq!(cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "name", "qty", "flag"]);
+        assert_eq!(cols[3].default.as_deref(), Some("7"));
+        // A failing statement rolls back the ones before it.
+        let err = s
+            .run_ddl(vec!["ALTER TABLE t ADD COLUMN x TEXT".into(), "ALTER TABLE nope ADD COLUMN y TEXT".into()])
+            .await;
+        assert!(err.unwrap_err().to_string().contains("Statement 2"));
+        assert_eq!(s.columns("main", "t").await.unwrap().len(), 4);
 
         s.close().await;
         let _ = std::fs::remove_dir_all(dir);

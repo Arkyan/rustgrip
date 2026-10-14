@@ -12,6 +12,7 @@ export interface ConsoleTab {
   /** "table" = data editor for `table`; default is a SQL console. */
   kind?: "console" | "table";
   table?: string;
+  view?: "data" | "structure";
   connId: string | null;
   namespace: string | null;
   title: string;
@@ -110,10 +111,13 @@ export default function App() {
   );
 
   const openTable = useCallback(
-    (connId: string, namespace: string, table: string) => {
+    (connId: string, namespace: string, table: string, view: "data" | "structure" = "data") => {
       const existing = tabsRef.current.find((t) => t.kind === "table" && t.connId === connId && t.namespace === namespace && t.table === table);
-      if (existing) return setActive(existing.id);
-      const tab: ConsoleTab = { id: newId(), kind: "table", connId, namespace, table, title: table, sql: "" };
+      if (existing) {
+        setTabs((ts) => ts.map((t) => (t.id === existing.id ? { ...t, view } : t)));
+        return setActive(existing.id);
+      }
+      const tab: ConsoleTab = { id: newId(), kind: "table", connId, namespace, table, title: table, sql: "", view };
       setTabs((t) => [...t, tab]);
       setActive(tab.id);
     },
