@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Eye, History, Plug, Plus, Search, SquareTerminal, Table, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, History, Plug, Plus, Search, SquareTerminal, Table, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
 import { KindIcon } from "./KindIcon";
+import { commands } from "../history";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -125,6 +126,7 @@ export function CommandPalette(p: Props) {
       ["New connection", <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
       ["Query history", <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
       ["Close all tabs", <XCircle size={14} />, p.onCloseAll],
+      ["Check for updates", <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       ["Connect all", <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
     ];
     for (const [label, icon, run, hint] of actions) out.push({ key: `a:${label}`, icon, label, detail: hint, group: "Actions", run });

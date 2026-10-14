@@ -1,25 +1,45 @@
 name: Release
 
-# Push a tag like v0.2.0 (matching the version in tauri.conf.json) to build the
-# installers for every platform. They land in a DRAFT release: review it, then publish.
+# Every push to master updates a "Release vX.Y.Z" pull request (release-please),
+# built from the conventional commits (feat: / fix: / feat!:). Merging that PR
+# creates the GitHub release; the build job then attaches signed installers and
+# the updater manifest (latest.json) the app checks for auto-updates.
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [master]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # tag + GitHub release
+      pull-requests: write # the release PR
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: rp
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
   build:
     name: Build (${{ matrix.name }})
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
-      contents: write # create the draft release and upload installers
+      contents: write # upload installers to the release
     strategy:
       fail-fast: false
       matrix:
@@ -38,15 +58,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Tag matches app version
-        shell: bash
-        run: |
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version"
-            exit 1
-          fi
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - name: Linux system libraries (WebKitGTK)
         if: runner.os == 'Linux'
@@ -69,8 +81,10 @@ jobs:
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Code signing (optional, see README > Releases). Without these the installers
-          # are unsigned: Windows SmartScreen / macOS Gatekeeper will warn users.
+          # Signs the update bundles; the app only installs updates signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # OS code signing (optional). Without it SmartScreen / Gatekeeper warn on first install.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -78,10 +92,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Rustgrip ${{ github.ref_name }}
-          releaseBody: See the assets below to download and install this version.
-          releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generateReleaseNotes: true
+          tagName: ${{ needs.release-please.outputs.tag_name }}
+          releaseDraft: false
+          uploadUpdaterJson: true
           args: ${{ matrix.args }}

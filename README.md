@@ -61,21 +61,24 @@ cd src-tauri && cargo test
 - **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck + build, `npm audit`,
   `cargo fmt`, `clippy -D warnings` and tests on Windows / macOS / Linux, and `cargo-deny`
   (security advisories, licenses, crates.io only).
-- **Release** (`.github/workflows/release.yml`): push a tag matching the app version to build the
-  Windows, macOS (universal) and Linux installers into a **draft** GitHub release:
-
-  ```bash
-  git tag v0.1.0 && git push origin v0.1.0
-  ```
-
-  Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` first; the workflow
-  refuses a tag that doesn't match. Without signing secrets the installers are unsigned (SmartScreen /
-  Gatekeeper warnings); macOS signing reads the `APPLE_*` repository secrets.
+- **Releases** (`.github/workflows/release.yml`): [release-please](https://github.com/googleapis/release-please)
+  keeps a *Release vX.Y.Z* pull request up to date from the conventional commits (`feat:` → minor, `fix:` → patch,
+  `feat!:` → major) with the changelog and the version bumped everywhere (package.json, tauri.conf.json, Cargo.toml/lock).
+  Merging it publishes the GitHub release and builds the signed Windows / macOS (universal) / Linux installers.
+- **Auto-update**: the app checks `latest.json` on the latest GitHub release at startup and every 6 hours, verifies the
+  minisign signature against the public key in `tauri.conf.json`, then offers *Install & restart*
+  (also `Ctrl+K` → *Check for updates*). Needs the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; downloads only work once the repository is public.
 - **Dependabot** keeps Cargo, npm and the GitHub Actions up to date (weekly, grouped).
 
 Supply-chain hygiene: every action is pinned to a commit SHA, workflows run with read-only tokens
 (only the release job can write), checkouts don't keep credentials, `npm ci --ignore-scripts`,
 the Rust cache is only written from `master`, and release builds don't use caches.
+
+## Features at a glance
+
+Consoles with history (`Ctrl+Shift+H`) and cancellation (`Ctrl+F2`) · data editor · structure editor with
+relations and indexes · ER diagram · export / import / dumps · command palette (`Ctrl+K`).
 
 ## Architecture
 

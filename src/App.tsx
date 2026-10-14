@@ -9,6 +9,7 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { ImportHost } from "./components/ImportDialog";
 import { DialogHost } from "./components/Dialogs";
 import { CreateTableHost } from "./components/TableOps";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
@@ -343,6 +344,7 @@ export default function App() {
       <ImportHost />
       <CreateTableHost />
       <DialogHost />
+      <UpdateBanner />
     </div>
   );
 }

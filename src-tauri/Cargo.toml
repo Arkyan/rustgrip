@@ -43,6 +43,8 @@ keyring = "4"
 # Same copy sqlx links (bundled); used for sqlite3_interrupt to cancel queries.
 libsqlite3-sys = "0.37"
 csv = "1.4.0"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [profile.release]
 lto = true
