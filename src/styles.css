@@ -1145,3 +1145,40 @@ kbd {
 .chev-hit:hover {
   background: var(--bg-3);
 }
+.gr.row-sel {
+  background: #7aa2f714;
+}
+.gr.row-sel .gc.num {
+  color: var(--fg);
+  background: #7aa2f726;
+}
+.gr.row-new {
+  background: #4ade8012;
+}
+.gr.row-new .gc.num {
+  color: var(--ok);
+  font-weight: 700;
+  box-shadow: inset 2px 0 var(--ok);
+}
+.gr.row-del {
+  background: #f8717114;
+}
+.gr.row-del .gc:not(.num) {
+  color: #f87171aa;
+  text-decoration: line-through;
+}
+.gr.row-del .gc.num {
+  box-shadow: inset 2px 0 var(--err);
+}
+.gc.def {
+  color: var(--fg-3);
+  font-style: italic;
+  font-size: 11px;
+}
+.gc.num {
+  cursor: pointer;
+}
+.gc.editing input::placeholder {
+  color: var(--fg-3);
+  font-style: italic;
+}

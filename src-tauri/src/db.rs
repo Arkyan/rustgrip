@@ -104,6 +104,16 @@ pub struct CellEdit {
     pub value: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct TableChanges {
+    pub updates: Vec<CellEdit>,
+    /// Primary key values of each row to delete.
+    pub deletes: Vec<Vec<KeyValue>>,
+    /// Explicitly set columns of each new row; the others get their DEFAULT.
+    pub inserts: Vec<Vec<KeyValue>>,
+}
+
 enum Backend {
     Sqlite { pool: SqlitePool, console: Mutex<SqliteConnection> },
     MySql { pool: MySqlPool, console: Mutex<MySqlConnection> },
@@ -254,21 +264,23 @@ impl Session {
         Ok(TablePage { result, total })
     }
 
-    /// Applies cell edits in one transaction: all or nothing. Each edit must hit
-    /// exactly one row (matched on the primary key), otherwise everything is rolled back.
-    pub async fn update_cells(&self, ns: &str, table: &str, edits: Vec<CellEdit>) -> Result<u64> {
-        if edits.is_empty() {
+    /// Applies updates, deletes and inserts in one transaction: all or nothing.
+    /// Updates and deletes must hit exactly one row (matched on the primary key),
+    /// otherwise everything is rolled back.
+    pub async fn apply_changes(&self, ns: &str, table: &str, changes: TableChanges) -> Result<u64> {
+        let TableChanges { updates, deletes, inserts } = changes;
+        if updates.is_empty() && deletes.is_empty() && inserts.is_empty() {
             return Ok(0);
         }
         let target = self.qualified(ns, table);
         let is_pg = matches!(self.backend, Backend::Postgres { .. });
+        let is_mysql = matches!(self.backend, Backend::MySql { .. });
         // Postgres is strictly typed: bind everything as text and cast to the column type.
         let types: std::collections::HashMap<String, String> = if is_pg {
             self.columns(ns, table).await?.into_iter().map(|c| (c.name, c.data_type)).collect()
         } else {
             Default::default()
         };
-
         let placeholder = |col: &str, n: &mut usize| {
             *n += 1;
             if is_pg {
@@ -278,39 +290,64 @@ impl Session {
                 "?".to_owned()
             }
         };
-
-        let mut statements = Vec::with_capacity(edits.len());
-        for e in &edits {
-            if e.key.is_empty() {
-                return Err(Error::msg("Cannot edit a row without a primary key"));
+        let where_key = |key: &[KeyValue], n: &mut usize| -> Result<String> {
+            if key.is_empty() {
+                return Err(Error::msg("Cannot target a row without a primary key"));
             }
+            Ok(key
+                .iter()
+                .map(|k| format!("{} = {}", self.quote(&k.column), placeholder(&k.column, n)))
+                .collect::<Vec<_>>()
+                .join(" AND "))
+        };
+
+        // (label, sql, binds, must affect exactly one row)
+        let mut statements: Vec<(&str, String, Vec<Option<String>>, bool)> = Vec::new();
+        for e in &updates {
             let mut n = 0;
             let set = format!("{} = {}", self.quote(&e.column), placeholder(&e.column, &mut n));
-            let conds: Vec<String> = e
-                .key
-                .iter()
-                .map(|k| format!("{} = {}", self.quote(&k.column), placeholder(&k.column, &mut n)))
-                .collect();
-            let sql = format!("UPDATE {target} SET {set} WHERE {}", conds.join(" AND "));
+            let sql = format!("UPDATE {target} SET {set} WHERE {}", where_key(&e.key, &mut n)?);
             let mut binds = vec![e.value.clone()];
             binds.extend(e.key.iter().map(|k| k.value.clone()));
-            statements.push((sql, binds));
+            statements.push(("update", sql, binds, true));
+        }
+        for key in &deletes {
+            let mut n = 0;
+            let sql = format!("DELETE FROM {target} WHERE {}", where_key(key, &mut n)?);
+            statements.push(("delete", sql, key.iter().map(|k| k.value.clone()).collect(), true));
+        }
+        for row in &inserts {
+            // Columns left out get their DEFAULT (auto-increment ids, timestamps...).
+            let sql = if row.is_empty() {
+                if is_mysql { format!("INSERT INTO {target} () VALUES ()") } else { format!("INSERT INTO {target} DEFAULT VALUES") }
+            } else {
+                let mut n = 0;
+                let cols: Vec<String> = row.iter().map(|v| self.quote(&v.column)).collect();
+                let vals: Vec<String> = row.iter().map(|v| placeholder(&v.column, &mut n)).collect();
+                format!("INSERT INTO {target} ({}) VALUES ({})", cols.join(", "), vals.join(", "))
+            };
+            statements.push(("insert", sql, row.iter().map(|v| v.value.clone()).collect(), false));
         }
 
         macro_rules! apply {
             ($pool:expr) => {{
                 let mut tx = $pool.begin().await?;
                 let mut total = 0;
-                for (sql, binds) in statements {
+                for (label, sql, binds, exactly_one) in statements {
                     let mut q = sqlx::query(AssertSqlSafe(sql));
                     for b in binds {
                         q = q.bind(b);
                     }
-                    let affected = q.execute(&mut *tx).await?.rows_affected();
-                    if affected != 1 {
+                    // On error the transaction is dropped, which rolls it back.
+                    let affected = q
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| Error::msg(format!("Row {label} failed: {e}. Nothing was saved.")))?
+                        .rows_affected();
+                    if exactly_one && affected != 1 {
                         tx.rollback().await?;
                         return Err(Error::msg(format!(
-                            "An edit matched {affected} rows instead of 1 (row changed or deleted meanwhile?). Nothing was saved."
+                            "A row {label} matched {affected} rows instead of 1 (row changed or deleted meanwhile?). Nothing was saved."
                         )));
                     }
                     total += affected;
@@ -732,10 +769,11 @@ mod edit_tests {
 
         let key = |id: &str| vec![KeyValue { column: "id".into(), value: Some(id.into()) }];
         let edit = |id: &str, col: &str, v: Option<&str>| CellEdit { key: key(id), column: col.into(), value: v.map(Into::into) };
-        assert_eq!(s.update_cells("main", "t", vec![edit("1", "name", Some("z")), edit("2", "n", None)]).await.unwrap(), 2);
+        let updates = |u: Vec<CellEdit>| TableChanges { updates: u, ..Default::default() };
+        assert_eq!(s.apply_changes("main", "t", updates(vec![edit("1", "name", Some("z")), edit("2", "n", None)])).await.unwrap(), 2);
 
         // Second edit targets a missing row: the whole batch must roll back.
-        let err = s.update_cells("main", "t", vec![edit("3", "name", Some("x")), edit("99", "name", Some("y"))]).await;
+        let err = s.apply_changes("main", "t", updates(vec![edit("3", "name", Some("x")), edit("99", "name", Some("y"))])).await;
         assert!(err.is_err());
 
         let r = s.execute("SELECT name, n FROM t ORDER BY id".into(), None).await;
@@ -743,6 +781,26 @@ mod edit_tests {
         assert_eq!(rows[0][0], Value::from("z"));
         assert_eq!(rows[1][1], Value::Null);
         assert_eq!(rows[2][0], Value::from("c"), "rolled back");
+
+        // Insert (one with explicit values, one all-DEFAULT) + delete, together.
+        let kv = |c: &str, v: Option<&str>| KeyValue { column: c.into(), value: v.map(Into::into) };
+        let changes = TableChanges {
+            deletes: vec![key("2")],
+            inserts: vec![vec![kv("name", Some("new")), kv("n", Some("42"))], vec![]],
+            ..Default::default()
+        };
+        assert_eq!(s.apply_changes("main", "t", changes).await.unwrap(), 3);
+        let r = s.execute("SELECT id, name, n FROM t ORDER BY id".into(), None).await;
+        let ids: Vec<_> = r.results[0].rows.iter().map(|r| r[0].clone()).collect();
+        assert_eq!(ids, [Value::from(1), Value::from(3), Value::from(4), Value::from(5)], "row 2 deleted, ids auto-assigned");
+        assert_eq!(r.results[0].rows[2][1], Value::from("new"));
+        assert_eq!(r.results[0].rows[3][1], Value::Null);
+
+        // Deleting a missing row rolls back the insert done in the same batch.
+        let bad = TableChanges { deletes: vec![key("99")], inserts: vec![vec![kv("name", Some("ghost"))]], ..Default::default() };
+        assert!(s.apply_changes("main", "t", bad).await.is_err());
+        let r = s.execute("SELECT COUNT(*) FROM t WHERE name = 'ghost'".into(), None).await;
+        assert_eq!(r.results[0].rows[0][0], Value::from(0));
 
         s.close().await;
         let _ = std::fs::remove_dir_all(dir);

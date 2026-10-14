@@ -17,7 +17,8 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Data editor**: clicking a table opens its data (500-row pages, server-side sorting, `WHERE` filter).
   Double-click / `Enter` / typing to edit a cell, `Ctrl+Alt+N` = NULL, `Ctrl+S` to submit.
   Changes are applied in **one transaction** via parameterized UPDATEs on the primary key; if a row no longer matches exactly, nothing is saved.
-  Tables without a primary key are read-only.
+  `Alt+Insert` adds a row (unset cells = DEFAULT), `Delete` marks the selected rows for deletion (Shift/Ctrl+click for multi-select).
+  Tables without a primary key: insert only.
 
 ## Development
 
@@ -63,7 +64,7 @@ src/
 ## Roadmap
 
 - [ ] Query cancellation (`KILL QUERY` / `pg_cancel_backend`)
-- [ ] Insert / delete rows in the data editor
+
 - [ ] Edit the table structure (columns, indexes)
 - [ ] CSV / JSON / SQL export to file, import
 - [ ] Query history, favorites

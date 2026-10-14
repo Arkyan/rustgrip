@@ -12,7 +12,7 @@ use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 
 use config::{ConnectionConfig, Secrets, Store};
-use db::{CellEdit, ColumnInfo, ScriptResult, Session, TableInfo, TablePage, TableQuery};
+use db::{ColumnInfo, ScriptResult, Session, TableInfo, TableChanges, TablePage, TableQuery};
 use error::{Error, Result};
 
 struct AppState {
@@ -134,8 +134,14 @@ async fn fetch_table(state: State<'_, AppState>, id: String, query: TableQuery) 
 }
 
 #[tauri::command]
-async fn update_cells(state: State<'_, AppState>, id: String, namespace: String, table: String, edits: Vec<CellEdit>) -> Result<u64> {
-    state.session(&id).await?.update_cells(&namespace, &table, edits).await
+async fn apply_changes(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+    table: String,
+    changes: TableChanges,
+) -> Result<u64> {
+    state.session(&id).await?.apply_changes(&namespace, &table, changes).await
 }
 
 #[tauri::command]
@@ -166,7 +172,7 @@ pub fn run() {
             list_columns,
             execute,
             fetch_table,
-            update_cells,
+            apply_changes,
             docker_discover,
         ])
         .run(tauri::generate_context!())

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, Lock, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
-import { api, errorMessage, type Cell, type CellEdit, type ColumnInfo, type TablePage } from "../api";
+import { ChevronLeft, ChevronRight, CircleAlert, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
+import { api, errorMessage, type Cell, type ColumnInfo, type KeyValue, type TableChanges, type TablePage } from "../api";
 import { schema } from "../schema";
-import { ResultGrid, editKey, type Edits, type Sort } from "./ResultGrid";
+import { ResultGrid, editKey, type Edits, type FocusRequest, type Sort } from "./ResultGrid";
 import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
 
@@ -28,13 +28,33 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
   const [filterDraft, setFilterDraft] = useState("");
   const [filter, setFilter] = useState("");
   const [cols, setCols] = useState<ColumnInfo[] | null>(null);
+  // Pending changes. Rows >= `base` are new rows appended after the loaded page.
   const [edits, setEdits] = useState<Edits>(new Map());
+  const [newRows, setNewRows] = useState(0);
+  const [deleted, setDeleted] = useState<Set<number>>(new Set());
+  const [selection, setSelection] = useState<number[]>([]);
+  const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [saving, setSaving] = useState(false);
-  const editsRef = useRef(edits);
-  editsRef.current = edits;
 
-  const result = page?.result;
-  const columnNames = result?.columns.map((c) => c.name) ?? [];
+  const loaded = page?.result;
+  const base = loaded?.rows.length ?? 0;
+  const columnNames = useMemo(() => loaded?.columns.map((c) => c.name) ?? [], [loaded]);
+
+  // Loaded page + one empty row per pending insert.
+  const result = useMemo(
+    () => loaded && (newRows ? { ...loaded, rows: [...loaded.rows, ...Array.from({ length: newRows }, () => loaded.columns.map(() => null))] } : loaded),
+    [loaded, newRows],
+  );
+
+  const pendingCount = [...edits.keys()].filter((k) => Number(k.split(":")[0]) < base).length + deleted.size + newRows;
+  const pendingRef = useRef(pendingCount);
+  pendingRef.current = pendingCount;
+
+  const resetChanges = () => {
+    setEdits(new Map());
+    setNewRows(0);
+    setDeleted(new Set());
+  };
 
   const load = useCallback(async () => {
     if (!connected) {
@@ -57,7 +77,7 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
       ]);
       setPage(p);
       setCols(c);
-      setEdits(new Map());
+      resetChanges();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -71,63 +91,116 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
     load();
   }, [load]);
 
-  /** Runs `fn` unless there are unsaved edits the user doesn't want to drop. */
+  /** Runs `fn` unless there are unsaved changes the user doesn't want to drop. */
   const guard = (fn: () => void) => {
-    if (editsRef.current.size && !confirm(`Discard ${editsRef.current.size} unsaved change(s)?`)) return;
+    if (pendingRef.current && !confirm(`Discard ${pendingRef.current} unsaved change(s)?`)) return;
     fn();
   };
 
   const pkNames = useMemo(() => cols?.filter((c) => c.primaryKey).map((c) => c.name) ?? [], [cols]);
-  const keyColumns = useMemo(() => new Set(pkNames.map((n) => columnNames.indexOf(n)).filter((i) => i >= 0)), [pkNames, columnNames.join("\u0000")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const readOnly = !!cols && (pkNames.length === 0 || keyColumns.size !== pkNames.length);
+  const keyColumns = useMemo(() => new Set(pkNames.map((n) => columnNames.indexOf(n)).filter((i) => i >= 0)), [pkNames, columnNames]);
+  // Updating or deleting existing rows needs a primary key; inserting doesn't.
+  const noKey = !!cols && (pkNames.length === 0 || keyColumns.size !== pkNames.length);
 
-  const editable = (c: number) => !readOnly && !!result && !isBinaryType(result.columns[c].typeName);
+  const binary = (c: number) => !!loaded && isBinaryType(loaded.columns[c].typeName);
+  const editable = (r: number, c: number) => !binary(c) && (r >= base || (!noKey && !deleted.has(r)));
 
   const onEdit = (r: number, c: number, v: Cell) => {
     setEdits((prev) => {
       const next = new Map(prev);
-      const original = result!.rows[r][c];
-      if (toText(original) === toText(v)) next.delete(editKey(r, c));
+      // New rows keep every explicit value (even NULL); existing rows drop no-op edits.
+      if (r < base && toText(loaded!.rows[r][c]) === toText(v)) next.delete(editKey(r, c));
       else next.set(editKey(r, c), v);
       return next;
     });
   };
 
-  const submit = useCallback(async () => {
-    if (!result || !editsRef.current.size || saving) return;
-    const list: CellEdit[] = [...editsRef.current].map(([k, v]) => {
+  const addRow = () => {
+    if (!loaded) return;
+    const row = base + newRows;
+    setNewRows((n) => n + 1);
+    // Start in the first column that isn't the (usually auto-generated) primary key.
+    const col = Math.max(0, loaded.columns.findIndex((_, i) => !keyColumns.has(i) && !binary(i)));
+    setFocus({ row, col, edit: true, seq: Date.now() });
+  };
+
+  const deleteRows = (rows: number[]) => {
+    const existing = rows.filter((r) => r < base);
+    const fresh = rows.filter((r) => r >= base);
+    if (existing.length && noKey) {
+      toast.error("This table has no primary key: rows can't be deleted safely from here.");
+      return;
+    }
+    if (existing.length) {
+      setDeleted((prev) => {
+        const next = new Set(prev);
+        // Pressing Delete again on rows already marked restores them.
+        const restore = existing.every((r) => next.has(r));
+        for (const r of existing) {
+          if (restore) next.delete(r);
+          else next.add(r);
+        }
+        return next;
+      });
+    }
+    if (fresh.length) {
+      // Drop the new rows and shift the edits of the new rows after them.
+      const gone = new Set(fresh);
+      setEdits((prev) => {
+        const next: Edits = new Map();
+        for (const [k, v] of prev) {
+          const [r, c] = k.split(":").map(Number);
+          if (r < base) next.set(k, v);
+          else if (!gone.has(r)) next.set(editKey(r - fresh.filter((x) => x < r).length, c), v);
+        }
+        return next;
+      });
+      setNewRows((n) => n - fresh.length);
+    }
+  };
+
+  const submit = async () => {
+    if (!loaded || !pendingRef.current || saving) return;
+    const keyOf = (r: number): KeyValue[] => pkNames.map((name) => ({ column: name, value: toText(loaded.rows[r][columnNames.indexOf(name)]) }));
+    const changes: TableChanges = { updates: [], deletes: [...deleted].sort((a, b) => a - b).map(keyOf), inserts: Array.from({ length: newRows }, () => []) };
+    for (const [k, v] of edits) {
       const [r, c] = k.split(":").map(Number);
-      return {
-        key: pkNames.map((name) => ({ column: name, value: toText(result.rows[r][columnNames.indexOf(name)]) })),
-        column: result.columns[c].name,
-        value: toText(v),
-      };
-    });
+      const cell = { column: loaded.columns[c].name, value: toText(v) };
+      if (r >= base) changes.inserts[r - base].push(cell);
+      else if (!deleted.has(r)) changes.updates.push({ key: keyOf(r), ...cell });
+    }
     setSaving(true);
     try {
-      const n = await api.updateCells(connId, namespace, table, list);
-      toast.success(`Saved ${n} change${n === 1 ? "" : "s"}`);
+      await api.applyChanges(connId, namespace, table, changes);
+      const parts = [
+        changes.updates.length && `${changes.updates.length} updated`,
+        changes.inserts.length && `${changes.inserts.length} inserted`,
+        changes.deletes.length && `${changes.deletes.length} deleted`,
+      ].filter(Boolean);
+      toast.success(`Saved: ${parts.join(", ")}`);
       await load();
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
       setSaving(false);
     }
-  }, [result, saving, pkNames, columnNames, connId, namespace, table, load]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
 
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        submit();
+        submitRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [submit]);
+  }, []);
 
   const total = page?.total ?? null;
-  const shown = result?.rows.length ?? 0;
+  const shown = base;
 
   return (
     <div className="table-view">
@@ -166,16 +239,28 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
             <ChevronRight size={15} />
           </button>
         </div>
+        <div className="sep" />
+        <button className="btn btn-ghost" onClick={addRow} disabled={!loaded} title="Add row (Alt+Insert)">
+          <Plus size={14} /> Row
+        </button>
+        <button
+          className="btn btn-ghost"
+          onClick={() => deleteRows(selection)}
+          disabled={!selection.length}
+          title="Delete selected rows (Delete). Shift/Ctrl+click to select several."
+        >
+          <Minus size={14} /> Delete{selection.length > 1 ? ` (${selection.length})` : ""}
+        </button>
         <div className="grow" />
-        {readOnly && (
-          <span className="badge-ro" title="No primary key: rows can't be identified safely, so editing is disabled">
-            <Lock size={12} /> read-only (no primary key)
+        {noKey && (
+          <span className="badge-ro" title="No primary key: existing rows can't be identified safely, so only inserts are allowed">
+            <Lock size={12} /> no primary key: insert only
           </span>
         )}
-        {edits.size > 0 && (
+        {pendingCount > 0 && (
           <>
-            <span className="pending">{edits.size} pending</span>
-            <button className="btn btn-ghost" onClick={() => setEdits(new Map())} disabled={saving}>
+            <span className="pending">{pendingCount} pending</span>
+            <button className="btn btn-ghost" onClick={resetChanges} disabled={saving}>
               <RotateCcw size={13} /> Revert
             </button>
             <button className="btn btn-primary" onClick={submit} disabled={saving} title="Ctrl+S">
@@ -200,14 +285,26 @@ export function TableView({ connId, namespace, table, connected, onEnsureConnect
           editable={editable}
           edits={edits}
           onEdit={onEdit}
+          isDefault={(r, c) => r >= base && !edits.has(editKey(r, c))}
+          rowClass={(r) => (r >= base ? "row-new" : deleted.has(r) ? "row-del" : "")}
+          onSelectionChange={setSelection}
+          onDeleteRows={deleteRows}
+          onAddRow={addRow}
+          focus={focus}
           sort={sort}
-          onSort={(s) => guard(() => {
-            setOffset(0);
-            setSort(s);
-          })}
+          onSort={(s) =>
+            guard(() => {
+              setOffset(0);
+              setSort(s);
+            })
+          }
           rowOffset={offset}
           keyColumns={keyColumns}
-          status={<span className="muted small">{fmtMs(result.elapsedMs)}{!readOnly && " · double-click or type to edit · Ctrl+Alt+N = NULL"}</span>}
+          status={
+            <span className="muted small">
+              {fmtMs(loaded!.elapsedMs)} · type to edit · Alt+Ins add · Del delete · Ctrl+Alt+N NULL
+            </span>
+          }
         />
       ) : (
         !error && (

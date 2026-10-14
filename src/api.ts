@@ -80,10 +80,23 @@ export interface TablePage {
   total: number | null;
 }
 
-export interface CellEdit {
-  key: { column: string; value: string | null }[];
+export interface KeyValue {
   column: string;
   value: string | null;
+}
+
+export interface CellEdit {
+  key: KeyValue[];
+  column: string;
+  value: string | null;
+}
+
+export interface TableChanges {
+  updates: CellEdit[];
+  /** Primary key values of each row to delete. */
+  deletes: KeyValue[][];
+  /** Explicitly set columns of each new row; the others get their DEFAULT. */
+  inserts: KeyValue[][];
 }
 
 export interface DockerCandidate {
@@ -114,8 +127,8 @@ export const api = {
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
-  updateCells: (id: string, namespace: string, table: string, edits: CellEdit[]) =>
-    invoke<number>("update_cells", { id, namespace, table, edits }),
+  applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
+    invoke<number>("apply_changes", { id, namespace, table, changes }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
 };
 

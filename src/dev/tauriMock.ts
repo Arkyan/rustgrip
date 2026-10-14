@@ -31,13 +31,21 @@ const handlers: Record<string, (a: any) => unknown> = {
       total: r.length,
     };
   },
-  update_cells: ({ edits }) => {
-    for (const e of edits) {
-      const row = rows.find((r) => String(r[0]) === e.key[0].value);
-      if (!row) throw "An edit matched 0 rows instead of 1. Nothing was saved.";
-      row[columns.findIndex((c) => c.name === e.column)] = e.value;
+  apply_changes: ({ changes }) => {
+    const find = (key: any[]) => {
+      const row = rows.find((r) => String(r[0]) === key[0].value);
+      if (!row) throw "A row update matched 0 rows instead of 1. Nothing was saved.";
+      return row;
+    };
+    for (const e of changes.updates) find(e.key)[columns.findIndex((c) => c.name === e.column)] = e.value;
+    for (const k of changes.deletes) rows.splice(rows.indexOf(find(k)), 1);
+    for (const values of changes.inserts) {
+      const row: Row = columns.map(() => null);
+      row[0] = Math.max(0, ...rows.map((r) => Number(r[0]))) + 1;
+      for (const v of values) row[columns.findIndex((c) => c.name === v.column)] = v.value;
+      rows.push(row);
     }
-    return edits.length;
+    return changes.updates.length + changes.deletes.length + changes.inserts.length;
   },
   execute: () => ({ results: [{ columns, rows: rows.slice(0, 50), rowsAffected: 0, truncated: false, elapsedMs: 0.8 }], error: null, elapsedMs: 0.8 }),
   docker_discover: () => [],

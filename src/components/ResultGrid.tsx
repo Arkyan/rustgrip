@@ -14,13 +14,28 @@ export type Sort = { col: number; dir: 1 | -1 } | null;
 export type Edits = Map<string, Cell>;
 export const editKey = (r: number, c: number) => `${r}:${c}`;
 
+/** Ask the grid to select (and optionally start editing) a cell; `seq` makes repeats distinct. */
+export interface FocusRequest {
+  row: number;
+  col: number;
+  edit: boolean;
+  seq: number;
+}
+
 interface Props {
   result: StatementResult;
   running: boolean;
-  /** Editing is enabled when both are given. */
-  editable?: (col: number) => boolean;
+  /** Editing is enabled when both are given. Indices are into result.rows. */
+  editable?: (row: number, col: number) => boolean;
   edits?: Edits;
   onEdit?: (row: number, col: number, value: Cell) => void;
+  /** Cells shown as DEFAULT (unset cells of new rows). */
+  isDefault?: (row: number, col: number) => boolean;
+  rowClass?: (row: number) => string;
+  onSelectionChange?: (rows: number[]) => void;
+  onDeleteRows?: (rows: number[]) => void;
+  onAddRow?: () => void;
+  focus?: FocusRequest | null;
   /** Server-side sort (table editor). Without it, sorting is done locally. */
   sort?: Sort;
   onSort?: (s: Sort) => void;
@@ -28,7 +43,6 @@ interface Props {
   keyColumns?: Set<number>;
   /** Replaces the default row count / timing on the right of the toolbar. */
   status?: React.ReactNode;
-  toolbarExtra?: React.ReactNode;
 }
 
 export function ResultGrid(p: Props) {
@@ -37,11 +51,14 @@ export function ResultGrid(p: Props) {
   const [localSort, setLocalSort] = useState<Sort>(null);
   const sort = p.onSort ? (p.sort ?? null) : localSort;
   const [filter, setFilter] = useState("");
+  // `sel.r` is a view index (position on screen); `selRows` holds data row indices.
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
+  const [selRows, setSelRows] = useState<Set<number>>(new Set());
+  const anchor = useRef<number | null>(null);
   const [editing, setEditing] = useState<{ r: number; c: number; draft: string } | null>(null);
   const [widths, setWidths] = useState<number[]>(() => initialWidths(result));
   const scroller = useRef<HTMLDivElement>(null);
-  const canEdit = (c: number) => !!p.onEdit && !!p.editable?.(c);
+  const canEdit = (row: number, c: number) => !!p.onEdit && !!p.editable?.(row, c);
 
   useEffect(() => setWidths(initialWidths(result)), [result.columns]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -67,6 +84,35 @@ export function ResultGrid(p: Props) {
   });
 
   const total = NUM_W + widths.reduce((a, b) => a + b, 0);
+
+  const setRows = (next: Set<number>) => {
+    setSelRows(next);
+    p.onSelectionChange?.([...next]);
+  };
+
+  // Drop selected rows that no longer exist (after a reload or a removed new row).
+  useEffect(() => {
+    if ([...selRows].some((r) => r >= rows.length)) setRows(new Set([...selRows].filter((r) => r < rows.length)));
+  }, [rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Click on a cell or a row number: plain, Shift (range) or Ctrl (toggle). */
+  const pick = (vr: number, c: number, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    const row = view[vr];
+    setSel({ r: vr, c });
+    if (e.shiftKey && anchor.current !== null) {
+      const [a, b] = [Math.min(anchor.current, vr), Math.max(anchor.current, vr)];
+      setRows(new Set(view.slice(a, b + 1)));
+    } else if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selRows);
+      if (next.has(row)) next.delete(row);
+      else next.add(row);
+      anchor.current = vr;
+      setRows(next);
+    } else {
+      anchor.current = vr;
+      setRows(new Set([row]));
+    }
+  };
 
   const toggleSort = (c: number) => {
     const next: Sort = sort?.col !== c ? { col: c, dir: 1 } : sort.dir === 1 ? { col: c, dir: -1 } : null;
@@ -99,53 +145,88 @@ export function ResultGrid(p: Props) {
 
   const select = (r: number, c: number) => {
     setSel({ r, c });
+    anchor.current = r;
+    if (view[r] !== undefined) setRows(new Set([view[r]]));
     virt.scrollToIndex(r);
   };
 
   const beginEdit = (r: number, c: number, initial?: string) => {
-    if (!canEdit(c)) return;
-    const v = value(view[r], c);
-    setEditing({ r, c, draft: initial ?? (v === null ? "" : String(v)) });
+    const row = view[r];
+    if (row === undefined || !canEdit(row, c)) return;
+    const v = value(row, c);
+    const isDef = p.isDefault?.(row, c);
+    settled.current = false;
+    setEditing({ r, c, draft: initial ?? (v === null || isDef ? "" : String(v)) });
   };
 
+  // External focus requests (e.g. "add row" jumps into the new row's first cell).
+  useEffect(() => {
+    if (!p.focus) return;
+    const r = view.indexOf(p.focus.row);
+    if (r < 0) return;
+    select(r, p.focus.col);
+    if (p.focus.edit) setTimeout(() => beginEdit(r, p.focus!.col), 0);
+    else scroller.current?.focus();
+  }, [p.focus?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Unmounting the focused input fires a blur; this stops that blur from committing after Esc/Enter.
+  const settled = useRef(false);
+
   const commit = (move?: [number, number]) => {
-    if (!editing) return;
+    if (!editing || settled.current) return;
+    settled.current = true;
     const row = view[editing.r];
     const before = value(row, editing.c);
     const draft = editing.draft;
-    // An untouched empty input over a NULL keeps NULL.
-    if (!(before === null && draft === "") && String(before) !== draft) p.onEdit!(row, editing.c, draft);
+    const isDef = p.isDefault?.(row, editing.c);
+    // Leaving an input empty keeps NULL / DEFAULT; otherwise only record real changes.
+    const changed = isDef ? draft !== "" : !(before === null && draft === "") && String(before) !== draft;
+    if (changed) p.onEdit!(row, editing.c, draft);
     setEditing(null);
     if (move) select(clamp(editing.r + move[0], 0, view.length - 1), clamp(editing.c + move[1], 0, columns.length - 1));
     scroller.current?.focus();
   };
 
   const cancel = () => {
+    settled.current = true;
     setEditing(null);
     scroller.current?.focus();
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (!sel || editing) return;
+    if (editing) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (e.altKey && e.key === "Insert" && p.onAddRow) {
+      e.preventDefault();
+      p.onAddRow();
+      return;
+    }
+    if (!sel) return;
+    const row = view[sel.r];
+    if (row === undefined) return;
+    if ((e.key === "Delete" || (mod && e.key === "Backspace")) && p.onDeleteRows) {
+      e.preventDefault();
+      p.onDeleteRows(selRows.size ? [...selRows] : [row]);
+      return;
+    }
     if (mod && e.key.toLowerCase() === "c") {
       e.preventDefault();
-      copy(fmtCopy(value(view[sel.r], sel.c)), "cell");
+      copy(fmtCopy(value(row, sel.c)), "cell");
       return;
     }
     // Ctrl+Alt+N (DataGrip) sets NULL.
-    if (mod && e.altKey && e.key.toLowerCase() === "n" && canEdit(sel.c)) {
+    if (mod && e.altKey && e.key.toLowerCase() === "n" && canEdit(row, sel.c)) {
       e.preventDefault();
-      p.onEdit!(view[sel.r], sel.c, null);
+      p.onEdit!(row, sel.c, null);
       return;
     }
-    if ((e.key === "Enter" || e.key === "F2") && canEdit(sel.c)) {
+    if ((e.key === "Enter" || e.key === "F2") && canEdit(row, sel.c)) {
       e.preventDefault();
       beginEdit(sel.r, sel.c);
       return;
     }
     // Typing a character starts editing with it, like a spreadsheet.
-    if (e.key.length === 1 && !mod && !e.altKey && canEdit(sel.c)) {
+    if (e.key.length === 1 && !mod && !e.altKey && canEdit(row, sel.c)) {
       e.preventDefault();
       beginEdit(sel.r, sel.c, e.key);
       return;
@@ -154,7 +235,15 @@ export function ResultGrid(p: Props) {
     const m = moves[e.key];
     if (m) {
       e.preventDefault();
-      select(clamp(sel.r + m[0], 0, view.length - 1), clamp(sel.c + m[1], 0, columns.length - 1));
+      const r = clamp(sel.r + m[0], 0, view.length - 1);
+      const c = clamp(sel.c + m[1], 0, columns.length - 1);
+      if (e.shiftKey && m[0] !== 0) {
+        // Shift+Up/Down extends the row selection.
+        setSel({ r, c });
+        const a = anchor.current ?? sel.r;
+        setRows(new Set(view.slice(Math.min(a, r), Math.max(a, r) + 1)));
+        virt.scrollToIndex(r);
+      } else select(r, c);
     }
   };
 
@@ -179,7 +268,6 @@ export function ResultGrid(p: Props) {
         <button className="btn btn-ghost" onClick={() => copy(asDelimited(","), `${view.length} rows (CSV)`)}>
           <ClipboardCopy size={13} /> CSV
         </button>
-        {p.toolbarExtra}
         <div className="grow" />
         {p.running && <LoaderCircle size={13} className="spin muted" />}
         {p.status ?? (
@@ -207,10 +295,15 @@ export function ResultGrid(p: Props) {
           <div style={{ height: virt.getTotalSize(), position: "relative" }}>
             {virt.getVirtualItems().map((vr) => {
               const ri = view[vr.index];
+              const extra = p.rowClass?.(ri) ?? "";
               return (
-                <div key={vr.key} className={`gr ${vr.index % 2 ? "odd" : ""}`} style={{ transform: `translateY(${vr.start}px)`, width: total }}>
-                  <div className="gc num" style={{ width: NUM_W }}>
-                    {(p.rowOffset ?? 0) + ri + 1}
+                <div
+                  key={vr.key}
+                  className={`gr ${vr.index % 2 ? "odd" : ""} ${selRows.has(ri) ? "row-sel" : ""} ${extra}`}
+                  style={{ transform: `translateY(${vr.start}px)`, width: total }}
+                >
+                  <div className="gc num" style={{ width: NUM_W }} onMouseDown={(e) => pick(vr.index, sel?.c ?? 0, e)}>
+                    {extra.includes("row-new") ? "+" : (p.rowOffset ?? 0) + ri + 1}
                   </div>
                   {columns.map((_, ci) => {
                     if (editing && editing.r === vr.index && editing.c === ci) {
@@ -219,6 +312,7 @@ export function ResultGrid(p: Props) {
                           <input
                             autoFocus
                             value={editing.draft}
+                            placeholder={p.isDefault?.(ri, ci) ? "DEFAULT" : ""}
                             onChange={(e) => setEditing({ ...editing, draft: e.target.value })}
                             onBlur={() => commit()}
                             onKeyDown={(e) => {
@@ -238,17 +332,18 @@ export function ResultGrid(p: Props) {
                         </div>
                       );
                     }
+                    const isDef = p.isDefault?.(ri, ci);
                     const v = value(ri, ci);
                     const edited = edits?.has(editKey(ri, ci));
                     return (
                       <div
                         key={ci}
-                        className={`gc ${cellClass(v)} ${edited ? "edited" : ""} ${sel?.r === vr.index && sel.c === ci ? "sel" : ""}`}
+                        className={`gc ${isDef ? "def" : cellClass(v)} ${edited ? "edited" : ""} ${sel?.r === vr.index && sel.c === ci ? "sel" : ""}`}
                         style={{ width: widths[ci] }}
-                        onMouseDown={() => setSel({ r: vr.index, c: ci })}
-                        onDoubleClick={() => (canEdit(ci) ? beginEdit(vr.index, ci) : copy(fmtCopy(v), "cell"))}
+                        onMouseDown={(e) => pick(vr.index, ci, e)}
+                        onDoubleClick={() => (canEdit(ri, ci) ? beginEdit(vr.index, ci) : copy(fmtCopy(v), "cell"))}
                       >
-                        {v === null ? "NULL" : String(v)}
+                        {isDef ? "DEFAULT" : v === null ? "NULL" : String(v)}
                       </div>
                     );
                   })}
