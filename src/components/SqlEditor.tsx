@@ -7,6 +7,8 @@ import type { ConsoleTab } from "../App";
 export interface SqlEditorHandle {
   runCurrent: () => void;
   runAll: () => void;
+  /** Appends SQL at the end of the console (separated by a blank line) and selects it. */
+  insert: (sql: string) => void;
 }
 
 interface Props {
@@ -60,9 +62,33 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     if (v) cbs.current.onRun(v);
   };
 
-  const actions = useRef({ runCurrent, runAll });
-  actions.current = { runCurrent, runAll };
-  useImperativeHandle(ref, () => ({ runCurrent: () => actions.current.runCurrent(), runAll: () => actions.current.runAll() }), []);
+  const insert = (sql: string) => {
+    const ed = editor.current;
+    const model = ed?.getModel();
+    if (!ed || !model) return;
+    const text = sql.trim().replace(/;?$/, ";");
+    const last = model.getLineCount();
+    const lastCol = model.getLineMaxColumn(last);
+    const sep = model.getValue().trim() ? (model.getLineContent(last).trim() ? "\n\n" : "\n") : "";
+    ed.executeEdits("history", [{ range: new monaco.Range(last, lastCol, last, lastCol), text: sep + text }]);
+    const end = model.getPositionAt(model.getValue().length);
+    const start = model.getPositionAt(model.getValue().length - text.length);
+    ed.setSelection(monaco.Selection.fromPositions(start, end));
+    ed.revealPositionInCenter(end);
+    ed.focus();
+  };
+
+  const actions = useRef({ runCurrent, runAll, insert });
+  actions.current = { runCurrent, runAll, insert };
+  useImperativeHandle(
+    ref,
+    () => ({
+      runCurrent: () => actions.current.runCurrent(),
+      runAll: () => actions.current.runAll(),
+      insert: (sql: string) => actions.current.insert(sql),
+    }),
+    [],
+  );
 
   useEffect(() => {
     const ed = monaco.editor.create(host.current!, {

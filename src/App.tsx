@@ -6,6 +6,7 @@ import { Workspace } from "./components/Workspace";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { Toasts, toast } from "./components/Toasts";
 import { ContextMenuHost } from "./components/ContextMenu";
+import { history } from "./history";
 import { disposeModel } from "./components/SqlEditor";
 
 export interface ConsoleTab {
@@ -173,22 +174,38 @@ export default function App() {
       if (conn[tab.connId]?.status !== "connected") {
         if (!(await connect(tab.connId))) return;
       }
-      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt: Date.now() } }));
+      const startedAt = Date.now();
+      cancelledTabs.current.delete(tabId);
+      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt } }));
       try {
         const result = await api.execute(tab.connId, sql, tab.namespace);
         setRuns((r) => ({ ...r, [tabId]: { running: false, result, cancelled: r[tabId]?.cancelled } }));
+        const withRows = result.results.filter((x) => x.columns.length);
+        history.add({
+          connId: tab.connId,
+          connName: connections.find((c) => c.id === tab.connId)?.name ?? "?",
+          namespace: tab.namespace,
+          sql,
+          at: startedAt,
+          ms: Date.now() - startedAt,
+          rows: withRows.length ? withRows.reduce((n, x) => n + x.rows.length, 0) : result.results.reduce((n, x) => n + x.rowsAffected, 0),
+          error: result.error,
+          cancelled: cancelledTabs.current.has(tabId),
+        });
         // DDL may have changed the schema: drop the cache so the tree reloads.
         if (/^\s*(create|alter|drop|rename)\b/im.test(sql)) schema.clear(tab.connId);
       } catch (e) {
         setRuns((r) => ({ ...r, [tabId]: { running: false, result: { results: [], error: errorMessage(e), elapsedMs: 0 } } }));
       }
     },
-    [conn, connect],
+    [conn, connect, connections],
   );
 
+  const cancelledTabs = useRef(new Set<string>());
   const cancel = useCallback(async (tabId: string) => {
     const tab = tabsRef.current.find((t) => t.id === tabId);
     if (!tab?.connId) return;
+    cancelledTabs.current.add(tabId);
     setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], cancelled: true } }));
     try {
       await api.cancelQuery(tab.connId);
@@ -261,6 +278,7 @@ export default function App() {
         onUpdate={updateTab}
         onRun={run}
         onCancel={cancel}
+        onOpenConsole={openConsole}
         onNewConnection={() => setDialog({ editing: null })}
         onConnect={connect}
         onOpenTable={openTable}

@@ -1787,3 +1787,115 @@ kbd {
   color: var(--fg-2);
   flex-shrink: 0;
 }
+
+/* ---------- palette-style overlays (history, Ctrl+K) ---------- */
+.palette-backdrop {
+  place-items: start center;
+  padding-top: 9vh;
+}
+.palette {
+  width: min(760px, calc(100vw - 32px));
+  max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px #000b;
+  animation: pop 0.12s ease-out;
+  overflow: hidden;
+}
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 16px;
+  height: 50px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.palette-input input:not([type="checkbox"]) {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 15px;
+  user-select: text;
+}
+.palette-input .check {
+  white-space: nowrap;
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.palette-list {
+  overflow: auto;
+  padding: 6px;
+  min-height: 80px;
+}
+.palette-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px;
+  color: var(--fg-3);
+}
+.palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--fg-3);
+  flex-shrink: 0;
+}
+.hist-item {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.hist-item.active {
+  background: var(--bg-hover);
+}
+.hist-status {
+  padding-top: 2px;
+}
+.hist-main {
+  flex: 1;
+  min-width: 0;
+}
+.hist-sql {
+  margin: 0;
+  max-height: 5.2em;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg);
+}
+.hist-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--fg-3);
+}
+.hist-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  opacity: 0;
+}
+.hist-item.active .hist-actions {
+  opacity: 1;
+}
+.err {
+  color: var(--err);
+}

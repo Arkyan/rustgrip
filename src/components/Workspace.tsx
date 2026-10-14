@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Database, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
+import { ArrowRightToLine, Copy, Database, History, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -7,6 +7,8 @@ import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import { ResultsPanel } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
 import { TableView } from "./TableView";
+import { HistoryPanel } from "./HistoryPanel";
+import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 
 interface Props {
@@ -23,6 +25,7 @@ interface Props {
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
   onCancel: (tabId: string) => void;
+  onOpenConsole: (connId: string | null, namespace?: string | null, sql?: string) => string;
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure", filter?: string) => void;
@@ -43,6 +46,35 @@ export function Workspace(p: Props) {
       schema.tables(tab.connId, tab.namespace).catch(() => {});
     }
   }, [tab?.connId, tab?.namespace, state?.status]);
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  useEffect(() => commands.on("history:open", () => setHistoryOpen(true)), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        setHistoryOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const isConsole = tab && tab.kind !== "table";
+  const insertFromHistory = (e: HistoryEntry) => {
+    if (isConsole && tab.connId === e.connId) editor.current?.insert(e.sql);
+    else p.onOpenConsole(e.connId, e.namespace, e.sql);
+  };
+  const runFromHistory = (e: HistoryEntry) => {
+    if (isConsole && tab.connId === e.connId) {
+      editor.current?.insert(e.sql);
+      p.onRun(tab.id, e.sql);
+    } else {
+      const id = p.onOpenConsole(e.connId, e.namespace, e.sql);
+      // Let the new tab register before running in it.
+      setTimeout(() => p.onRun(id, e.sql), 50);
+    }
+  };
 
   // Ctrl+F2 stops the running query (DataGrip's shortcut).
   useEffect(() => {
@@ -192,6 +224,9 @@ export function Workspace(p: Props) {
                 ))}
               </select>
             )}
+            <button className="btn btn-ghost" onClick={() => setHistoryOpen(true)} title="Query history (Ctrl+Shift+H)">
+              <History size={14} /> History
+            </button>
             <div className="grow" />
             {state?.status === "connecting" && (
               <span className="muted small">
@@ -216,6 +251,14 @@ export function Workspace(p: Props) {
             </div>
           </div>
         </>
+      )}
+      {historyOpen && (
+        <HistoryPanel
+          currentConnId={tab?.connId ?? null}
+          onInsert={insertFromHistory}
+          onRun={runFromHistory}
+          onClose={() => setHistoryOpen(false)}
+        />
       )}
     </main>
   );
