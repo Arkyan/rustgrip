@@ -409,7 +409,7 @@ impl Session {
     }
 
     /// Like `meta_strings`, for SQL built at runtime (identifiers already quoted).
-    async fn meta_dynamic(&self, sql: String) -> Result<Vec<Vec<Option<String>>>> {
+    pub(super) async fn meta_dynamic(&self, sql: String) -> Result<Vec<Vec<Option<String>>>> {
         macro_rules! run {
             ($pool:expr, $cell:expr) => {{
                 let rows = sqlx::query(AssertSqlSafe(sql)).fetch_all($pool).await?;

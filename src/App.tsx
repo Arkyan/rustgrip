@@ -15,8 +15,8 @@ import { disposeModel } from "./components/SqlEditor";
 
 export interface ConsoleTab {
   id: string;
-  /** "table" = data editor for `table`; default is a SQL console. */
-  kind?: "console" | "table";
+  /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`; default is a SQL console. */
+  kind?: "console" | "table" | "diagram";
   table?: string;
   view?: "data" | "structure";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
@@ -156,6 +156,14 @@ export default function App() {
 
   const closeConsole = useCallback((id: string) => closeTabs([id]), [closeTabs]);
 
+  const openDiagram = useCallback((connId: string, namespace: string) => {
+    const existing = tabsRef.current.find((t) => t.kind === "diagram" && t.connId === connId && t.namespace === namespace);
+    if (existing) return setActive(existing.id);
+    const tab: ConsoleTab = { id: newId(), kind: "diagram", connId, namespace, title: `ER · ${namespace}`, sql: "" };
+    setTabs((t) => [...t, tab]);
+    setActive(tab.id);
+  }, []);
+
   const duplicateTab = useCallback((id: string) => {
     const src = tabsRef.current.find((t) => t.id === id);
     if (!src) return;
@@ -286,6 +294,7 @@ export default function App() {
         onTableRenamed={(connId, ns, from, to) =>
           setTabs((ts) => ts.map((t) => (t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === from ? { ...t, table: to, title: to } : t)))
         }
+        onOpenDiagram={openDiagram}
         onTableDropped={(connId, ns, table) =>
           closeTabs(tabsRef.current.filter((t) => t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === table).map((t) => t.id))
         }

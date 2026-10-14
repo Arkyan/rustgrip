@@ -128,6 +128,24 @@ export interface TableChanges {
   inserts: KeyValue[][];
 }
 
+export interface GraphColumn {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  primaryKey: boolean;
+}
+
+export interface GraphTable {
+  name: string;
+  kind: string;
+  columns: GraphColumn[];
+}
+
+export interface SchemaGraph {
+  tables: GraphTable[];
+  foreignKeys: ForeignKey[];
+}
+
 export interface CsvPreview {
   delimiter: string;
   rows: string[][];
@@ -175,6 +193,7 @@ export const api = {
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
   applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
     invoke<number>("apply_changes", { id, namespace, table, changes }),
+  schemaGraph: (id: string, namespace: string) => invoke<SchemaGraph>("schema_graph", { id, namespace }),
   tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
   exportTable: (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Database, History, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
+import { ArrowRightToLine, Copy, Database, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -8,6 +8,7 @@ import { ResultsPanel } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
 import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
+import { ErDiagram } from "./ErDiagram";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 
@@ -146,7 +147,15 @@ export function Workspace(p: Props) {
               }}
               style={{ "--tab-color": c?.color || "var(--accent)" } as React.CSSProperties}
             >
-              {t.kind === "table" ? <Table size={14} className="ic-table" /> : c ? <KindIcon kind={c.kind} size={15} /> : <SquareTerminal size={14} />}
+              {t.kind === "table" ? (
+                <Table size={14} className="ic-table" />
+              ) : t.kind === "diagram" ? (
+                <Network size={14} className="accent" />
+              ) : c ? (
+                <KindIcon kind={c.kind} size={15} />
+              ) : (
+                <SquareTerminal size={14} />
+              )}
               <span className="tab-title">{t.title}</span>
               {p.runs[t.id]?.running && <LoaderCircle size={12} className="spin" />}
               <button
@@ -168,6 +177,14 @@ export function Workspace(p: Props) {
 
       {!tab ? (
         <Welcome hasConnections={p.connections.length > 0} onNewConsole={p.onNewConsole} onNewConnection={p.onNewConnection} />
+      ) : tab.kind === "diagram" && tab.connId && connection ? (
+        <ErDiagram
+          key={tab.id}
+          connId={tab.connId}
+          kind={connection.kind}
+          namespace={tab.namespace ?? ""}
+          onOpenTable={(ns, table, view) => p.onOpenTable(tab.connId!, ns, table, view)}
+        />
       ) : tab.kind === "table" && tab.connId && tab.table ? (
         <TableView
           key={tab.id}

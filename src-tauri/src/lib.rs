@@ -12,7 +12,7 @@ use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 
 use config::{ConnectionConfig, Secrets, Store};
-use db::{ColumnInfo, ScriptResult, Session, TableChanges, TableInfo, TableMeta, TablePage, TableQuery};
+use db::{ColumnInfo, SchemaGraph, ScriptResult, Session, TableChanges, TableInfo, TableMeta, TablePage, TableQuery};
 use error::{Error, Result};
 
 struct AppState {
@@ -160,6 +160,11 @@ async fn apply_changes(
 }
 
 #[tauri::command]
+async fn schema_graph(state: State<'_, AppState>, id: String, namespace: String) -> Result<SchemaGraph> {
+    state.session(&id).await?.schema_graph(&namespace).await
+}
+
+#[tauri::command]
 async fn table_meta(state: State<'_, AppState>, id: String, namespace: String, table: String) -> Result<TableMeta> {
     state.session(&id).await?.table_meta(&namespace, &table).await
 }
@@ -255,6 +260,7 @@ pub fn run() {
             apply_changes,
             run_ddl,
             table_meta,
+            schema_graph,
             export_table,
             dump_schema,
             preview_csv,

@@ -68,6 +68,14 @@ const handlers: Record<string, (a: any) => unknown> = {
   list_tables: () => Object.keys(tables).map((name) => ({ name, kind: "table" })),
   list_columns: ({ table }) =>
     tables[table].columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey, default: null, extra: c.extra })),
+  schema_graph: () => ({
+    tables: Object.entries(tables).map(([name, t]) => ({
+      name,
+      kind: "table",
+      columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey })),
+    })),
+    foreignKeys: [fkLogsUsers],
+  }),
   table_meta: ({ table }) => ({
     foreignKeys: table === "logs" ? [fkLogsUsers] : [],
     referencedBy: table === "users" ? [fkLogsUsers] : [],

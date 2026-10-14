@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
-  Eraser, PencilLine, RefreshCw, Search, SquareTerminal, Table, TableProperties, Grid2x2Plus, Trash2, Unplug,
+  Eraser, Network, PencilLine, RefreshCw, Search, SquareTerminal, Table, TableProperties, Grid2x2Plus, Trash2, Unplug,
 } from "lucide-react";
 import { openMenu } from "./ContextMenu";
 import { commands } from "../history";
@@ -31,6 +31,7 @@ interface Props {
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure") => void;
   onTableRenamed: (connId: string, namespace: string, from: string, to: string) => void;
   onTableDropped: (connId: string, namespace: string, table: string) => void;
+  onOpenDiagram: (connId: string, namespace: string) => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -180,6 +181,7 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
               onOpenTable={p.onOpenTable}
               onTableRenamed={p.onTableRenamed}
               onTableDropped={p.onTableDropped}
+              onOpenDiagram={p.onOpenDiagram}
             />
           ))}
         </div>
@@ -199,6 +201,7 @@ function NamespaceNode(props: {
   onOpenTable: Props["onOpenTable"];
   onTableRenamed: Props["onTableRenamed"];
   onTableDropped: Props["onTableDropped"];
+  onOpenDiagram: Props["onOpenDiagram"];
 }) {
   const { c, ns, filter } = props;
   const [open, setOpen] = useState(props.defaultOpen);
@@ -246,6 +249,7 @@ function NamespaceNode(props: {
         onContextMenu={(e) =>
           openMenu(e, [
             { label: "New table…", icon: <Grid2x2Plus size={13} />, run: create },
+            { label: "ER diagram", icon: <Network size={13} />, run: () => props.onOpenDiagram(c.id, ns) },
             { label: "New console here", icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
             {
               label: "Refresh",
@@ -272,6 +276,9 @@ function NamespaceNode(props: {
         {tables && <span className="count">{tables.length}</span>}
         {loading && <LoaderCircle size={13} className="spin muted" />}
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" title="ER diagram" onClick={() => props.onOpenDiagram(c.id, ns)}>
+            <Network size={14} />
+          </button>
           <button className="icon-btn" title="New table" onClick={create}>
             <Grid2x2Plus size={14} />
           </button>

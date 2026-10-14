@@ -97,6 +97,31 @@ pub struct IndexInfo {
     pub primary: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphColumn {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub primary_key: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphTable {
+    pub name: String,
+    pub kind: String,
+    pub columns: Vec<GraphColumn>,
+}
+
+/// Every table, column and foreign key of a schema, for the ER diagram.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaGraph {
+    pub tables: Vec<GraphTable>,
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
 /// Relations and indexes of one table, for the structure editor.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,6 +193,44 @@ enum ConsoleHandle {
     Sqlite(usize),
     MySql(u64),
     Postgres(i32),
+}
+
+// Every FK query returns: name, ns, table, column, ref ns, ref table, ref column, on update, on delete.
+macro_rules! pg_fk {
+    ($where:literal) => {
+        concat!(
+            "SELECT c.conname::text, n.nspname::text, t.relname::text, a.attname::text, \
+               rn.nspname::text, rc.relname::text, ra.attname::text, \
+               CASE c.confupdtype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' \
+                 WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END, \
+               CASE c.confdeltype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' \
+                 WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END \
+             FROM pg_constraint c \
+             JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+             JOIN pg_class rc ON rc.oid = c.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
+             CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(attnum, refattnum, ord) \
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum \
+             JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.refattnum \
+             WHERE c.contype = 'f' AND ",
+            $where,
+            " ORDER BY 2, 3, 1, k.ord"
+        )
+    };
+}
+macro_rules! my_fk {
+    ($where:literal) => {
+        concat!(
+            "SELECT k.CONSTRAINT_NAME, k.TABLE_SCHEMA, k.TABLE_NAME, k.COLUMN_NAME, \
+               k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, \
+               r.UPDATE_RULE, r.DELETE_RULE \
+             FROM information_schema.KEY_COLUMN_USAGE k \
+             JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA \
+               AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME \
+             WHERE k.REFERENCED_TABLE_NAME IS NOT NULL AND ",
+            $where,
+            " ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+        )
+    };
 }
 
 pub struct Session {
@@ -607,45 +670,82 @@ impl Session {
             .collect())
     }
 
-    pub async fn table_meta(&self, ns: &str, table: &str) -> Result<TableMeta> {
-        // Every FK query returns: name, ns, table, column, ref ns, ref table, ref column, on update, on delete.
-        macro_rules! pg_fk {
-            ($where:literal) => {
-                concat!(
-                    "SELECT c.conname::text, n.nspname::text, t.relname::text, a.attname::text, \
-                       rn.nspname::text, rc.relname::text, ra.attname::text, \
-                       CASE c.confupdtype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' \
-                         WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END, \
-                       CASE c.confdeltype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' \
-                         WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END \
-                     FROM pg_constraint c \
-                     JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
-                     JOIN pg_class rc ON rc.oid = c.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
-                     CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(attnum, refattnum, ord) \
-                     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum \
-                     JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.refattnum \
-                     WHERE c.contype = 'f' AND ",
-                    $where,
-                    " ORDER BY 2, 3, 1, k.ord"
+    /// The whole schema in a few queries (not one per table), for the ER diagram.
+    pub async fn schema_graph(&self, ns: &str) -> Result<SchemaGraph> {
+        // Column rows: table, column, type, nullable (YES/NO), key (PRI/'').
+        let (col_rows, fk_rows) = match &self.backend {
+            Backend::Sqlite { .. } => {
+                let lit = format!("'{}'", ns.replace('\'', "''"));
+                let cols = self
+                    .meta_dynamic(format!(
+                        "SELECT m.name, p.name, p.type, CASE WHEN p.\"notnull\" = 1 THEN 'NO' ELSE 'YES' END, \
+                           CASE WHEN p.pk > 0 THEN 'PRI' ELSE '' END \
+                         FROM {q}.sqlite_master m JOIN pragma_table_info(m.name, {lit}) p \
+                         WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+                         ORDER BY m.name, p.cid",
+                        q = quote_ansi(ns)
+                    ))
+                    .await?;
+                let fks = self
+                    .meta_dynamic(format!(
+                        "SELECT 'fk_' || f.id, {lit}, m.name, f.\"from\", {lit}, f.\"table\", COALESCE(f.\"to\", ''), \
+                           f.on_update, f.on_delete \
+                         FROM {q}.sqlite_master m JOIN pragma_foreign_key_list(m.name, {lit}) f \
+                         WHERE m.type = 'table' ORDER BY m.name, f.id, f.seq",
+                        q = quote_ansi(ns)
+                    ))
+                    .await?;
+                (cols, fks)
+            }
+            Backend::MySql { .. } => (
+                self.meta_strings(
+                    "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY FROM information_schema.COLUMNS \
+                     WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION",
+                    &[ns],
                 )
-            };
-        }
-        macro_rules! my_fk {
-            ($where:literal) => {
-                concat!(
-                    "SELECT k.CONSTRAINT_NAME, k.TABLE_SCHEMA, k.TABLE_NAME, k.COLUMN_NAME, \
-                       k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, \
-                       r.UPDATE_RULE, r.DELETE_RULE \
-                     FROM information_schema.KEY_COLUMN_USAGE k \
-                     JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA \
-                       AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME \
-                     WHERE k.REFERENCED_TABLE_NAME IS NOT NULL AND ",
-                    $where,
-                    " ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+                .await?,
+                self.meta_strings(my_fk!("k.TABLE_SCHEMA = ?"), &[ns]).await?,
+            ),
+            Backend::Postgres { .. } => (
+                self.meta_strings(
+                    "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod), \
+                       CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, \
+                       CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary \
+                         AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END \
+                     FROM pg_attribute a \
+                     JOIN pg_class c ON c.oid = a.attrelid \
+                     JOIN pg_namespace n ON n.oid = c.relnamespace \
+                     WHERE n.nspname = $1 AND c.relkind IN ('r', 'v', 'm', 'p') AND a.attnum > 0 AND NOT a.attisdropped \
+                     ORDER BY c.relname, a.attnum",
+                    &[ns],
                 )
-            };
-        }
+                .await?,
+                self.meta_strings(pg_fk!("n.nspname = $1"), &[ns]).await?,
+            ),
+        };
 
+        let kinds: std::collections::HashMap<String, String> =
+            self.tables(ns).await?.into_iter().map(|t| (t.name, t.kind)).collect();
+        let mut tables: Vec<GraphTable> = Vec::new();
+        for r in col_rows {
+            let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+            let (table, column) = (
+                get(0),
+                GraphColumn { name: get(1), data_type: get(2), nullable: get(3) != "NO", primary_key: get(4) == "PRI" },
+            );
+            match tables.last_mut() {
+                Some(t) if t.name == table => t.columns.push(column),
+                _ => tables.push(GraphTable {
+                    kind: kinds.get(&table).cloned().unwrap_or_else(|| "table".into()),
+                    name: table,
+                    columns: vec![column],
+                }),
+            }
+        }
+        Ok(SchemaGraph { tables, foreign_keys: group_foreign_keys(fk_rows) })
+    }
+
+    pub async fn table_meta(&self, ns: &str, table: &str) -> Result<TableMeta> {
         let (out_rows, in_rows, idx_rows) = match &self.backend {
             Backend::Sqlite { .. } => {
                 let outgoing = self
@@ -1139,6 +1239,13 @@ mod edit_tests {
         assert_eq!(meta.indexes.iter().find(|i| i.name == "pet_ab").unwrap().columns, ["a", "b"]);
         let owner = s.table_meta("main", "owner").await.unwrap();
         assert_eq!(owner.referenced_by.len(), 1, "pet -> owner seen from owner");
+
+        let graph = s.schema_graph("main").await.unwrap();
+        let names: Vec<_> = graph.tables.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["owner", "pet", "t"]);
+        assert!(graph.tables[1].columns.iter().any(|c| c.name == "owner_id" && c.nullable));
+        assert!(graph.tables[0].columns[0].primary_key);
+        assert_eq!(graph.foreign_keys.len(), 2, "pet -> owner and pet -> t");
         assert_eq!(owner.referenced_by[0].table, "pet");
         assert!(owner.indexes.iter().any(|i| i.unique && i.columns == ["code"]));
 

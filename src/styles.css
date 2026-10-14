@@ -2033,3 +2033,188 @@ kbd {
 .modal.create-table {
   width: min(820px, calc(100vw - 32px));
 }
+
+/* ---------- ER diagram ---------- */
+.er {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.er-search {
+  margin: 0;
+  width: 200px;
+  height: 28px;
+}
+.er-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  cursor: grab;
+  background-color: var(--bg);
+  background-image: radial-gradient(#ffffff10 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.er-canvas:active {
+  cursor: grabbing;
+}
+.er-canvas.linking,
+.er-canvas.linking * {
+  cursor: crosshair !important;
+}
+.er-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.er-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.er-edge {
+  fill: none;
+  stroke: var(--fg-3);
+  stroke-width: 1.6;
+  transition: opacity 0.12s, stroke 0.12s;
+  pointer-events: stroke;
+}
+.er-edge.hot {
+  stroke: var(--accent);
+  stroke-width: 2.2;
+}
+.er-edge.dim {
+  opacity: 0.18;
+}
+.er-edge.dashed {
+  stroke-dasharray: 6 5;
+}
+.er-card {
+  position: absolute;
+  border-radius: 9px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 6px 20px #0007;
+  overflow: visible;
+  cursor: default;
+}
+.er-card.hot {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 8px 26px #000a;
+}
+.er-card.found {
+  box-shadow: 0 0 0 3px #fbbf2480, 0 8px 26px #000a;
+}
+.er-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  background: var(--bg-2);
+  cursor: move;
+  user-select: none;
+}
+.er-card.view .er-head {
+  background: #bb9af712;
+}
+.er-name {
+  flex: 1;
+  font-weight: 650;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-count {
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+.er-col {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 14px 0 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.er-col:hover {
+  background: var(--bg-hover);
+}
+.er-col-pad {
+  width: 11px;
+}
+.er-fk-ic {
+  color: var(--blue);
+}
+.er-col-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-col-name.nn {
+  font-weight: 600;
+}
+.er-col-type {
+  margin-left: auto;
+  color: var(--fg-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 90px;
+}
+.er-dot {
+  position: absolute;
+  right: -5px;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--bg);
+  opacity: 0;
+  cursor: crosshair;
+  transition: opacity 0.1s, transform 0.1s;
+}
+.er-card:hover .er-dot {
+  opacity: 0.7;
+}
+.er-dot:hover {
+  opacity: 1 !important;
+  transform: scale(1.3);
+  background: var(--accent);
+}
+.er-canvas.linking .er-col:hover {
+  background: var(--accent-bg);
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+.er-more {
+  padding: 3px 10px 5px;
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+.er-dot-inline {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  vertical-align: -1px;
+}
+.er-rel-line {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
