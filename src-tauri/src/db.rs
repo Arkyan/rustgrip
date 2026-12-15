@@ -1282,3 +1282,49 @@ mod edit_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn integers_beyond_js_safe_range_become_strings() {
+        let safe = (1i128 << 53) - 1;
+        assert_eq!(int(safe), Value::from(safe as i64));
+        assert_eq!(int(-safe), Value::from(-safe as i64));
+        assert_eq!(int(safe + 1), Value::from("9007199254740992"));
+        assert_eq!(int(-safe - 1), Value::from("-9007199254740992"));
+        assert_eq!(int(u64::MAX as i128), Value::from("18446744073709551615"));
+    }
+
+    #[test]
+    fn non_finite_floats_become_strings() {
+        assert_eq!(float(1.25), Value::from(1.25));
+        assert_eq!(float(f64::NAN), Value::from("NaN"));
+        assert_eq!(float(f64::INFINITY), Value::from("inf"));
+    }
+
+    #[test]
+    fn blobs_show_as_text_or_hex() {
+        assert_eq!(blob(b"hello\nworld".to_vec()), Value::from("hello\nworld"), "printable UTF-8 stays text");
+        assert_eq!(blob(vec![0, 1, 0xFF]), Value::from("0x0001FF (3 bytes)"));
+        let long = blob(vec![0xAB; 40]);
+        assert_eq!(long, Value::String(format!("0x{}… (40 bytes)", "AB".repeat(32))), "hex capped at 32 bytes");
+    }
+
+    #[test]
+    fn text_of_json_values() {
+        assert_eq!(text(Value::Null), None);
+        assert_eq!(text(Value::from("a")), Some("a".into()));
+        assert_eq!(text(Value::from(42)), Some("42".into()));
+        assert_eq!(text(Value::from(true)), Some("true".into()));
+    }
+
+    #[test]
+    fn identifiers_are_quoted_and_escaped() {
+        assert_eq!(quote_mysql("users"), "`users`");
+        assert_eq!(quote_mysql("we`ird"), "`we``ird`");
+        assert_eq!(quote_ansi("users"), "\"users\"");
+        assert_eq!(quote_ansi("say \"hi\""), "\"say \"\"hi\"\"\"");
+    }
+}

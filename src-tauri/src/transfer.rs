@@ -624,3 +624,133 @@ newline', 3, 3, NULL);"
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    fn fmt(format: ExportFormat, dialect: Dialect) -> Formatter {
+        Formatter { format, dialect, target: "\"t\"".into(), columns: vec![], batch: vec![], first: true }
+    }
+
+    #[test]
+    fn sql_literals_per_dialect() {
+        let my = fmt(ExportFormat::Sql, Dialect::MySql);
+        let pg = fmt(ExportFormat::Sql, Dialect::Postgres);
+        let lite = fmt(ExportFormat::Sql, Dialect::Sqlite);
+
+        assert_eq!(pg.sql_literal(Out::Null), "NULL");
+        assert_eq!(pg.sql_literal(Out::Raw("12.50".into())), "12.50");
+        assert_eq!(pg.sql_literal(Out::Text("O'Reilly".into())), "'O''Reilly'");
+        assert_eq!(pg.sql_literal(Out::Text("a\\b".into())), "'a\\b'", "backslash is literal in standard SQL");
+        assert_eq!(my.sql_literal(Out::Text("a\\b'c".into())), "'a\\\\b''c'", "MySQL escapes backslashes");
+
+        assert_eq!(lite.sql_literal(Out::Bool(true)), "1");
+        assert_eq!(lite.sql_literal(Out::Bool(false)), "0");
+        assert_eq!(pg.sql_literal(Out::Bool(true)), "TRUE");
+        assert_eq!(my.sql_literal(Out::Bool(false)), "FALSE");
+
+        assert_eq!(pg.sql_literal(Out::Bytes(vec![0, 0xFF])), "'\\x00FF'::bytea");
+        assert_eq!(my.sql_literal(Out::Bytes(vec![0, 0xFF])), "X'00FF'");
+        assert_eq!(lite.sql_literal(Out::Bytes(vec![0x0A])), "X'0A'");
+    }
+
+    #[test]
+    fn csv_fields_are_quoted_only_when_needed() {
+        assert_eq!(Formatter::csv_field(Out::Null), "");
+        assert_eq!(Formatter::csv_field(Out::Text("plain".into())), "plain");
+        assert_eq!(Formatter::csv_field(Out::Text("a,b".into())), "\"a,b\"");
+        assert_eq!(Formatter::csv_field(Out::Text("say \"hi\"".into())), "\"say \"\"hi\"\"\"");
+        assert_eq!(Formatter::csv_field(Out::Text("two\nlines".into())), "\"two\nlines\"");
+        assert_eq!(Formatter::csv_field(Out::Bool(true)), "true");
+        assert_eq!(Formatter::csv_field(Out::Bytes(vec![1, 2])), "0x0102");
+    }
+
+    #[test]
+    fn json_numbers_stay_exact() {
+        assert_eq!(Formatter::json_value(Out::Raw("42".into())), serde_json::json!(42));
+        assert_eq!(Formatter::json_value(Out::Raw("1.5".into())).to_string(), "1.5");
+        // Would lose digits as an f64: kept as a string.
+        assert_eq!(
+            Formatter::json_value(Out::Raw("0.10000000000000000001".into())),
+            serde_json::json!("0.10000000000000000001")
+        );
+        assert_eq!(Formatter::json_value(Out::Raw("12.50".into())), serde_json::json!("12.50"), "trailing zero kept");
+        assert_eq!(Formatter::json_value(Out::Bytes(vec![0xAB])), serde_json::json!("0xAB"));
+        assert_eq!(Formatter::json_value(Out::Null), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn json_output_is_a_valid_array() {
+        let mut f = fmt(ExportFormat::Json, Dialect::Sqlite);
+        let mut out = f.begin(vec!["id".into(), "name".into()]);
+        out += &f.row(vec![Out::Raw("1".into()), Out::Text("a".into())]);
+        out += &f.row(vec![Out::Raw("2".into()), Out::Null]);
+        out += &f.end();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v, serde_json::json!([{ "id": 1, "name": "a" }, { "id": 2, "name": null }]));
+
+        let mut empty = fmt(ExportFormat::Json, Dialect::Sqlite);
+        let out = empty.begin(vec!["id".into()]) + &empty.end();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap(), serde_json::json!([]));
+    }
+
+    #[test]
+    fn sql_inserts_are_batched() {
+        let mut f = fmt(ExportFormat::Sql, Dialect::Postgres);
+        assert_eq!(f.begin(vec!["id".into(), "name".into()]), "");
+        let mut out = String::new();
+        for i in 0..SQL_BATCH + 1 {
+            out += &f.row(vec![Out::Raw(i.to_string()), Out::Text(format!("n{i}"))]);
+        }
+        assert_eq!(out.matches("INSERT INTO").count(), 1, "a full batch is flushed");
+        out += &f.end();
+        assert_eq!(out.matches("INSERT INTO \"t\" (\"id\", \"name\") VALUES").count(), 2, "the rest on end()");
+        assert!(out.ends_with(&format!("({SQL_BATCH}, 'n{SQL_BATCH}');\n")));
+        assert_eq!(f.end(), "", "nothing left to flush");
+    }
+
+    #[test]
+    fn csv_header_row() {
+        let mut f = fmt(ExportFormat::Csv, Dialect::Sqlite);
+        assert_eq!(f.begin(vec!["id".into(), "a,b".into()]), "id,\"a,b\"\r\n");
+        assert_eq!(f.row(vec![Out::Raw("1".into()), Out::Null]), "1,\r\n");
+    }
+
+    #[test]
+    fn delimiters() {
+        assert_eq!(single_byte(",").unwrap(), b',');
+        assert_eq!(single_byte("\\t").unwrap(), b'\t');
+        assert_eq!(single_byte("\t").unwrap(), b'\t');
+        assert!(single_byte("ab").is_err());
+        assert!(single_byte("").is_err());
+        assert!(single_byte("é").is_err(), "multi-byte characters are refused");
+    }
+
+    #[test]
+    fn preview_guesses_the_delimiter() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-preview-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.csv");
+        let p = path.to_string_lossy().into_owned();
+
+        std::fs::write(&path, "id;name;city\n1;Ada;\"Paris; FR\"\n").unwrap();
+        let pv = preview_csv(&p, None).unwrap();
+        assert_eq!(pv.delimiter, ";");
+        assert_eq!(pv.rows[1], ["1", "Ada", "Paris; FR"]);
+
+        std::fs::write(&path, "a\tb\n1\t2\n").unwrap();
+        assert_eq!(preview_csv(&p, None).unwrap().delimiter, "\t");
+
+        // An explicit delimiter wins over the guess.
+        std::fs::write(&path, "a,b|c\n").unwrap();
+        assert_eq!(preview_csv(&p, Some("|".into())).unwrap().rows[0], ["a,b", "c"]);
+
+        // At most a header + 20 rows.
+        let many: String = (0..100).map(|i| format!("{i},x\n")).collect();
+        std::fs::write(&path, many).unwrap();
+        assert_eq!(preview_csv(&p, None).unwrap().rows.len(), 21);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

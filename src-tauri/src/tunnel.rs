@@ -134,3 +134,17 @@ fn expand_home(path: &str) -> std::path::PathBuf {
     }
     path.into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_is_expanded_in_key_paths() {
+        assert_eq!(expand_home("/etc/key"), std::path::PathBuf::from("/etc/key"));
+        assert_eq!(expand_home("~user/key"), std::path::PathBuf::from("~user/key"), "only ~/ is the home");
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap();
+        assert_eq!(expand_home("~/.ssh/id_ed25519"), std::path::PathBuf::from(&home).join(".ssh/id_ed25519"));
+        assert_eq!(expand_home(r"~\.ssh\id"), std::path::PathBuf::from(&home).join(r".ssh\id"));
+    }
+}

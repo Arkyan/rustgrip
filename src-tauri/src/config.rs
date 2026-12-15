@@ -173,3 +173,67 @@ pub fn resolve_secrets(id: &str, given: Secrets) -> Secrets {
         |slot: &str| keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}")).and_then(|e| e.get_password()).ok();
     Secrets { password: given.password.or_else(|| read("db")), ssh_secret: given.ssh_secret.or_else(|| read("ssh")) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(name: &str) -> ConnectionConfig {
+        ConnectionConfig {
+            id: String::new(),
+            name: name.into(),
+            kind: DbKind::Postgres,
+            host: "localhost".into(),
+            port: 5432,
+            user: "me".into(),
+            database: Some("app".into()),
+            file_path: None,
+            ssh: None,
+            color: None,
+            docker_container: None,
+        }
+    }
+
+    #[test]
+    fn store_persists_connections_and_known_hosts() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-store-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.clone()).unwrap();
+        assert!(store.list().is_empty(), "a missing file is an empty store");
+
+        // No secrets given: the keychain isn't touched.
+        let saved = store.upsert(cfg("dev"), &Secrets::default()).unwrap();
+        assert!(!saved.id.is_empty(), "new connections get an id");
+        let mut renamed = saved.clone();
+        renamed.name = "dev db".into();
+        store.upsert(renamed, &Secrets::default()).unwrap();
+        store.upsert(cfg("prod"), &Secrets::default()).unwrap();
+        store.trust_host("bastion:22".into(), "SHA256:abc".into()).unwrap();
+
+        let store = Store::load(dir.clone()).unwrap();
+        let names: Vec<_> = store.list().into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["dev db", "prod"], "updated in place, order kept");
+        assert_eq!(store.get(&saved.id).unwrap().database.as_deref(), Some("app"));
+        assert_eq!(store.known_host("bastion:22").as_deref(), Some("SHA256:abc"));
+        assert_eq!(store.known_host("other:22"), None);
+        assert!(!dir.join("connections.json.tmp").exists(), "written atomically");
+
+        let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        assert!(!raw.to_lowercase().contains("password"), "no secrets in the file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_json_defaults() {
+        let c: ConnectionConfig =
+            serde_json::from_str(r#"{"name":"local","kind":"sqlite","filePath":"/tmp/a.db"}"#).unwrap();
+        assert_eq!(c.id, "");
+        assert_eq!(c.port, 0);
+        assert!(c.ssh.is_none());
+        let ssh: SshConfig =
+            serde_json::from_str(r#"{"host":"h","port":22,"user":"u","auth":{"type":"key","path":"~/.ssh/id"}}"#)
+                .unwrap();
+        assert!(matches!(ssh.auth, SshAuth::Key { ref path } if path == "~/.ssh/id"));
+        assert_eq!(DbKind::Mariadb.default_port(), 3306);
+        assert_eq!(DbKind::Postgres.default_port(), 5432);
+    }
+}
