@@ -2,6 +2,8 @@ import "./monaco-core";
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker.start?worker";
 import { schema } from "./schema";
+import { analyze, dialectOf, quoteName } from "./sqlContext";
+import { buildCompletions, expandStar, type Need, type SchemaLookup, type SuggestionKind } from "./sqlCompletion";
 import { t } from "./i18n";
 import { monacoTheme, onThemeChange } from "./theme";
 
@@ -80,82 +82,141 @@ export function clearEditorContext(model: monaco.editor.ITextModel) {
   editorContext.delete(model.uri.toString());
 }
 
-const KEYWORDS = [
-  "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "LIKE", "BETWEEN", "ORDER BY", "GROUP BY",
-  "HAVING", "LIMIT", "OFFSET", "JOIN", "LEFT JOIN", "RIGHT JOIN", "INNER JOIN", "ON", "AS", "DISTINCT", "INSERT INTO",
-  "VALUES", "UPDATE", "SET", "DELETE FROM", "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE INDEX", "UNION",
-  "UNION ALL", "CASE", "WHEN", "THEN", "ELSE", "END", "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "EXISTS",
-  "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "WITH", "ASC", "DESC", "PRIMARY KEY", "FOREIGN KEY", "REFERENCES",
-  "DEFAULT", "SHOW TABLES", "DESCRIBE",
-];
+const K = monaco.languages.CompletionItemKind;
+const KIND: Record<SuggestionKind, monaco.languages.CompletionItemKind> = {
+  column: K.Field,
+  table: K.Struct,
+  view: K.Interface,
+  schema: K.Module,
+  function: K.Function,
+  keyword: K.Keyword,
+  join: K.Reference,
+  star: K.Snippet,
+  alias: K.Variable,
+  cte: K.Class,
+};
+
+/** Schema requests made for the completion: one at a time per key, failures not retried for a minute. */
+const inflight = new Map<string, Promise<unknown>>();
+const failed = new Map<string, number>();
+const isFailed = (key: string) => Date.now() - (failed.get(key) ?? 0) < 60_000;
+
+function load(key: string, run: () => Promise<unknown>): Promise<unknown> {
+  if (isFailed(key)) return Promise.resolve();
+  let p = inflight.get(key);
+  if (!p) {
+    p = run()
+      .catch(() => failed.set(key, Date.now()))
+      .finally(() => inflight.delete(key));
+    inflight.set(key, p);
+  }
+  return p;
+}
+
+const needKey = (connId: string, n: Need) => `${connId}|${n.what}|${n.ns}|${n.what === "tables" ? "" : n.table}`;
+
+function fetchNeed(connId: string, n: Need): Promise<unknown> {
+  if (n.what === "tables") return schema.tables(connId, n.ns);
+  if (n.what === "columns") return schema.columns(connId, n.ns, n.table);
+  return schema.meta(connId, n.ns, n.table);
+}
+
+/** Runs `build` on the cached schema; fetches what it reports missing (once) and runs it again. */
+async function withSchema<T extends { missing: Need[] }>(connId: string, namespace: string | null, build: (l: SchemaLookup) => T): Promise<T> {
+  if (!schema.peekNamespaces(connId)) await load(`${connId}|namespaces`, () => schema.namespaces(connId));
+  const namespaces = schema.peekNamespaces(connId) ?? (namespace ? [namespace] : []);
+  // A console without a schema (SQLite), or on a Postgres database: its default schema.
+  if (!namespace || !namespaces.includes(namespace)) {
+    namespace = ["public", "main"].find((n) => namespaces.includes(n)) ?? (namespaces.length === 1 ? namespaces[0] : namespace);
+  }
+  const lookup: SchemaLookup = {
+    namespace,
+    namespaces,
+    tables: (ns) => (ns ? schema.peekTables(connId, ns) : schema.cachedTables(connId, null)),
+    columns: (ns, table) => schema.cachedColumns(connId, ns, table),
+    relations: (ns, table) => (ns ? schema.peekMeta(connId, ns, table) : undefined),
+  };
+  let res = build(lookup);
+  for (let round = 0; round < 3; round++) {
+    const todo = res.missing.filter((n) => !isFailed(needKey(connId, n)));
+    if (!todo.length) break;
+    await Promise.all(todo.map((n) => load(needKey(connId, n), () => fetchNeed(connId, n))));
+    res = build(lookup);
+  }
+  return res;
+}
+
+/** The WHERE box holds a bare condition: analyze it as the WHERE clause of a query on its table. */
+function contextAt(model: monaco.editor.ITextModel, position: monaco.IPosition) {
+  const ctx = editorContext.get(model.uri.toString());
+  if (!ctx?.connId) return null;
+  const dialect = dialectOf(model.getLanguageId());
+  const prelude = ctx.table ? `SELECT * FROM ${quoteName(dialect, ctx.table)} WHERE ` : "";
+  const sql = analyze(prelude + model.getValue(), prelude.length + model.getOffsetAt(position), dialect);
+  const at = (offset: number) => model.getPositionAt(Math.max(0, offset - prelude.length));
+  return { ...ctx, connId: ctx.connId, sql, at };
+}
 
 for (const lang of ["sql", "mysql", "pgsql"]) {
   monaco.languages.registerCompletionItemProvider(lang, {
-    triggerCharacters: [".", " "],
+    triggerCharacters: [".", " ", '"', "`"],
     async provideCompletionItems(model, position) {
-      const ctx = editorContext.get(model.uri.toString());
-      const word = model.getWordUntilPosition(position);
-      const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
-      const before = model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1);
-      const K = monaco.languages.CompletionItemKind;
+      const c = contextAt(model, position);
+      if (!c || c.sql.inString || c.sql.inComment) return { suggestions: [] };
+      const { items } = await withSchema(c.connId, c.namespace, (l) => buildCompletions(c.sql, l));
+      const end = c.at(c.sql.replaceEnd);
       const suggestions: monaco.languages.CompletionItem[] = [];
-      if (!ctx?.connId) return { suggestions };
-      const { connId, namespace } = ctx;
-      if (namespace) await schema.tables(connId, namespace).catch(() => {});
-
-      // `alias.` or `table.` -> columns of that table
-      const dotted = /([\w$]+)\.$/.exec(before);
-      if (dotted) {
-        const table = resolveAlias(model.getValue(), dotted[1]);
-        let cols = schema.cachedColumns(connId, namespace, table);
-        if (!cols && namespace && schema.cachedTables(connId, namespace).some((t) => t.name === table)) {
-          cols = await schema.columns(connId, namespace, table).catch(() => undefined);
-        }
-        for (const c of cols ?? []) {
-          suggestions.push({ label: c.name, kind: K.Field, detail: c.dataType, insertText: c.name, range, sortText: "0" });
-        }
-        return { suggestions };
-      }
-
-      // Columns of tables already referenced in the script rank first.
-      const text = model.getValue();
-      const referenced = new Set<string>(ctx.table ? [ctx.table] : []);
-      for (const m of text.matchAll(/(?:from|join|update|into)\s+[`"]?([\w$]+)/gi)) referenced.add(m[1]);
-      if (namespace) {
-        await Promise.all(
-          [...referenced]
-            .filter((t) => schema.cachedTables(connId, namespace).some((x) => x.name === t))
-            .map((t) => schema.columns(connId, namespace, t).catch(() => {})),
-        );
-      }
-
-      for (const tbl of schema.cachedTables(connId, namespace)) {
+      for (const it of items) {
+        const start = c.at(it.from ?? c.sql.replaceStart);
+        if (start.lineNumber !== position.lineNumber || end.lineNumber !== position.lineNumber) continue;
         suggestions.push({
-          label: tbl.name,
-          kind: tbl.kind === "view" ? K.Interface : K.Struct,
-          detail: t(tbl.kind),
-          insertText: tbl.name,
-          range,
-          sortText: "1",
+          label: it.label,
+          kind: KIND[it.kind],
+          detail: it.detail,
+          documentation: it.documentation,
+          insertText: it.insertText,
+          insertTextRules: it.snippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
+          filterText: it.filterText,
+          sortText: it.sortText,
+          range: new monaco.Range(position.lineNumber, start.column, position.lineNumber, end.column),
         });
-        for (const c of schema.cachedColumns(connId, namespace, tbl.name) ?? []) {
-          const rank = referenced.has(tbl.name) ? "0" : "2";
-          suggestions.push({ label: c.name, kind: K.Field, detail: `${tbl.name} · ${c.dataType}`, insertText: c.name, range, sortText: rank });
-        }
-      }
-      for (const k of KEYWORDS) {
-        suggestions.push({ label: k, kind: K.Keyword, insertText: k, range, sortText: "3" });
       }
       return { suggestions };
     },
   });
-}
 
-/** `FROM users u` / `JOIN users AS u` -> "users" for alias "u". */
-function resolveAlias(sql: string, alias: string): string {
-  const escaped = alias.replace(/\$/g, "\\$");
-  const re = new RegExp(`(?:from|join)\\s+[\`"]?([\\w$]+)[\`"]?(?:\\s+as)?\\s+${escaped}\\b`, "i");
-  return re.exec(sql)?.[1] ?? alias;
+  // `SELECT *` -> the explicit column list (light bulb / Ctrl+. on the star).
+  monaco.languages.registerCodeActionProvider(lang, {
+    async provideCodeActions(model, range) {
+      const none = { actions: [], dispose() {} };
+      const c = contextAt(model, range.getStartPosition());
+      if (!c || c.table || c.sql.inString || c.sql.inComment) return none;
+      const offset = model.getOffsetAt(range.getStartPosition());
+      const star = c.sql.stars.find((s) => s.start <= offset && offset <= s.end);
+      if (!star) return none;
+      const { text } = await withSchema(c.connId, c.namespace, (l) => {
+        const missing: Need[] = [];
+        return { text: expandStar(c.sql, star, l, missing), missing };
+      });
+      if (!text) return none;
+      const from = c.at(star.start);
+      const to = c.at(star.end);
+      return {
+        actions: [
+          {
+            title: t("Expand * to the column list"),
+            kind: "refactor.rewrite",
+            edit: {
+              edits: [
+                { resource: model.uri, textEdit: { range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column), text }, versionId: model.getVersionId() },
+              ],
+            },
+          },
+        ],
+        dispose() {},
+      };
+    },
+  });
 }
 
 export { monaco };
