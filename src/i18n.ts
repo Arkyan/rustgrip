@@ -113,6 +113,15 @@ const BACKEND: [RegExp, string][] = [
   [/^Can't decrypt the SSH key (.+?): wrong passphrase\? \(([\s\S]*)\)$/, "Impossible de déchiffrer la clé SSH $1 : phrase de passe incorrecte ? ($2)"],
   [/^Can't read the SSH key (.+?): ([\s\S]*)$/, "Impossible de lire la clé SSH $1 : $2"],
   [/^SSH key: ([\s\S]*)$/, "Clé SSH : $1"],
+  [/^Can't read the client certificate (.+?): ([\s\S]*)$/, "Impossible de lire le certificat client $1 : $2"],
+  [/^Can't read the client key (.+?): ([\s\S]*)$/, "Impossible de lire la clé client $1 : $2"],
+  [/^(.+) isn't a PEM certificate \(-----BEGIN CERTIFICATE-----\)$/, "$1 n'est pas un certificat PEM (-----BEGIN CERTIFICATE-----)"],
+  [/^(.+) isn't a PEM private key \(PKCS#8, RSA or EC\)$/, "$1 n'est pas une clé privée PEM (PKCS#8, RSA ou EC)"],
+  [
+    /^The client key (.+) is protected by a passphrase, which Rustgrip can't use\. Save a copy without it \((.+)\) and keep that file private\.$/,
+    "La clé client $1 est protégée par une phrase de passe, que Rustgrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe ($2) et gardez ce fichier privé.",
+  ],
+  [/^The server rejected the client certificate \((\w+)\)$/, "Le serveur a refusé le certificat client ($1)"],
   [/^CSV: ([\s\S]*)$/, "CSV : $1"],
   [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
 ];
@@ -140,6 +149,12 @@ const BACKEND_EXACT: Record<string, string> = {
     "Ce résultat n'est plus ouvert : relancez la requête pour obtenir plus de lignes",
   "The query stopped unexpectedly": "La requête s'est arrêtée de façon inattendue",
   "Query cancelled": "Requête annulée",
+  "A client certificate needs its private key: choose the client key too":
+    "Un certificat client a besoin de sa clé privée : choisissez aussi la clé client",
+  "A client key needs its certificate: choose the client certificate too":
+    "Une clé client a besoin de son certificat : choisissez aussi le certificat client",
+  "The client key doesn't match the client certificate": "La clé client ne correspond pas au certificat client",
+  "The client key's type isn't supported (use RSA, ECDSA or Ed25519)": "Ce type de clé client n'est pas pris en charge (utilisez RSA, ECDSA ou Ed25519)",
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "« Vérifier certificat + nom d'hôte » ne peut pas vérifier le nom d'hôte à travers un tunnel SSH (le serveur est joint en 127.0.0.1). Choisissez « vérifier le certificat » : le tunnel chiffre déjà le trafic jusqu'au serveur SSH.",
 };

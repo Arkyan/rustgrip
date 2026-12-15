@@ -37,6 +37,9 @@ Only the latest release receives security fixes.
   the server's certificate (like libpq and the MySQL client); it doesn't stop a man in the
   middle, and the connection dialog says so for remote hosts. Use *verify certificate*
   (optionally with your own CA file), or an SSH tunnel, for servers reached over a network.
+  A client certificate and key are kept as file paths in `connections.json` (never their
+  contents) and read only when connecting; the key must be unencrypted, so protect that file.
+  The backend accepts only files picked in its file dialog (or already used by a saved connection).
 - File access: the WebView can't name files itself. Open / save dialogs are shown by the
   backend, and the file commands (export, dumps, CSV import, opening a `.sql` file) only
   read or write paths the user picked there.

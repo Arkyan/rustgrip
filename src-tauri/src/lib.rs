@@ -87,6 +87,18 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
     Ok((session, tunnel_port))
 }
 
+/// The client certificate and key are read when connecting: like the file commands, only
+/// files the user picked in a file dialog, or that a saved connection already uses.
+async fn check_client_files(state: &AppState, cfg: &ConnectionConfig) -> Result<()> {
+    let store = state.store.lock().await;
+    for path in [&cfg.ssl_cert, &cfg.ssl_key].into_iter().flatten().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        if !store.has_client_file(path) {
+            state.check(path, Access::Read)?;
+        }
+    }
+    Ok(())
+}
+
 fn secrets_for(cfg: &ConnectionConfig, given: Secrets) -> Secrets {
     if cfg.id.is_empty() { given } else { config::resolve_secrets(&cfg.id, given) }
 }
@@ -102,6 +114,7 @@ async fn save_connection(
     config: ConnectionConfig,
     secrets: Secrets,
 ) -> Result<ConnectionConfig> {
+    check_client_files(&state, &config).await?;
     state.store.lock().await.upsert(config, &secrets)
 }
 
@@ -140,6 +153,7 @@ async fn move_connection(state: State<'_, AppState>, id: String, folder: Option<
 
 #[tauri::command]
 async fn test_connection(state: State<'_, AppState>, config: ConnectionConfig, secrets: Secrets) -> Result<String> {
+    check_client_files(&state, &config).await?;
     let secrets = secrets_for(&config, secrets);
     let (session, _) = open_session(&state, &config, &secrets).await?;
     let version = session.version.clone();
