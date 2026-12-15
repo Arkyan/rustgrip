@@ -159,5 +159,6 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
 
-Database and Docker logos come from [Simple Icons](https://simpleicons.org) (CC0). They are trademarks of
-their owners, shown only to identify the database a connection uses.
+Database and Docker logos come from [Simple Icons](https://simpleicons.org) (CC0), except MariaDB's, taken
+from its [official logo files](https://mariadb.com/about-us/logos/). They are trademarks of their owners,
+shown only to identify the database a connection uses.
