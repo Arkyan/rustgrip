@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use russh::client;
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, load_secret_key};
+use russh::keys::{Error as KeyError, HashAlg, PrivateKey, PrivateKeyWithHashAlg, load_secret_key};
 use russh::keys::{PublicKey, PublicKeyOrCertificate};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -82,8 +82,7 @@ pub async fn open(
     let auth = match &ssh.auth {
         SshAuth::Password => session.authenticate_password(&ssh.user, secret.unwrap_or_default()).await?,
         SshAuth::Key { path } => {
-            let path = expand_home(path);
-            let key = load_secret_key(&path, secret.filter(|s| !s.is_empty()))?;
+            let key = load_key(path, secret)?;
             let hash = session.best_supported_rsa_hash().await?.flatten();
             session.authenticate_publickey(&ssh.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?
         }
@@ -126,6 +125,21 @@ pub async fn open(
     Ok((Tunnel { local_port, task }, fingerprint))
 }
 
+/// Reads a private key (OpenSSH, PEM, PKCS#8 or PuTTY), decrypting it with `passphrase`.
+/// Errors say what to do: the raw ones ("The key is encrypted") don't.
+fn load_key(path: &str, passphrase: Option<&str>) -> Result<PrivateKey> {
+    let full = expand_home(path);
+    let passphrase = passphrase.filter(|s| !s.is_empty());
+    load_secret_key(&full, passphrase).map_err(|e| match e {
+        KeyError::KeyIsEncrypted => {
+            Error::msg(format!("The SSH key {path} is protected by a passphrase: enter it in \"Key passphrase\""))
+        }
+        KeyError::IO(io) => Error::msg(format!("Can't read the SSH key {path}: {io}")),
+        e if passphrase.is_some() => Error::msg(format!("Can't decrypt the SSH key {path}: wrong passphrase? ({e})")),
+        e => e.into(),
+    })
+}
+
 fn expand_home(path: &str) -> std::path::PathBuf {
     if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
         && let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
@@ -146,5 +160,51 @@ mod tests {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap();
         assert_eq!(expand_home("~/.ssh/id_ed25519"), std::path::PathBuf::from(&home).join(".ssh/id_ed25519"));
         assert_eq!(expand_home(r"~\.ssh\id"), std::path::PathBuf::from(&home).join(r".ssh\id"));
+    }
+
+    /// Deterministic RNG: encrypting a test key needs one, its quality doesn't matter here.
+    struct Counter(u8);
+    impl russh::keys::ssh_key::rand_core::TryRng for Counter {
+        type Error = std::convert::Infallible;
+        fn try_next_u32(&mut self) -> std::result::Result<u32, Self::Error> {
+            self.0 = self.0.wrapping_add(1);
+            Ok(u32::from(self.0))
+        }
+        fn try_next_u64(&mut self) -> std::result::Result<u64, Self::Error> {
+            self.0 = self.0.wrapping_add(1);
+            Ok(u64::from(self.0))
+        }
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> std::result::Result<(), Self::Error> {
+            for b in dst {
+                self.0 = self.0.wrapping_add(1);
+                *b = self.0;
+            }
+            Ok(())
+        }
+    }
+    impl russh::keys::ssh_key::rand_core::TryCryptoRng for Counter {}
+
+    #[test]
+    fn passphrase_protected_keys() {
+        use russh::keys::ssh_key::{LineEnding, private::Ed25519Keypair};
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+        let encrypted = key.encrypt(&mut Counter(0), "s3cret").unwrap();
+        let dir = std::env::temp_dir().join(format!("rustgrip-key-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("id_ed25519");
+        std::fs::write(&path, encrypted.to_openssh(LineEnding::LF).unwrap()).unwrap();
+        let path = path.to_str().unwrap();
+
+        let loaded = load_key(path, Some("s3cret")).expect("decrypted with the passphrase");
+        assert_eq!(loaded.public_key(), key.public_key());
+
+        let missing = load_key(path, None).unwrap_err().to_string();
+        assert!(missing.contains("protected by a passphrase"), "{missing}");
+        assert!(load_key(path, Some("")).unwrap_err().to_string().contains("protected by a passphrase"));
+        let wrong = load_key(path, Some("nope")).unwrap_err().to_string();
+        assert!(wrong.contains("wrong passphrase"), "{wrong}");
+        let absent = load_key(&format!("{path}.missing"), None).unwrap_err().to_string();
+        assert!(absent.starts_with("Can't read the SSH key"), "{absent}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

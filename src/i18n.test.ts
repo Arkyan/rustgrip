@@ -30,6 +30,12 @@ describe("i18n", () => {
       "L'instruction 2 a échoué : no such table: x. Rien n'a été modifié.",
     );
     expect(translateBackend("some database error")).toBe("some database error");
+    expect(translateBackend('The SSH key C:\\Users\\me\\.ssh\\id_ed25519 is protected by a passphrase: enter it in "Key passphrase"')).toBe(
+      "La clé SSH C:\\Users\\me\\.ssh\\id_ed25519 est protégée par une phrase de passe : saisissez-la dans « Phrase de passe de la clé »",
+    );
+    expect(translateBackend("Can't decrypt the SSH key ~/.ssh/id: wrong passphrase? (cryptographic error)")).toBe(
+      "Impossible de déchiffrer la clé SSH ~/.ssh/id : phrase de passe incorrecte ? (cryptographic error)",
+    );
   });
 
   it("French entries keep the English placeholders, and aren't empty", () => {

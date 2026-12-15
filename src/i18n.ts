@@ -104,6 +104,13 @@ const BACKEND: [RegExp, string][] = [
     "La clé d'hôte SSH de $1 a CHANGÉ (attendue $2, reçue $3). Connexion refusée : il pourrait s'agir d'une attaque de l'homme du milieu.",
   ],
   [/^SSH authentication failed for (.+)$/, "Échec de l'authentification SSH pour $1"],
+  [
+    /^The SSH key (.+) is protected by a passphrase: enter it in "Key passphrase"$/,
+    "La clé SSH $1 est protégée par une phrase de passe : saisissez-la dans « Phrase de passe de la clé »",
+  ],
+  [/^Can't decrypt the SSH key (.+?): wrong passphrase\? \(([\s\S]*)\)$/, "Impossible de déchiffrer la clé SSH $1 : phrase de passe incorrecte ? ($2)"],
+  [/^Can't read the SSH key (.+?): ([\s\S]*)$/, "Impossible de lire la clé SSH $1 : $2"],
+  [/^SSH key: ([\s\S]*)$/, "Clé SSH : $1"],
   [/^CSV: ([\s\S]*)$/, "CSV : $1"],
   [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
 ];

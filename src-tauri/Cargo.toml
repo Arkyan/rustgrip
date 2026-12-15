@@ -36,7 +36,24 @@ sqlx = { version = "0.9", default-features = false, features = [
     "uuid",
 ] }
 # ring instead of aws-lc-rs: no cmake/nasm needed to build on Windows
-russh = { version = "0.66", default-features = false, features = ["ring", "rsa", "flate2"] }
+# russh's defaults minus aws-lc-rs (ring is the crypto backend here). Since 0.66 key decryption,
+# ECDSA keys, AES ciphers and DH / ECDH key exchange are opt-in: keep them all, servers and
+# keys in the wild need them.
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "flate2",
+    "key-rsa",
+    "key-ecdsa",
+    "key-encryption",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "hash-sha1",
+] }
 bollard = "0.21"
 keyring = "4"
 # Same copy sqlx links (bundled); used for sqlite3_interrupt to cancel queries.
