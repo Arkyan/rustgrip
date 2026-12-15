@@ -31,14 +31,29 @@ impl DbKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
+/// `Agent`: the keys held by the user's SSH agent (OpenSSH agent or Pageant, `SSH_AUTH_SOCK`).
 pub enum SshAuth {
     Password,
     Key { path: String },
+    Agent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: SshAuth,
+    /// Optional jump host (ProxyJump): the SSH server is reached through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<JumpHost>,
+}
+
+/// A bastion the SSH server is reached through. Its secret lives in the keychain too.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JumpHost {
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -102,6 +117,9 @@ pub struct Secrets {
     pub password: Option<String>,
     /// SSH password, or passphrase of the SSH key.
     pub ssh_secret: Option<String>,
+    /// Same, for the jump host.
+    #[serde(default)]
+    pub jump_secret: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -168,7 +186,7 @@ impl Store {
 
     pub fn remove(&mut self, id: &str) -> Result<()> {
         self.data.connections.retain(|c| c.id != id);
-        for slot in ["db", "ssh"] {
+        for slot in SECRET_SLOTS {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}")) {
                 let _ = entry.delete_credential();
             }
@@ -255,8 +273,11 @@ fn clean_folder(name: Option<&str>) -> Option<String> {
     name.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty())
 }
 
+/// Keychain entries of a connection, named "<id>:<slot>".
+const SECRET_SLOTS: [&str; 3] = ["db", "ssh", "jump"];
+
 fn save_secrets(id: &str, secrets: &Secrets) -> Result<()> {
-    for (slot, value) in [("db", &secrets.password), ("ssh", &secrets.ssh_secret)] {
+    for (slot, value) in [("db", &secrets.password), ("ssh", &secrets.ssh_secret), ("jump", &secrets.jump_secret)] {
         let Some(value) = value else { continue };
         let entry = keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}"))?;
         if value.is_empty() {
@@ -272,7 +293,11 @@ fn save_secrets(id: &str, secrets: &Secrets) -> Result<()> {
 pub fn resolve_secrets(id: &str, given: Secrets) -> Secrets {
     let read =
         |slot: &str| keyring::Entry::new(KEYRING_SERVICE, &format!("{id}:{slot}")).and_then(|e| e.get_password()).ok();
-    Secrets { password: given.password.or_else(|| read("db")), ssh_secret: given.ssh_secret.or_else(|| read("ssh")) }
+    Secrets {
+        password: given.password.or_else(|| read("db")),
+        ssh_secret: given.ssh_secret.or_else(|| read("ssh")),
+        jump_secret: given.jump_secret.or_else(|| read("jump")),
+    }
 }
 
 #[cfg(test)]
@@ -372,5 +397,75 @@ mod tests {
         assert!(matches!(ssh.auth, SshAuth::Key { ref path } if path == "~/.ssh/id"));
         assert_eq!(DbKind::Mariadb.default_port(), 3306);
         assert_eq!(DbKind::Postgres.default_port(), 5432);
+    }
+
+    #[test]
+    fn files_from_before_agent_and_jump_hosts_still_load() {
+        let raw = r#"{"connections":[{"id":"a","name":"prod","kind":"postgres","host":"db","port":5432,"user":"app",
+            "ssh":{"host":"bastion","port":22,"user":"me","auth":{"type":"password"}}}],
+            "known_hosts":{"bastion:22":"SHA256:abc"}}"#;
+        let file: StoreFile = serde_json::from_str(raw).unwrap();
+        let ssh = file.connections[0].ssh.as_ref().unwrap();
+        assert!(matches!(ssh.auth, SshAuth::Password));
+        assert!(ssh.jump.is_none());
+        assert_eq!(file.known_hosts["bastion:22"], "SHA256:abc");
+        assert!(!serde_json::to_string(ssh).unwrap().contains("jump"), "no jump host, no field written");
+        let secrets: Secrets = serde_json::from_str(r#"{"password":"x","sshSecret":"y"}"#).unwrap();
+        assert!(secrets.jump_secret.is_none(), "the frontend may leave jumpSecret out");
+    }
+
+    #[test]
+    fn agent_auth_and_jump_host_round_trip() {
+        let ssh = SshConfig {
+            host: "10.0.0.5".into(),
+            port: 2222,
+            user: "deploy".into(),
+            auth: SshAuth::Agent,
+            jump: Some(JumpHost {
+                host: "bastion.example.com".into(),
+                port: 22,
+                user: "me".into(),
+                auth: SshAuth::Key { path: "~/.ssh/id_ed25519".into() },
+            }),
+        };
+        let json = serde_json::to_value(&ssh).unwrap();
+        assert_eq!(json["auth"], serde_json::json!({"type": "agent"}));
+        assert_eq!(
+            json["jump"],
+            serde_json::json!({"host": "bastion.example.com", "port": 22, "user": "me",
+                "auth": {"type": "key", "path": "~/.ssh/id_ed25519"}})
+        );
+        let back: SshConfig = serde_json::from_value(json).unwrap();
+        assert!(matches!(back.auth, SshAuth::Agent));
+        let jump = back.jump.unwrap();
+        assert_eq!((jump.host.as_str(), jump.port, jump.user.as_str()), ("bastion.example.com", 22, "me"));
+        assert!(matches!(jump.auth, SshAuth::Key { ref path } if path == "~/.ssh/id_ed25519"));
+
+        let secrets: Secrets = serde_json::from_str(r#"{"jumpSecret":"pw"}"#).unwrap();
+        assert_eq!(secrets.jump_secret.as_deref(), Some("pw"));
+        assert!(secrets.ssh_secret.is_none(), "absent = keep the stored one");
+        assert_eq!(SECRET_SLOTS, ["db", "ssh", "jump"], "deleting a connection deletes the jump host's secret too");
+    }
+
+    #[test]
+    fn jump_hosts_are_saved_without_secrets() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-jump-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.clone()).unwrap();
+        let mut c = cfg("behind bastion");
+        c.ssh = Some(SshConfig {
+            host: "db-gw".into(),
+            port: 22,
+            user: "u".into(),
+            auth: SshAuth::Agent,
+            jump: Some(JumpHost { host: "bastion".into(), port: 22, user: "j".into(), auth: SshAuth::Password }),
+        });
+        let saved = store.upsert(c, &Secrets::default()).unwrap();
+        let store = Store::load(dir.clone()).unwrap();
+        let ssh = store.get(&saved.id).unwrap().ssh.unwrap();
+        assert!(matches!(ssh.auth, SshAuth::Agent));
+        assert_eq!(ssh.jump.unwrap().host, "bastion");
+        let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        assert!(!raw.to_lowercase().contains("secret"), "no secrets in the file");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

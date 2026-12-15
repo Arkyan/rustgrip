@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { FolderOpen, LoaderCircle, ShieldCheck, X, Zap } from "lucide-react";
 import {
-  api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type FileFilter, type Secrets, type SslMode,
+  api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type FileFilter, type JumpHost, type Secrets,
+  type SshAuth, type SslMode,
 } from "../api";
 import { t } from "../i18n";
 import { DockerIcon, KindIcon } from "./KindIcon";
@@ -40,6 +41,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   // undefined = keep the stored secret (only meaningful when editing)
   const [password, setPassword] = useState<string | undefined>(undefined);
   const [sshSecret, setSshSecret] = useState<string | undefined>(undefined);
+  const [jumpSecret, setJumpSecret] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [docker, setDocker] = useState<DockerCandidate[] | null>(null);
@@ -54,7 +56,16 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
     set({ kind, port: portWasDefault ? DEFAULT_PORT[kind] : cfg.port, user: kind === "postgres" && cfg.user === "root" ? "postgres" : cfg.user });
   };
 
-  const secrets = (): Secrets => ({ password, sshSecret });
+  const secrets = (): Secrets => {
+    // A stored secret the SSH setup no longer uses (now agent auth, jump host removed) is deleted from the keychain.
+    const had = (a?: SshAuth | null) => !!a && a.type !== "agent";
+    const uses = (a?: SshAuth | null) => !!cfg.ssh && had(a);
+    return {
+      password,
+      sshSecret: had(editing?.ssh?.auth) && !uses(cfg.ssh?.auth) ? "" : sshSecret,
+      jumpSecret: had(editing?.ssh?.jump?.auth) && !uses(cfg.ssh?.jump?.auth) ? "" : jumpSecret,
+    };
+  };
   const finalCfg = (): ConnectionConfig => ({
     ...cfg,
     name: cfg.name.trim() || defaultName(cfg),
@@ -123,17 +134,14 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
     if (path) set({ filePath: path, name: cfg.name || path.split(/[\\/]/).pop() || "" });
   };
 
-  const browseKey = async () => {
-    const path = await browse();
-    if (path && cfg.ssh) set({ ssh: { ...cfg.ssh, auth: { type: "key", path } } });
-  };
-
   const browseCa = async () => {
     const path = await browse([{ name: t("Certificates"), extensions: ["pem", "crt", "cer"] }, allFiles()]);
     if (path) set({ sslCa: path });
   };
 
   const ssh = cfg.ssh;
+  const jump = ssh?.jump ?? null;
+  const setJump = (patch: Partial<JumpHost>) => ssh && jump && set({ ssh: { ...ssh, jump: { ...jump, ...patch } } });
   const tls = cfg.sslMode ?? "prefer";
   const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
   const storedHint = editing ? t("•••••• (stored, type to change)") : "";
@@ -310,36 +318,48 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
                     {t("User")}
                     <input value={ssh.user} onChange={(e) => set({ ssh: { ...ssh, user: e.target.value } })} />
                   </label>
-                  <label>
-                    {t("Authentication")}
-                    <select
-                      className="select"
-                      value={ssh.auth.type}
-                      onChange={(e) =>
-                        set({ ssh: { ...ssh, auth: e.target.value === "key" ? { type: "key", path: "~/.ssh/id_ed25519" } : { type: "password" } } })
-                      }
-                    >
-                      <option value="password">{t("Password")}</option>
-                      <option value="key">{t("Private key")}</option>
-                    </select>
+                  <SshAuthFields
+                    auth={ssh.auth}
+                    onAuth={(auth) => set({ ssh: { ...ssh, auth } })}
+                    secret={sshSecret}
+                    onSecret={setSshSecret}
+                    storedHint={storedHint}
+                  />
+                </div>
+              )}
+              {ssh && (
+                <div className={`section ${jump ? "on" : ""}`}>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={!!jump}
+                      onChange={(e) => set({ ssh: { ...ssh, jump: e.target.checked ? { host: "", port: 22, user: ssh.user, auth: { type: "password" } } : null } })}
+                    />
+                    {t("Jump host")} <span className="hint">{t("(reach the SSH server through another one)")}</span>
                   </label>
-                  {ssh.auth.type === "key" && (
-                    <label className="span2">
-                      {t("Private key")}
-                      <div className="input-btn">
-                        <input value={ssh.auth.path} onChange={(e) => set({ ssh: { ...ssh, auth: { type: "key", path: e.target.value } } })} />
-                        <button className="btn" onClick={browseKey} title={t("Browse")}>
-                          <FolderOpen size={14} />
-                        </button>
-                      </div>
-                    </label>
+                  {jump && (
+                    <div className="form-grid">
+                      <label>
+                        {t("Host")}
+                        <input value={jump.host} placeholder="bastion.example.com" onChange={(e) => setJump({ host: e.target.value })} />
+                      </label>
+                      <label>
+                        {t("Port")}
+                        <input type="number" value={jump.port} onChange={(e) => setJump({ port: Number(e.target.value) })} />
+                      </label>
+                      <label>
+                        {t("User")}
+                        <input value={jump.user} onChange={(e) => setJump({ user: e.target.value })} />
+                      </label>
+                      <SshAuthFields
+                        auth={jump.auth}
+                        onAuth={(auth) => setJump({ auth })}
+                        secret={jumpSecret}
+                        onSecret={setJumpSecret}
+                        storedHint={storedHint}
+                      />
+                    </div>
                   )}
-                  <label className="span2">
-                    <span>
-                      {ssh.auth.type === "key" ? t("Key passphrase") : t("SSH password")} <span className="hint">{t("(stored in the OS keychain)")}</span>
-                    </span>
-                    <input type="password" value={sshSecret ?? ""} placeholder={storedHint} onChange={(e) => setSshSecret(e.target.value)} />
-                  </label>
                 </div>
               )}
             </div>
@@ -366,6 +386,57 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
         </div>
       </div>
     </div>
+  );
+}
+
+interface SshAuthProps {
+  auth: SshAuth;
+  onAuth: (auth: SshAuth) => void;
+  /** undefined = keep the stored secret */
+  secret: string | undefined;
+  onSecret: (s: string) => void;
+  storedHint: string;
+}
+
+/** Authentication of one SSH hop (the server or its jump host): method, key file, secret. The agent needs no secret. */
+function SshAuthFields({ auth, onAuth, secret, onSecret, storedHint }: SshAuthProps) {
+  const pick = (type: string) => onAuth(type === "key" ? { type: "key", path: "~/.ssh/id_ed25519" } : type === "agent" ? { type: "agent" } : { type: "password" });
+  const browseKey = async () => {
+    const path = await browse();
+    if (path) onAuth({ type: "key", path });
+  };
+  return (
+    <>
+      <label>
+        {t("Authentication")}
+        <select className="select" value={auth.type} onChange={(e) => pick(e.target.value)}>
+          <option value="password">{t("Password")}</option>
+          <option value="key">{t("Private key")}</option>
+          <option value="agent">{t("SSH agent")}</option>
+        </select>
+      </label>
+      {auth.type === "key" && (
+        <label className="span2">
+          {t("Private key")}
+          <div className="input-btn">
+            <input value={auth.path} onChange={(e) => onAuth({ type: "key", path: e.target.value })} />
+            <button className="btn" onClick={browseKey} title={t("Browse")}>
+              <FolderOpen size={14} />
+            </button>
+          </div>
+        </label>
+      )}
+      {auth.type === "agent" ? (
+        <div className="muted small span2">{t("Uses the keys loaded in your SSH agent (OpenSSH agent or Pageant on Windows, SSH_AUTH_SOCK elsewhere).")}</div>
+      ) : (
+        <label className="span2">
+          <span>
+            {auth.type === "key" ? t("Key passphrase") : t("SSH password")} <span className="hint">{t("(stored in the OS keychain)")}</span>
+          </span>
+          <input type="password" value={secret ?? ""} placeholder={storedHint} onChange={(e) => onSecret(e.target.value)} />
+        </label>
+      )}
+    </>
   );
 }
 

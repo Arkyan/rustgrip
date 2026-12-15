@@ -104,6 +104,8 @@ const BACKEND: [RegExp, string][] = [
     "La clé d'hôte SSH de $1 a CHANGÉ (attendue $2, reçue $3). Connexion refusée : il pourrait s'agir d'une attaque de l'homme du milieu.",
   ],
   [/^SSH authentication failed for (.+)$/, "Échec de l'authentification SSH pour $1"],
+  [/^None of the SSH agent's keys was accepted for (.+)$/, "Aucune clé de l'agent SSH n'a été acceptée pour $1"],
+  [/^The jump host can't reach the SSH server (.+?) \(([\s\S]*)\)$/, "L'hôte de rebond ne peut pas joindre le serveur SSH $1 ($2)"],
   [
     /^The SSH key (.+) is protected by a passphrase: enter it in "Key passphrase"$/,
     "La clé SSH $1 est protégée par une phrase de passe : saisissez-la dans « Phrase de passe de la clé »",
@@ -128,6 +130,11 @@ const BACKEND_EXACT: Record<string, string> = {
   "Map at least one CSV column to a table column": "Associez au moins une colonne du CSV à une colonne de la table",
   "The delimiter must be a single character": "Le séparateur doit être un seul caractère",
   "Folder name can't be empty": "Le nom du dossier ne peut pas être vide",
+  "No SSH agent is running: start the OpenSSH Authentication Agent service or Pageant":
+    "Aucun agent SSH ne tourne : démarrez le service « Agent d'authentification OpenSSH » ou Pageant",
+  "No SSH agent is running: SSH_AUTH_SOCK doesn't lead to one": "Aucun agent SSH ne tourne : SSH_AUTH_SOCK ne mène à aucun agent",
+  "No SSH agent found: SSH_AUTH_SOCK isn't set": "Aucun agent SSH trouvé : SSH_AUTH_SOCK n'est pas défini",
+  "The SSH agent holds no keys: add one with ssh-add": "L'agent SSH ne contient aucune clé : ajoutez-en une avec ssh-add",
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "« Vérifier certificat + nom d'hôte » ne peut pas vérifier le nom d'hôte à travers un tunnel SSH (le serveur est joint en 127.0.0.1). Choisissez « vérifier le certificat » : le tunnel chiffre déjà le trafic jusqu'au serveur SSH.",
 };

@@ -62,13 +62,21 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
     let mut tunnel_port = None;
     let tunnel = match &cfg.ssh {
         Some(ssh) => {
-            let key = format!("{}:{}", ssh.host, ssh.port);
-            let known = state.store.lock().await.known_host(&key);
+            let (server_id, jump_id) = tunnel::known_host_ids(ssh);
+            let known = {
+                let store = state.store.lock().await;
+                tunnel::HostKeys {
+                    server: store.known_host(&server_id),
+                    jump: jump_id.as_deref().and_then(|id| store.known_host(id)),
+                }
+            };
             let remote_port = if cfg.port == 0 { cfg.kind.default_port() } else { cfg.port };
-            let (t, fingerprint) =
-                tunnel::open(ssh, secrets.ssh_secret.as_deref(), known.clone(), &cfg.host, remote_port).await?;
-            if known.is_none() && !fingerprint.is_empty() {
-                state.store.lock().await.trust_host(key, fingerprint)?;
+            let (t, seen) = tunnel::open(ssh, secrets, known.clone(), &cfg.host, remote_port).await?;
+            let mut store = state.store.lock().await;
+            for (id, known, seen) in [(Some(server_id), known.server, seen.server), (jump_id, known.jump, seen.jump)] {
+                if let (Some(id), None, Some(fingerprint)) = (id, known, seen) {
+                    store.trust_host(id, fingerprint)?;
+                }
             }
             tunnel_port = Some(t.local_port);
             Some(t)
