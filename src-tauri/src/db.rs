@@ -29,6 +29,9 @@ pub mod transfer;
 
 #[path = "ddl.rs"]
 pub mod ddl;
+#[cfg(test)]
+#[path = "my_live_tests.rs"]
+mod my_live_tests;
 #[path = "paging.rs"]
 pub mod paging;
 #[cfg(test)]

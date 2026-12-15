@@ -64,7 +64,13 @@ enum Out {
 }
 
 fn float_out(v: f64) -> Out {
-    if v.is_finite() { Out::Raw(v.to_string()) } else { Out::Text(v.to_string()) }
+    if !v.is_finite() {
+        return Out::Text(v.to_string());
+    }
+    // Very large or small values in exponent form: written out in full they'd take hundreds of
+    // digits, which MySQL reads as a DECIMAL literal capped at 65 digits (1e300 came back 1e65).
+    let a = v.abs();
+    if a != 0.0 && !(1e-5..1e16).contains(&a) { Out::Raw(format!("{v:e}")) } else { Out::Raw(v.to_string()) }
 }
 
 macro_rules! export_cascade {
@@ -294,6 +300,15 @@ fn section(name: &str) -> String {
     format!("-- ----------------------------\n-- {}\n-- ----------------------------\n", comment(name))
 }
 
+/// A MySQL `SHOW CREATE VIEW` without its `DEFINER=user@host` clause.
+fn without_definer(create: &str) -> String {
+    let Some(at) = create.find(" DEFINER=") else { return create.to_owned() };
+    match create[at..].find(" SQL SECURITY ") {
+        Some(end) => format!("{}{}", &create[..at], &create[at + end..]),
+        None => create.to_owned(),
+    }
+}
+
 async fn create(path: &str) -> Result<BufWriter<File>> {
     let p = Path::new(path);
     if !p.is_absolute() {
@@ -397,6 +412,19 @@ impl Session {
         if dialect == Dialect::Postgres {
             total = self.dump_postgres(ns, include_data, &mut w).await?;
         }
+        // Views and triggers come after every table's rows (so restoring doesn't fire the
+        // triggers); views are dropped first, as a table's DROP doesn't reach them.
+        let (views, triggers) = match dialect {
+            Dialect::MySql => (self.mysql_views(ns).await?, self.mysql_triggers(ns, None).await?),
+            Dialect::Sqlite => self.sqlite_views_and_triggers(ns).await?,
+            Dialect::Postgres => (vec![], vec![]),
+        };
+        for (view, _) in &views {
+            w.write_all(format!("DROP VIEW IF EXISTS {};\n", self.quote(view)).as_bytes()).await?;
+        }
+        if !views.is_empty() {
+            w.write_all(b"\n").await?;
+        }
         for table in tables.iter().filter(|_| dialect != Dialect::Postgres) {
             w.write_all(section(table).as_bytes()).await?;
             for ddl in self.dump_ddl(ns, table).await? {
@@ -414,10 +442,29 @@ impl Session {
                     overriding: false,
                     csv_safe: false,
                 };
-                let sql = format!("SELECT * FROM {}", self.qualified(ns, table));
+                // Generated columns can't take a value: their rows are written without them.
+                let columns = match self.insertable_columns(ns, table).await? {
+                    None => "*".to_owned(),
+                    Some(cols) => cols.iter().map(|c| self.quote(c)).collect::<Vec<_>>().join(", "),
+                };
+                let sql = format!("SELECT {columns} FROM {}", self.qualified(ns, table));
                 total += self.stream_rows(sql, vec![], &mut f, &mut w).await?;
                 w.write_all(b"\n").await?;
             }
+        }
+        if !views.is_empty() {
+            w.write_all(section("views").as_bytes()).await?;
+            for (_, create) in &views {
+                w.write_all(format!("{create};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
+        }
+        if !triggers.is_empty() {
+            w.write_all(section("triggers").as_bytes()).await?;
+            for t in &triggers {
+                w.write_all(format!("{t};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
         }
 
         match dialect {
@@ -437,13 +484,94 @@ impl Session {
                 vec![format!("DROP TABLE IF EXISTS {}", self.quote(table)), create]
             }
             Dialect::Sqlite => {
+                // The table and its indexes: its triggers come after the data (sqlite_views_and_triggers).
+                let (_, triggers) = self.sqlite_views_and_triggers(ns).await?;
                 let mut out = vec![format!("DROP TABLE IF EXISTS {}", self.quote(table))];
-                out.extend(self.sqlite_ddl(ns, table).await?);
+                out.extend(self.sqlite_ddl(ns, table).await?.into_iter().filter(|s| !triggers.contains(s)));
                 out
             }
             // See dump_postgres.
             Dialect::Postgres => vec![],
         })
+    }
+
+    /// The columns to read for a table's rows in a dump, when some can't be written back
+    /// (generated columns); None when they all can (`SELECT *`).
+    async fn insertable_columns(&self, ns: &str, table: &str) -> Result<Option<Vec<String>>> {
+        let rows = match self.dialect() {
+            Dialect::MySql => {
+                self.meta_strings(
+                    "SELECT COLUMN_NAME, CASE WHEN EXTRA LIKE '%STORED GENERATED%' OR EXTRA LIKE '%VIRTUAL GENERATED%' \
+                       OR EXTRA LIKE '%PERSISTENT GENERATED%' THEN 1 ELSE 0 END \
+                     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+                    &[ns, table],
+                )
+                .await?
+            }
+            // hidden: 2 = virtual generated column, 3 = stored generated column.
+            Dialect::Sqlite => {
+                self.meta_strings(
+                    "SELECT name, CASE WHEN hidden IN (2, 3) THEN 1 ELSE 0 END FROM pragma_table_xinfo(?, ?) ORDER BY cid",
+                    &[table, ns],
+                )
+                .await?
+            }
+            Dialect::Postgres => return Ok(None),
+        };
+        let generated = |r: &Vec<Option<String>>| r.get(1).cloned().flatten().as_deref() == Some("1");
+        if !rows.iter().any(generated) {
+            return Ok(None);
+        }
+        Ok(Some(rows.iter().filter(|r| !generated(r)).filter_map(|r| r.first().cloned().flatten()).collect()))
+    }
+
+    /// A MySQL / MariaDB schema's views, `(name, CREATE VIEW)`, each after the views it reads.
+    /// The statements name no schema (they restore into the database the dump runs in) and
+    /// no DEFINER (the user restoring becomes it).
+    async fn mysql_views(&self, ns: &str) -> Result<Vec<(String, String)>> {
+        let names: Vec<String> =
+            self.tables(ns).await?.into_iter().filter(|t| t.kind == "view").map(|t| t.name).collect();
+        let prefix = format!("{}.", quote_mysql(ns));
+        let mut views = Vec::new();
+        for name in &names {
+            let rows = self.meta_dynamic(format!("SHOW CREATE VIEW {}", self.qualified(ns, name))).await?;
+            let create = rows.into_iter().next().and_then(|r| r.into_iter().nth(1).flatten()).unwrap_or_default();
+            // The views it reads, named schema-qualified in the stored definition.
+            let deps: Vec<String> = names
+                .iter()
+                .filter(|n| *n != name && create.contains(&format!("{prefix}{}", quote_mysql(n))))
+                .cloned()
+                .collect();
+            views.push((name.clone(), without_definer(&create).replace(&prefix, ""), deps));
+        }
+        // Dependency order; a cycle (impossible for views) would keep the remaining ones as they are.
+        let mut out: Vec<(String, String)> = Vec::new();
+        while !views.is_empty() {
+            let ready = views.iter().position(|(_, _, deps)| deps.iter().all(|d| out.iter().any(|(n, _)| n == d)));
+            let (name, create, _) = views.remove(ready.unwrap_or(0));
+            out.push((name, create));
+        }
+        Ok(out)
+    }
+
+    /// A SQLite schema's views `(name, CREATE VIEW)` and triggers, in creation order.
+    async fn sqlite_views_and_triggers(&self, ns: &str) -> Result<(Vec<(String, String)>, Vec<String>)> {
+        let rows = self
+            .meta_dynamic(format!(
+                "SELECT type, name, sql FROM {}.sqlite_master WHERE type IN ('view', 'trigger') AND sql IS NOT NULL \
+                 ORDER BY rowid",
+                quote_ansi(ns)
+            ))
+            .await?;
+        let (mut views, mut triggers) = (Vec::new(), Vec::new());
+        for r in rows {
+            let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+            match get(0).as_str() {
+                "view" => views.push((get(1), get(2))),
+                _ => triggers.push(get(2)),
+            }
+        }
+        Ok((views, triggers))
     }
 
     /// Like `meta_strings`, for SQL built at runtime (identifiers already quoted).
@@ -588,6 +716,66 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn sqlite_dump_keeps_views_triggers_and_generated_columns() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-dumpvt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |name: &str| {
+            let mut cfg = super::super::tests::sqlite_cfg(&dir.join(name));
+            cfg.id = name.into();
+            async move { Session::open(&cfg, None, None).await.unwrap() }
+        };
+        let s = open("src.db").await;
+        let setup = s
+            .execute(
+                "CREATE TABLE item (id INTEGER PRIMARY KEY, price REAL, twice REAL GENERATED ALWAYS AS (price * 2) STORED,
+                   half REAL AS (price / 2), note TEXT);
+                 CREATE TABLE log (item_id INTEGER, what TEXT);
+                 CREATE TRIGGER item_log AFTER INSERT ON item BEGIN INSERT INTO log VALUES (NEW.id, 'added'); END;
+                 INSERT INTO item (price, note) VALUES (1.5, 'a'), (1e300, NULL);
+                 CREATE VIEW cheap AS SELECT id, price FROM item WHERE price < 10;
+                 CREATE VIEW cheapest AS SELECT id FROM cheap ORDER BY price LIMIT 1;"
+                    .into(),
+                None,
+            )
+            .await;
+        assert_eq!(setup.error, None);
+        let dump = dir.join("dump.sql").to_string_lossy().into_owned();
+        s.dump_schema("main", &dump, true).await.unwrap();
+        let text = std::fs::read_to_string(&dump).unwrap();
+        assert!(text.contains("INSERT INTO \"item\" (\"id\", \"price\", \"note\") VALUES"), "{text}");
+        assert!(text.contains("1e300"), "{text}");
+        assert!(text.find("INSERT INTO \"log\"").unwrap() < text.find("CREATE TRIGGER").unwrap(), "{text}");
+        assert!(text.find("CREATE VIEW cheap ").unwrap() < text.find("CREATE VIEW cheapest").unwrap(), "{text}");
+
+        async fn snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
+            let mut out = Vec::new();
+            for sql in [
+                "SELECT id, price, twice, half, note FROM item ORDER BY id",
+                "SELECT * FROM log ORDER BY item_id",
+                "SELECT * FROM cheapest",
+            ] {
+                let r = s.execute(sql.into(), None).await;
+                assert_eq!(r.error, None, "{sql}");
+                out.push(r.results[0].rows.clone());
+            }
+            out
+        }
+        let before = snapshot(&s).await;
+        let t = open("target.db").await;
+        // Into an empty database, then over itself: the trigger didn't log the restored rows twice.
+        for round in 0..2 {
+            let r = t.execute(text.clone(), None).await;
+            assert_eq!(r.error, None, "round {round}");
+            assert_eq!(snapshot(&t).await, before, "round {round}");
+        }
+        let r = t.execute("INSERT INTO item (price) VALUES (3); SELECT count(*) FROM log".into(), None).await;
+        assert_eq!(r.results.last().unwrap().rows[0][0], Value::from(3), "the trigger works after the restore");
+        s.close().await;
+        t.close().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn sqlite_export_dump_import_roundtrip() {
         let dir = std::env::temp_dir().join(format!("rustgrip-transfer-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -679,6 +867,22 @@ mod format_tests {
             overriding: false,
             csv_safe: false,
         }
+    }
+
+    #[test]
+    fn floats_keep_their_value_in_a_short_form() {
+        let raw = |v: f64| match float_out(v) {
+            Out::Raw(s) => s,
+            _ => panic!("{v}"),
+        };
+        assert_eq!(raw(0.1), "0.1");
+        assert_eq!(raw(-1.0), "-1");
+        assert_eq!(raw(0.0), "0");
+        assert_eq!(raw(123456789012345.0), "123456789012345");
+        assert_eq!(raw(1e300), "1e300");
+        assert_eq!(raw(-2.5e-300), "-2.5e-300");
+        assert_eq!(raw(f64::MAX).parse::<f64>().unwrap(), f64::MAX);
+        assert_eq!(raw(f64::MIN_POSITIVE).parse::<f64>().unwrap(), f64::MIN_POSITIVE);
     }
 
     #[test]
@@ -797,6 +1001,15 @@ mod format_tests {
         f.begin(vec!["id".into()]);
         f.row(vec![Out::Raw("1".into())]);
         assert_eq!(f.end(), "INSERT INTO \"t\" (\"id\") OVERRIDING SYSTEM VALUE VALUES\n(1);\n");
+    }
+
+    #[test]
+    fn view_definer_is_left_out() {
+        assert_eq!(
+            without_definer("CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `v` AS select 1"),
+            "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v` AS select 1"
+        );
+        assert_eq!(without_definer("CREATE VIEW v AS SELECT 1"), "CREATE VIEW v AS SELECT 1");
     }
 
     #[test]

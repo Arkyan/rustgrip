@@ -96,7 +96,7 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   columns, CHECK / UNIQUE kept), data copied, indexes and triggers recreated, `foreign_key_check` before committing (any
   violation rolls everything back); the preview shows the whole script.
 - **DDL view** (DDL tab of a table or view): its creation SQL, read-only, with a Copy button. `SHOW CREATE TABLE / VIEW`
-  on MySQL/MariaDB, the stored SQL of the table, its indexes and triggers on SQLite; rebuilt from the catalogs on Postgres
+  and the table's triggers on MySQL/MariaDB, the stored SQL of the table, its indexes and triggers on SQLite; rebuilt from the catalogs on Postgres
   (columns, identity / generated columns with their sequence options, collations, constraints, indexes, triggers,
   comments, view definitions, PARTITION BY / PARTITION OF / INHERITS).
 - **Tables**: create a table (columns, primary key, auto-increment, NOT NULL, defaults, live SQL preview), rename it
@@ -115,7 +115,11 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Export / import**: export a table (honouring the `WHERE` filter) to CSV, JSON or SQL `INSERT`s, streamed by the
   backend; save console results as CSV / JSON. *CSV (safe for Excel)* puts a `'` before text cells starting with
   `=`, `+`, `-`, `@`, tab or carriage return, so a spreadsheet doesn't run them as formulas (numbers are left alone).
-  Dump a schema to a `.sql` file, structure + data or structure only, in one transaction on restore. On Postgres the
+  Dump a schema to a `.sql` file, structure + data or structure only (in one transaction on restore on SQLite and
+  Postgres; MySQL can't roll DDL back). Rows are written without their generated columns, which the restore
+  computes again; views come after the tables (in dependency order), and triggers after the rows, so restoring
+  doesn't fire them. MySQL / MariaDB views are written without their DEFINER (the user restoring becomes it) and
+  without the database name, so the dump restores into any database. On Postgres the
   structure is rebuilt from the catalogs so the dump restores into an empty database: the extensions the schema uses,
   sequences (with their start / increment / bounds / cycle, identity options too), enums, composite types, domains,
   range types and functions / procedures in dependency order, then the tables (partitioned tables with their
@@ -172,6 +176,13 @@ compare round trip) also run against a real server when `RUSTGRIP_TEST_PG` names
 the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b` and the databases
 `rustgrip_dump_src`, `rustgrip_dump_target`. The mutual TLS test needs a server set up for it: see
 `postgres_client_certificates` in `src-tauri/src/pg_live_tests.rs` (`RUSTGRIP_TEST_PG_MTLS`, `RUSTGRIP_TEST_PG_MTLS_CERTS`).
+
+MySQL / MariaDB tests (results past the row cap, DDL view, dump and restore with views, triggers and generated
+columns, editable results, schema compare round trip) run on each server named by `RUSTGRIP_TEST_MYSQL` and
+`RUSTGRIP_TEST_MARIADB`, e.g. `RUSTGRIP_TEST_MYSQL=127.0.0.1:3306` (user `root`, password in
+`RUSTGRIP_TEST_MYSQL_PASSWORD` / `RUSTGRIP_TEST_MARIADB_PASSWORD`). They create and drop the databases
+`rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`. The mutual TLS test also needs
+`RUSTGRIP_TEST_MY_MTLS_CERTS`: see `mysql_client_certificates` in `src-tauri/src/my_live_tests.rs`.
 
 ## CI/CD
 

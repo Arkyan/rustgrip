@@ -608,7 +608,40 @@ impl Session {
         let what = if kind.to_uppercase().contains("VIEW") { "VIEW" } else { "TABLE" };
         // SHOW takes no parameters: the name is quoted as an identifier.
         let rows = self.meta_dynamic(format!("SHOW CREATE {what} {}", self.qualified(ns, table))).await?;
-        Ok(rows.into_iter().next().and_then(|r| r.into_iter().nth(1).flatten()).into_iter().collect())
+        let mut out: Vec<String> =
+            rows.into_iter().next().and_then(|r| r.into_iter().nth(1).flatten()).into_iter().collect();
+        if what == "TABLE" {
+            out.extend(self.mysql_triggers(ns, Some(table)).await?);
+        }
+        Ok(out)
+    }
+
+    /// `CREATE TRIGGER` statements of a MySQL / MariaDB table, or of the whole schema when
+    /// `table` is None, in the order they fire.
+    pub(super) async fn mysql_triggers(&self, ns: &str, table: Option<&str>) -> Result<Vec<String>> {
+        let t = table.unwrap_or("");
+        let rows = self
+            .meta_strings(
+                "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, EVENT_OBJECT_TABLE, ACTION_STATEMENT \
+                 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? AND (EVENT_OBJECT_TABLE = ? OR ? = '') \
+                 ORDER BY EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER",
+                &[ns, t, t],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+                format!(
+                    "CREATE TRIGGER {} {} {} ON {} FOR EACH ROW {}",
+                    quote_mysql(&get(0)),
+                    get(1),
+                    get(2),
+                    quote_mysql(&get(3)),
+                    get(4).trim_end().trim_end_matches(';').trim_end()
+                )
+            })
+            .collect())
     }
 
     /// Reads a Postgres table or view from the catalogs.

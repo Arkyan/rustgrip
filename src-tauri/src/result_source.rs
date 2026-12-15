@@ -368,6 +368,93 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Against real servers: `RUSTGRIP_TEST_MYSQL` / `RUSTGRIP_TEST_MARIADB` (see my_live_tests.rs).
+    #[tokio::test]
+    async fn mysql_result_sources() {
+        for (label, s) in super::super::my_live_tests::servers().await {
+            let setup = s
+                .execute(
+                    "DROP DATABASE IF EXISTS rustgrip_edit_test;
+                    CREATE DATABASE rustgrip_edit_test CHARACTER SET utf8mb4;
+                    CREATE TABLE rustgrip_edit_test.item (id int AUTO_INCREMENT PRIMARY KEY, `Label` text, price decimal(8,2));
+                    CREATE TABLE rustgrip_edit_test.tag (item_id int NOT NULL, name varchar(20) NOT NULL, UNIQUE (item_id, name));
+                    CREATE TABLE rustgrip_edit_test.loose (x int, y text);
+                    CREATE TABLE rustgrip_edit_test.nullable_key (k int UNIQUE, v text);
+                    CREATE VIEW rustgrip_edit_test.cheap AS SELECT id, `Label` FROM rustgrip_edit_test.item WHERE price < 5;
+                    INSERT INTO rustgrip_edit_test.item (`Label`, price) VALUES ('pen', 1.5), ('book', 12);
+                    INSERT INTO rustgrip_edit_test.tag VALUES (1, 'office');
+                    INSERT INTO rustgrip_edit_test.loose VALUES (1, 'a');
+                    INSERT INTO rustgrip_edit_test.nullable_key VALUES (1, 'a');"
+                        .into(),
+                    None,
+                )
+                .await;
+            assert_eq!(setup.error, None, "{label}");
+
+            let src = one(&s, "SELECT `Label` AS l, id, price * 2 AS twice FROM rustgrip_edit_test.item i ORDER BY id")
+                .await
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!((src.namespace.as_str(), src.table.as_str()), ("rustgrip_edit_test", "item"), "{label}");
+            assert_eq!(src.columns, [Some("Label".into()), Some("id".into()), None], "{label}");
+            assert_eq!(src.key, ["id"], "{label}");
+            assert_eq!(
+                one(&s, "SELECT name, item_id FROM rustgrip_edit_test.tag").await.map(|x| x.key),
+                Ok(vec!["item_id".to_owned(), "name".to_owned()]),
+                "{label}"
+            );
+            let cases = [
+                ("SELECT `Label` FROM rustgrip_edit_test.item", ReadOnly::KeyMissing),
+                ("SELECT * FROM rustgrip_edit_test.loose", ReadOnly::NoKey),
+                ("SELECT * FROM rustgrip_edit_test.nullable_key", ReadOnly::NoKey),
+                ("SELECT * FROM rustgrip_edit_test.cheap", ReadOnly::View),
+                ("SELECT now(), 1", ReadOnly::Computed),
+                (
+                    "SELECT i.id, t.name FROM rustgrip_edit_test.item i JOIN rustgrip_edit_test.tag t ON t.item_id = i.id",
+                    ReadOnly::SeveralTables,
+                ),
+                (
+                    "SELECT id FROM rustgrip_edit_test.item UNION SELECT item_id FROM rustgrip_edit_test.tag",
+                    ReadOnly::Computed,
+                ),
+            ];
+            for (sql, reason) in cases {
+                assert_eq!(one(&s, sql).await.map(|x| x.table), Err(reason), "{label}: {sql}");
+            }
+            let tmp = s
+                .execute(
+                    "CREATE TEMPORARY TABLE rustgrip_edit_test.scratch (id int PRIMARY KEY); \
+                     INSERT INTO rustgrip_edit_test.scratch VALUES (1);"
+                        .into(),
+                    None,
+                )
+                .await;
+            assert_eq!(tmp.error, None, "{label}");
+            // Only the console's connection sees its temporary tables, and the lookup runs on
+            // another one: the result is read-only as a table that can't be found.
+            assert_eq!(
+                one(&s, "SELECT id FROM rustgrip_edit_test.scratch").await.map(|x| x.table),
+                Err(ReadOnly::UnknownTable),
+                "{label}"
+            );
+
+            // The located table takes the edits, keyed on the values as read.
+            let changes = crate::db::TableChanges {
+                updates: vec![crate::db::CellEdit {
+                    key: vec![crate::db::KeyValue { column: "id".into(), value: Some("1".into()) }],
+                    column: "Label".into(),
+                    value: Some("pencil".into()),
+                }],
+                ..Default::default()
+            };
+            assert_eq!(s.apply_changes(&src.namespace, &src.table, changes).await.unwrap(), 1, "{label}");
+            let label_now = s.execute("SELECT `Label` FROM rustgrip_edit_test.item WHERE id = 1".into(), None).await;
+            assert_eq!(label_now.results[0].rows[0][0], serde_json::Value::from("pencil"), "{label}");
+
+            let _ = s.execute("DROP DATABASE rustgrip_edit_test".into(), None).await;
+            s.close().await;
+        }
+    }
+
     /// Against a real server: `RUSTGRIP_TEST_PG=127.0.0.1:5432` (see pg_live_tests.rs).
     #[tokio::test]
     async fn postgres_result_sources() {

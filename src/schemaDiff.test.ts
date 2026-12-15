@@ -3,6 +3,10 @@ import type { ColumnInfo, ForeignKey, SchemaSnapshot, SnapshotIndex, SnapshotTab
 import { compareSchemas, isWidening, moveNs, renderScript, stripNs, type Comparison } from "./schemaDiff";
 import pgA from "./fixtures/schemaCompare/pg-a.json";
 import pgB from "./fixtures/schemaCompare/pg-b.json";
+import mysqlA from "./fixtures/schemaCompare/mysql-a.json";
+import mysqlB from "./fixtures/schemaCompare/mysql-b.json";
+import mariadbA from "./fixtures/schemaCompare/mariadb-a.json";
+import mariadbB from "./fixtures/schemaCompare/mariadb-b.json";
 
 const col = (name: string, dataType: string, more: Partial<ColumnInfo> = {}): ColumnInfo => ({
   name,
@@ -235,6 +239,39 @@ describe("Postgres (snapshots of a real server)", () => {
     await expect(script).toMatchFileSnapshot("./fixtures/schemaCompare/pg-migration.sql");
   });
 });
+
+for (const [kind, a, b] of [
+  ["mysql", mysqlA, mysqlB],
+  ["mariadb", mariadbA, mariadbB],
+] as const) {
+  describe(`${kind} (snapshots of a real server)`, () => {
+    const cmp = compareSchemas(
+      kind,
+      { namespace: "rustgrip_cmp_a", snapshot: a as SchemaSnapshot },
+      { namespace: "rustgrip_cmp_b", snapshot: b as SchemaSnapshot },
+    );
+
+    it("compares tables, views, columns, keys, indexes and checks", () => {
+      expect(cmp.diffs.map((d) => `${d.change} ${d.kind} ${d.name}`)).toEqual([
+        "added table audit",
+        "changed view big_orders",
+        "changed table customer",
+        "added view huge_orders",
+        "removed table old_stuff",
+        "changed table orders",
+        "changed table product",
+        "removed view stale",
+      ]);
+    });
+
+    it("writes the script that brings B to A (run on a real server by my_live_tests.rs)", async () => {
+      const script = renderScript(cmp, { includeDestructive: true, header: ["rustgrip_cmp_a → rustgrip_cmp_b"] });
+      // A view is created after the view it reads from.
+      expect(script.indexOf("VIEW `rustgrip_cmp_b`.`big_orders`")).toBeLessThan(script.indexOf("VIEW `rustgrip_cmp_b`.`huge_orders`"));
+      await expect(script).toMatchFileSnapshot(`./fixtures/schemaCompare/${kind}-migration.sql`);
+    });
+  });
+}
 
 describe("SQLite", () => {
   const usersSql = 'CREATE TABLE "users" (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT)';
