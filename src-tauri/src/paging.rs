@@ -162,6 +162,7 @@ impl<DB: Database> Reader<DB> {
                                 type_name: c.type_info().name().to_owned(),
                             })
                             .collect();
+                        set.origins = row.columns().iter().map(super::result_source::origin).collect();
                     }
                     if set.rows.len() < limit {
                         set.rows.push(self.row(&row));

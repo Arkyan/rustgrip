@@ -9,15 +9,14 @@ import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
 import { ValueEditor, looksLikeJson } from "./ValueEditor";
 import { t, tn } from "../i18n";
+import { editKey, type Edits } from "../rowEdits";
 
 const ROW_H = 26;
 const NUM_W = 56;
 
 export type Sort = { col: number; dir: 1 | -1 } | null;
 
-/** Pending edits, keyed by `${rowIndex}:${colIndex}` (indices into result.rows). */
-export type Edits = Map<string, Cell>;
-export const editKey = (r: number, c: number) => `${r}:${c}`;
+export { editKey, type Edits } from "../rowEdits";
 
 /** Ask the grid to select (and optionally start editing) a cell; `seq` makes repeats distinct. */
 export interface FocusRequest {
@@ -53,6 +52,14 @@ interface Props {
   keyColumns?: Set<number>;
   /** Replaces the default row count / timing on the right of the toolbar. */
   status?: React.ReactNode;
+  /** Typing / Delete / Ctrl+Alt+N on a cell that can't be edited (to say why). */
+  onReadOnly?: (row: number, col: number) => void;
+  /** Toolbar items shown before the row count (badges, save buttons). */
+  actions?: React.ReactNode;
+  /** Offer "Save the result to a file" (default: only when not editable). */
+  exportable?: boolean;
+  /** Extra line in a column header's tooltip. */
+  columnNote?: (col: number) => string | null;
 }
 
 interface Editing {
@@ -246,6 +253,10 @@ export function ResultGrid(p: Props) {
       p.onDeleteRows(targetRows(row));
       return;
     }
+    if (p.onReadOnly && !canEdit(row, sel.c) && (e.key === "Delete" || (e.key.length === 1 && !mod && !e.altKey) || (mod && e.altKey && e.key.toLowerCase() === "n"))) {
+      p.onReadOnly(row, sel.c);
+      return;
+    }
     if (mod && e.key.toLowerCase() === "c") {
       e.preventDefault();
       copy(fmtCopy(value(row, sel.c)), t("Copied cell"));
@@ -344,7 +355,7 @@ export function ResultGrid(p: Props) {
         <button className="btn btn-ghost" onClick={() => copy(asDelimited(","), tn(view.length, "Copied {n} row ({format})", "Copied {n} rows ({format})", { format: "CSV" }))}>
           <ClipboardCopy size={13} /> CSV
         </button>
-        {!p.onEdit && (
+        {(p.exportable ?? !p.onEdit) && (
           <button
             className="btn btn-ghost"
             title={t("Save the result to a file")}
@@ -361,6 +372,7 @@ export function ResultGrid(p: Props) {
           </button>
         )}
         <div className="grow" />
+        {p.actions}
         {p.running && <LoaderCircle size={13} className="spin muted" />}
         {p.status ?? (
           <span className="muted small">
@@ -376,7 +388,7 @@ export function ResultGrid(p: Props) {
           <div className="grid-head" style={{ width: total }}>
             <div className="gh num" style={{ width: NUM_W }} />
             {columns.map((c, i) => (
-              <div key={i} className="gh" style={{ width: widths[i] }} onClick={() => toggleSort(i)} title={`${c.name} · ${c.typeName}`}>
+              <div key={i} className="gh" style={{ width: widths[i] }} onClick={() => toggleSort(i)} title={[`${c.name} · ${c.typeName}`, p.columnNote?.(i)].filter(Boolean).join("\n")}>
                 {p.keyColumns?.has(i) && <KeyRound size={11} className="ic-key" />}
                 {p.link?.(i) && (
                   <span className="fk-head" title={t("References {target}", { target: p.link(i)! })}>

@@ -5,7 +5,7 @@
 use super::{Session, Value};
 use crate::config::{ConnectionConfig, DbKind};
 
-async fn open() -> Option<Session> {
+pub(super) async fn open() -> Option<Session> {
     let addr = std::env::var("RUSTGRIP_TEST_PG").ok()?;
     let (host, port) = addr.rsplit_once(':').unwrap_or((&addr, "5432"));
     let cfg = ConnectionConfig {

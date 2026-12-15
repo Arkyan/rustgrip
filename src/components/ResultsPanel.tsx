@@ -1,14 +1,19 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronsDown, CircleAlert, CircleCheck, CircleStop, ListEnd, LoaderCircle, Table } from "lucide-react";
 import type { RunState } from "../App";
 import type { StatementResult } from "../api";
 import type { Paging } from "../paging";
 import { ResultGrid } from "./ResultGrid";
+import { EditableResult, type ConsoleEditing } from "./ResultEditing";
+import { statementsOf } from "../resultEdit";
 import { locale, t, tn } from "../i18n";
 
-export function ResultsPanel({ run, paging }: { run?: RunState; paging?: Paging }) {
+/** `editing`: console results can be edited in place when they come from one table. */
+export function ResultsPanel({ run, paging, editing }: { run?: RunState; paging?: Paging; editing?: ConsoleEditing }) {
   const [selected, setSelected] = useState(0);
   const result = run?.result;
+  const count = result?.results.length ?? 0;
+  const statements = useMemo(() => statementsOf(run?.sql, count), [run?.sql, count]);
 
   if (!result) {
     return (
@@ -53,7 +58,12 @@ export function ResultsPanel({ run, paging }: { run?: RunState; paging?: Paging 
           </div>
         )
       )}
-      {current && current.columns.length > 0 && <ResultGrid key={idx} result={current} running={run?.running ?? false} />}
+      {current && current.columns.length > 0 &&
+        (editing ? (
+          <EditableResult key={idx} result={current} index={idx} statement={statements?.[idx] ?? null} running={run?.running ?? false} editing={editing} />
+        ) : (
+          <ResultGrid key={idx} result={current} running={run?.running ?? false} />
+        ))}
       {current && current.cursor != null && paging && !run?.running && <PagingBar result={current} loading={run?.loading} paging={paging} />}
       {current && current.columns.length === 0 && !result.error && (
         <div className="results-empty">

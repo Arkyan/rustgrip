@@ -2717,3 +2717,24 @@ kbd {
 .paging-bar > span {
   margin-right: 4px;
 }
+
+/* ---------- result editing ---------- */
+.badge-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--accent);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--accent-bg);
+  white-space: nowrap;
+}
+.grid-toolbar .badge-ro,
+.grid-toolbar .badge-edit {
+  margin-right: 4px;
+  cursor: help;
+}
+.grid-toolbar .pending {
+  margin: 0 2px 0 4px;
+}

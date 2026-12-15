@@ -28,6 +28,14 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   open on the console's connection, so the pages are the same result in the same order (nothing is re-run). In a
   script, the statements after that result run once its rows are all read; running another query on the connection
   skips the remaining rows and finishes the script first. Stop, closing the console or disconnecting releases it.
+- **Edit console results in place**: a result that comes from one base table and includes its primary key (or a
+  unique NOT NULL key) is editable like a table tab (cells, NULL, Delete rows, `Ctrl+S`), across its loaded pages; an
+  *Editable: schema.table* badge says so, and a read-only result says why (join, view, no key column, aggregate...).
+  The source comes from the driver's column metadata (table OID and column number on Postgres, original table and
+  column names on MySQL/MariaDB, `sqlite3_column_table_name` / `origin_name` on SQLite), and the statement is checked
+  to be a plain `SELECT ... FROM table`. Only columns of that table are editable, computed ones stay read-only. Changes
+  are applied in one transaction on the key values as read (bound parameters): if a row changed or was deleted
+  meanwhile (0 or several rows matched), nothing is saved. Re-running the query asks before dropping unsaved changes.
 - Lazy-loaded schema tree (connections → schemas → tables/views → columns, PK, types)
 - **Data editor**: clicking a table opens its data (500-row pages, server-side sorting, `WHERE` filter).
   Double-click / `Enter` / typing to edit a cell, `Ctrl+Alt+N` = NULL, `Ctrl+S` to submit.
@@ -134,6 +142,7 @@ src-tauri/src/
   db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
               data edits, cancellation
   paging.rs   console results past the row cap: the paused row stream and its pages
+  result_source.rs  which table a console result comes from (to edit it in place)
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
   ddl.rs      creation SQL of a table / view (DDL view, Postgres dump structure)
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
@@ -151,6 +160,7 @@ src/
   components/CommandPalette, HistoryPanel, ImportDialog, UpdateBanner
   ddl.ts                  ALTER / CREATE TABLE generation per dialect
   sql.ts                  statement splitting
+  rowEdits.ts, resultEdit.ts   pending grid edits -> changes; when a console result is editable (ResultEditing)
   queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)
   i18n.ts, i18n/fr/*.ts   UI language: English text is the key, French dictionaries per area
   dev/tauriMock.ts        mocked backend for `npm run dev`

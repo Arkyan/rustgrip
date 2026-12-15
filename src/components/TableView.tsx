@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, Braces, ChevronLeft, ChevronRight, CircleAlert, FileCode, FileSpreadsheet, FileUp, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
-import { api, errorMessage, quoteIdent, sqlString, type Cell, type ColumnInfo, type DbKind, type ForeignKey, type KeyValue, type TableChanges, type TableMeta, type TablePage } from "../api";
+import { ArrowDownToLine, Braces, ChevronLeft, ChevronRight, CircleAlert, FileCode, FileSpreadsheet, FileUp, Lock, Minus, Plus, RefreshCw, LoaderCircle } from "lucide-react";
+import { api, errorMessage, quoteIdent, sqlString, type Cell, type ColumnInfo, type DbKind, type ForeignKey, type TableMeta, type TablePage } from "../api";
 import { schema } from "../schema";
 import { ResultGrid, editKey, type Edits, type FocusRequest, type Sort } from "./ResultGrid";
 import { fmtMs } from "./ResultsPanel";
@@ -11,6 +11,8 @@ import { exportTable, importCsv } from "../transfer";
 import { StructureEditor } from "./StructureEditor";
 import { DdlView } from "./DdlView";
 import { locale, t, tn } from "../i18n";
+import { buildChanges, isBinaryType, pendingCount as countPending, savedSummary, toggleRows, withEdit } from "../rowEdits";
+import { PendingBar, useSaveShortcut } from "./PendingBar";
 
 const PAGE = 500;
 
@@ -29,9 +31,6 @@ interface Props {
   connected: boolean;
   onEnsureConnected: () => Promise<unknown>;
 }
-
-const toText = (v: Cell): string | null => (v === null ? null : String(v));
-const isBinaryType = (t: string) => /blob|binary|bytea|geometry|point/i.test(t);
 
 export function TableView({ connId, kind, mode, onModeChange, initialFilter, onOpenTable, namespace, table, connected, onEnsureConnected }: Props) {
   const [page, setPage] = useState<TablePage | null>(null);
@@ -61,7 +60,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
     [loaded, newRows],
   );
 
-  const pendingCount = [...edits.keys()].filter((k) => Number(k.split(":")[0]) < base).length + deleted.size + newRows;
+  const pendingCount = countPending(edits, deleted, base, newRows);
   const pendingRef = useRef(pendingCount);
   pendingRef.current = pendingCount;
 
@@ -150,15 +149,8 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
   const binary = (c: number) => !!loaded && isBinaryType(loaded.columns[c].typeName);
   const editable = (r: number, c: number) => !binary(c) && (r >= base || (!noKey && !deleted.has(r)));
 
-  const onEdit = (r: number, c: number, v: Cell) => {
-    setEdits((prev) => {
-      const next = new Map(prev);
-      // New rows keep every explicit value (even NULL); existing rows drop no-op edits.
-      if (r < base && toText(loaded!.rows[r][c]) === toText(v)) next.delete(editKey(r, c));
-      else next.set(editKey(r, c), v);
-      return next;
-    });
-  };
+  // New rows keep every explicit value (even NULL); existing rows drop no-op edits.
+  const onEdit = (r: number, c: number, v: Cell) => setEdits((prev) => withEdit(prev, r, c, v, r < base ? loaded!.rows[r] : undefined));
 
   const addRow = () => {
     if (!loaded) return;
@@ -176,18 +168,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
       toast.error(t("This table has no primary key: rows can't be deleted safely from here."));
       return;
     }
-    if (existing.length) {
-      setDeleted((prev) => {
-        const next = new Set(prev);
-        // Pressing Delete again on rows already marked restores them.
-        const restore = existing.every((r) => next.has(r));
-        for (const r of existing) {
-          if (restore) next.delete(r);
-          else next.add(r);
-        }
-        return next;
-      });
-    }
+    if (existing.length) setDeleted((prev) => toggleRows(prev, existing));
     if (fresh.length) {
       // Drop the new rows and shift the edits of the new rows after them.
       const gone = new Set(fresh);
@@ -241,23 +222,11 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
 
   const submit = async () => {
     if (!loaded || !pendingRef.current || saving) return;
-    const keyOf = (r: number): KeyValue[] => pkNames.map((name) => ({ column: name, value: toText(loaded.rows[r][columnNames.indexOf(name)]) }));
-    const changes: TableChanges = { updates: [], deletes: [...deleted].sort((a, b) => a - b).map(keyOf), inserts: Array.from({ length: newRows }, () => []) };
-    for (const [k, v] of edits) {
-      const [r, c] = k.split(":").map(Number);
-      const cell = { column: loaded.columns[c].name, value: toText(v) };
-      if (r >= base) changes.inserts[r - base].push(cell);
-      else if (!deleted.has(r)) changes.updates.push({ key: keyOf(r), ...cell });
-    }
+    const changes = buildChanges({ rows: loaded.rows, columns: columnNames, key: pkNames, edits, deleted, base, newRows });
     setSaving(true);
     try {
       await api.applyChanges(connId, namespace, table, changes);
-      const parts = [
-        changes.updates.length && tn(changes.updates.length, "{n} row updated", "{n} rows updated"),
-        changes.inserts.length && tn(changes.inserts.length, "{n} row inserted", "{n} rows inserted"),
-        changes.deletes.length && tn(changes.deletes.length, "{n} row deleted", "{n} rows deleted"),
-      ].filter(Boolean);
-      toast.success(t("Saved: {changes}", { changes: parts.join(", ") }));
+      toast.success(savedSummary(changes));
       await load();
     } catch (e) {
       toast.error(errorMessage(e));
@@ -266,18 +235,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
     }
   };
 
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        submitRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useSaveShortcut(submit);
 
   const total = page?.total ?? null;
   const shown = base;
@@ -370,17 +328,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
             <Lock size={12} /> {t("no primary key: insert only")}
           </span>
         )}
-        {pendingCount > 0 && (
-          <>
-            <span className="pending">{t("{n} pending", { n: pendingCount })}</span>
-            <button className="btn btn-ghost" onClick={resetChanges} disabled={saving}>
-              <RotateCcw size={13} /> {t("Revert")}
-            </button>
-            <button className="btn btn-primary" onClick={submit} disabled={saving} title="Ctrl+S">
-              {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} {t("Submit")}
-            </button>
-          </>
-        )}
+        <PendingBar count={pendingCount} saving={saving} onRevert={resetChanges} onSubmit={submit} />
           </>
         )}
       </div>

@@ -1,0 +1,26 @@
+/** Editing console results in place. */
+export default {
+  "Unsaved changes": "Modifications non enregistrées",
+  "Discard and run": "Abandonner et exécuter",
+  "Read-only": "Lecture seule",
+  "Editable: {table}": "Modifiable : {table}",
+  "Changes are saved to {table}, each row identified by {key}": "Les modifications sont enregistrées dans {table}, chaque ligne étant identifiée par {key}",
+  "Read-only: no column of the result comes from a table": "Lecture seule : aucune colonne du résultat ne vient d'une table",
+  "Read-only: the result joins several tables": "Lecture seule : le résultat joint plusieurs tables",
+  "Read-only: the result comes from a view, not a table": "Lecture seule : le résultat vient d'une vue, pas d'une table",
+  "Read-only: temporary tables can't be edited from here": "Lecture seule : les tables temporaires ne se modifient pas d'ici",
+  "Read-only: the table the result comes from wasn't found": "Lecture seule : la table d'où vient le résultat est introuvable",
+  "Read-only: the table has no primary key (or unique NOT NULL key) to identify its rows":
+    "Lecture seule : la table n'a pas de clé primaire (ni de clé unique NOT NULL) pour identifier ses lignes",
+  "Read-only: the result doesn't include the table's primary key columns": "Lecture seule : le résultat ne contient pas les colonnes de la clé primaire de la table",
+  "Read-only: only a plain SELECT from one table can be edited": "Lecture seule : seul un SELECT simple sur une table est modifiable",
+  "Read-only: the query combines several results (UNION, INTERSECT, EXCEPT)": "Lecture seule : la requête combine plusieurs résultats (UNION, INTERSECT, EXCEPT)",
+  "Read-only: the result groups rows (GROUP BY, DISTINCT or an aggregate)": "Lecture seule : le résultat regroupe des lignes (GROUP BY, DISTINCT ou un agrégat)",
+  "Read-only: the result comes from a subquery": "Lecture seule : le résultat vient d'une sous-requête",
+  "Read-only: the statement that gave this result couldn't be found": "Lecture seule : l'instruction qui a donné ce résultat est introuvable",
+  "Read-only: the database didn't say where the result comes from": "Lecture seule : la base n'a pas indiqué d'où vient le résultat",
+  "Read-only: {column} isn't a column of {table}": "Lecture seule : {column} n'est pas une colonne de {table}",
+  "Read-only: binary values can't be edited here": "Lecture seule : les valeurs binaires ne se modifient pas ici",
+  "This row is marked for deletion (press Delete again to keep it)": "Cette ligne est marquée pour suppression (appuyez à nouveau sur Suppr pour la garder)",
+  "Read-only: this row's key is NULL": "Lecture seule : la clé de cette ligne est NULL",
+};

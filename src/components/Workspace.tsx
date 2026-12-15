@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRightToLine, Copy, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
-import type { ConnectionConfig } from "../api";
+import type { ConnectionConfig, StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
@@ -36,6 +36,8 @@ interface Props {
   onCancel: (tabId: string) => void;
   onLoadMore: (tabId: string, all: boolean) => void;
   onStopLoading: (tabId: string) => void;
+  /** A console result edited in place was saved. */
+  onPatchResult: (tabId: string, index: number, set: StatementResult) => void;
   onOpenConsole: (connId: string | null, namespace?: string | null, sql?: string) => string;
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
@@ -346,6 +348,7 @@ export function Workspace(p: Props) {
                 run={run}
                 key={tab.id}
                 paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
+                editing={tab.connId ? { tabId: tab.id, connId: tab.connId, onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
               />
             </div>
           </div>

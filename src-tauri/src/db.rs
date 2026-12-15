@@ -34,6 +34,8 @@ pub mod paging;
 #[cfg(test)]
 #[path = "pg_live_tests.rs"]
 mod pg_live_tests;
+#[path = "result_source.rs"]
+pub mod result_source;
 
 /// Rows kept per result set. The rest is drained but not sent to the UI.
 const MAX_ROWS: usize = 10_000;
@@ -56,6 +58,15 @@ pub struct StatementResult {
     /// Set when the console query paused on this result: more rows can be fetched with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<u64>,
+    /// Where each column comes from, as the driver reports it.
+    #[serde(skip)]
+    pub origins: Vec<result_source::Origin>,
+    /// The table the result can be edited in, if it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<result_source::ResultSource>,
+    /// Why it can't be edited (results with columns only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<result_source::ReadOnly>,
 }
 
 #[derive(Serialize)]
@@ -397,7 +408,7 @@ impl Session {
                 *current = Some(ns);
             }
         }
-        match &self.backend {
+        let mut result = match &self.backend {
             Backend::Sqlite { console, .. } => {
                 paging::run(&self.cursors, waiting, console, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
             }
@@ -407,7 +418,9 @@ impl Session {
             Backend::Postgres { console, .. } => {
                 paging::run(&self.cursors, waiting, console, sql, pg_cell, PgQueryResult::rows_affected).await
             }
-        }
+        };
+        self.resolve_sources(&mut result.results).await;
+        result
     }
 
     /// One page of a table for the data editor. Runs on the pool, so it never
@@ -888,7 +901,9 @@ impl Session {
 
     /// The next rows of a console result left open past `MAX_ROWS`.
     pub async fn fetch_rows(&self, cursor: u64, max: usize) -> Result<paging::ResultPage> {
-        self.cursors.fetch(cursor, max).await
+        let mut page = self.cursors.fetch(cursor, max).await?;
+        self.resolve_sources(&mut page.rest).await;
+        Ok(page)
     }
 
     /// Lets go of a console result left open (its console was closed).

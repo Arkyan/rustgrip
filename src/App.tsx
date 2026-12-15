@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, quoteIdent, type ConnectInfo, type ConnectionConfig, type ScriptResult } from "./api";
+import { api, errorMessage, quoteIdent, type ConnectInfo, type ConnectionConfig, type ScriptResult, type StatementResult } from "./api";
 import { schema } from "./schema";
 import { Sidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
@@ -14,9 +14,10 @@ import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
 import type { QbQuery } from "./queryBuilder";
-import { t, useLang } from "./i18n";
+import { t, tn, useLang } from "./i18n";
 import { confirmDialog } from "./components/Dialogs";
 import { appendPage, crossesConfirm, dropCursor, pagedIndex, PAGE_SIZE } from "./paging";
+import { resultEdits } from "./resultEdit";
 
 export interface ConsoleTab {
   id: string;
@@ -49,6 +50,8 @@ export interface RunState {
   cancelled?: boolean;
   /** Fetching more rows of a result that stopped at the row cap ("all": until the end). */
   loading?: "more" | "all";
+  /** The SQL that gave `result` (to match each result to its statement). */
+  sql?: string;
 }
 
 const STORAGE_KEY = "rustgrip.consoles.v1";
@@ -156,6 +159,7 @@ export default function App() {
     if (!ids.length) return;
     const gone = new Set(ids);
     ids.forEach(disposeModel);
+    ids.forEach(resultEdits.clear);
     // A result left open past the row cap holds its connection: let it go.
     for (const id of ids) {
       const tab = tabsRef.current.find((x) => x.id === id);
@@ -218,6 +222,18 @@ export default function App() {
     async (tabId: string, sql: string) => {
       const tab = tabsRef.current.find((t) => t.id === tabId);
       if (!tab?.connId || !sql.trim()) return;
+      // Edits of the current results are lost with them.
+      const pending = resultEdits.pending(tabId);
+      if (pending) {
+        const discard = await confirmDialog({
+          title: t("Unsaved changes"),
+          message: tn(pending, "Discard {n} unsaved change?", "Discard {n} unsaved changes?"),
+          confirmLabel: t("Discard and run"),
+          danger: true,
+        });
+        if (!discard) return;
+      }
+      resultEdits.clear(tabId);
       if (conn[tab.connId]?.status !== "connected") {
         if (!(await connect(tab.connId))) return;
       }
@@ -227,7 +243,7 @@ export default function App() {
       setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt } }));
       try {
         const result = await api.execute(tab.connId, sql, tab.namespace);
-        setRuns((r) => ({ ...r, [tabId]: { running: false, result, cancelled: r[tabId]?.cancelled } }));
+        setRuns((r) => ({ ...r, [tabId]: { running: false, result, sql, cancelled: r[tabId]?.cancelled } }));
         const withRows = result.results.filter((x) => x.columns.length);
         history.add({
           connId: tab.connId,
@@ -281,7 +297,8 @@ export default function App() {
           break;
         }
         if (!current()) break;
-        result = appendPage(result, page);
+        // Rows saved meanwhile (edited in place) are in the latest copy.
+        result = appendPage(runsRef.current[tabId]?.result ?? result, page);
         update({ result });
         if (!all || !page.more || job.stop) break;
         if (crossesConfirm(before, before + page.rows.length)) {
@@ -299,6 +316,19 @@ export default function App() {
       loading.current.delete(tabId);
       update({ loading: undefined });
     }
+  }, []);
+
+  /** Puts a console result edited in place (and saved) back into its run. */
+  const patchResult = useCallback((tabId: string, index: number, set: StatementResult) => {
+    setRuns((r) => {
+      const run = r[tabId];
+      if (!run?.result?.results[index]) return r;
+      const results = run.result.results.slice();
+      results[index] = set;
+      const next = { ...r, [tabId]: { ...run, result: { ...run.result, results } } };
+      runsRef.current = next;
+      return next;
+    });
   }, []);
 
   const stopLoading = useCallback((tabId: string) => {
@@ -419,6 +449,7 @@ export default function App() {
         onCancel={cancel}
         onLoadMore={loadMore}
         onStopLoading={stopLoading}
+        onPatchResult={patchResult}
         onOpenConsole={openConsole}
         onNewConnection={() => setDialog({ editing: null })}
         onConnect={connect}
