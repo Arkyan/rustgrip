@@ -68,6 +68,16 @@ const STATEMENT: Record<Dialect, string[]> = {
   sqlite: ["PRAGMA", "VACUUM", "REPLACE INTO"],
 };
 
+/** Common data types, for CAST(x AS |) / x::| (MySQL's CAST takes only these). */
+const TYPES: Record<Dialect, string[]> = {
+  mysql: ["SIGNED", "UNSIGNED", "DECIMAL", "DOUBLE", "FLOAT", "CHAR", "BINARY", "DATE", "DATETIME", "TIME", "YEAR", "JSON"],
+  postgres: [
+    "INTEGER", "BIGINT", "SMALLINT", "NUMERIC", "REAL", "DOUBLE PRECISION", "TEXT", "VARCHAR", "CHAR", "BOOLEAN", "DATE", "TIME",
+    "TIMESTAMP", "TIMESTAMPTZ", "INTERVAL", "UUID", "JSON", "JSONB", "BYTEA",
+  ],
+  sqlite: ["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC"],
+};
+
 function contextKeywords(ctx: SqlContext): string[] {
   const pg = ctx.dialect === "postgres";
   const cond = ["AND", "OR", "NOT", "IN", "IS NULL", "IS NOT NULL", "LIKE", ...(pg ? ["ILIKE"] : []), "BETWEEN", "EXISTS", "CASE"];
@@ -204,6 +214,9 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
       }
       return { items, missing };
     }
+    case "type":
+      TYPES[dialect].forEach((k, i) => items.push({ label: k, kind: "keyword", detail: t("type"), insertText: k, sortText: `1${String(i).padStart(2, "0")}` }));
+      return { items, missing };
     case "statement":
     case "keyword":
       keywordItems();
@@ -214,7 +227,22 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
       return { items, missing };
   }
 
+  // JOIN x USING (|): the columns x shares with the tables joined before it, unqualified.
+  if (ctx.clause === "using") {
+    const joined = ctx.scope.filter((r) => r.start < ctx.replaceStart);
+    const target = joined.pop();
+    if (!target) return { items, missing };
+    const left = new Set(joined.flatMap((r) => (refColumns(r, lookup, missing) ?? []).map((c) => c.name.toLowerCase())));
+    for (const c of refColumns(target, lookup, missing) ?? []) {
+      if (left.has(c.name.toLowerCase())) items.push({ label: c.name, kind: "column", detail: colDetail(c), insertText: name(c.name), filterText: filter(c.name), sortText: order() });
+    }
+    return { items, missing };
+  }
+
   // Expressions: columns in scope, then functions, then keywords.
+  for (const a of ctx.aliases) {
+    items.push({ label: a, kind: "alias", detail: t("Select-list alias"), insertText: name(a), filterText: filter(a), sortText: "0" });
+  }
   if (ctx.star) {
     const text = expandStar(ctx, ctx.star, lookup, missing);
     if (text) {
@@ -243,7 +271,8 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
         }
       }
       if (ctx.clause !== "insertColumns" && !ctx.quote) {
-        for (const r of refs) if (r.label) items.push({ label: r.label, kind: "alias", detail: r.alias ? r.name : t(r.kind === "cte" ? "CTE" : "table"), insertText: r.label, sortText: "2" });
+        // The aliases of the enclosing queries too, for correlated subqueries.
+        for (const r of refs === ctx.scope ? [...refs, ...ctx.outer.filter((o) => !refs.some((r) => eq(r.label, o.label)))] : refs) if (r.label) items.push({ label: r.label, kind: "alias", detail: r.alias ? r.name : t(r.kind === "cte" ? "CTE" : "table"), insertText: r.label, sortText: "2" });
       }
     } else if (ctx.clause !== "insertColumns") {
       // Nothing in FROM yet: the tables, and the columns already known.

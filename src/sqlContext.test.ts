@@ -347,3 +347,184 @@ describe("buildCompletions", () => {
     expect(missing).toContainEqual({ what: "relations", ns: "public", table: "logs" });
   });
 });
+
+describe("completion in context", () => {
+  const DIALECTS = ["mysql", "postgres", "sqlite"] as const;
+  const columns = (text: string, dialect: Dialect = "postgres") =>
+    complete(text, dialect).items.filter((i) => i.kind === "column").map((i) => i.label);
+
+  it("subquery in WHERE ... IN: the subquery's columns, the outer table for correlation", () => {
+    for (const d of DIALECTS) {
+      const ctx = at("SELECT * FROM users WHERE id IN (SELECT | FROM orders)", d);
+      expect(ctx.scope.map((r) => r.name)).toEqual(["orders"]);
+      expect(ctx.outer.map((r) => r.name)).toEqual(["users"]);
+      expect(columns("SELECT * FROM users WHERE id IN (SELECT | FROM orders)", d)).toEqual(["id", "user_id", "total"]);
+    }
+  });
+
+  it("correlated EXISTS: the outer alias is offered inside", () => {
+    expect(labels("SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.|)")).toEqual(["id", "email", "name"]);
+    expect(labels("SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = |)")).toEqual(
+      expect.arrayContaining(["o", "u"]),
+    );
+  });
+
+  it("derived table alias in WHERE", () => {
+    expect(labels("SELECT * FROM (SELECT id, email FROM users) AS t WHERE t.|")).toEqual(["id", "email"]);
+  });
+
+  it("scalar subquery in the select list", () => {
+    expect(columns("SELECT (SELECT | FROM orders o WHERE o.user_id = u.id) FROM users u")).toEqual(["id", "user_id", "total"]);
+    expect(labels("SELECT (SELECT max(total) FROM orders o WHERE o.user_id = u.|) FROM users u")).toEqual(["id", "email", "name"]);
+  });
+
+  it("an unclosed function call doesn't swallow the rest of the statement", () => {
+    for (const d of DIALECTS) {
+      expect(labels("SELECT COALESCE(u.| FROM users u", d)).toEqual(["id", "email", "name"]);
+      expect(columns("SELECT count(| FROM users", d)).toEqual(["id", "email", "name"]);
+    }
+    // An unclosed subquery keeps its own FROM.
+    expect(scope("SELECT * FROM users WHERE id IN (SELECT | FROM orders")).toEqual(["orders"]);
+  });
+
+  it("INSERT ... SELECT: the SELECT's tables", () => {
+    expect(columns("INSERT INTO logs (user_id) SELECT | FROM users")).toEqual(["id", "email", "name"]);
+  });
+
+  it("ON CONFLICT (...): the target table's columns only", () => {
+    expect(labels("INSERT INTO users (id, email) VALUES (1, 'a') ON CONFLICT (|)")).toEqual(["id", "email", "name"]);
+    expect(labels("INSERT INTO users SELECT * FROM orders ON CONFLICT (|)")).toEqual(["id", "email", "name"]);
+    expect(columns("INSERT INTO users (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET |")).toEqual(["id", "email", "name"]);
+  });
+
+  it("ON DUPLICATE KEY UPDATE: the target table's columns", () => {
+    expect(columns("INSERT INTO users (id, email) VALUES (1, 'a') ON DUPLICATE KEY UPDATE |", "mysql")).toEqual(["id", "email", "name"]);
+  });
+
+  it("UPDATE ... SET / WHERE, with JOIN (MySQL) and FROM (Postgres)", () => {
+    for (const d of DIALECTS) expect(columns("UPDATE users SET email = | WHERE id = 1", d)).toEqual(["id", "email", "name"]);
+    expect(scope("UPDATE users u JOIN orders o ON o.user_id = u.id SET |", "mysql")).toEqual(["users u", "orders o"]);
+    expect(scope("UPDATE users u SET email = 'x' FROM orders o WHERE |")).toEqual(["users u", "orders o"]);
+  });
+
+  it("DELETE ... WHERE, and DELETE t FROM t JOIN (MySQL)", () => {
+    for (const d of DIALECTS) expect(columns("DELETE FROM users WHERE |", d)).toEqual(["id", "email", "name"]);
+    expect(scope("DELETE u FROM users u JOIN orders o ON o.user_id = u.id WHERE |", "mysql")).toEqual(["users u", "orders o"]);
+  });
+
+  it("CTEs: columns by name, several CTEs, recursive, column list", () => {
+    expect(labels("WITH x AS (SELECT id, name FROM users) SELECT x.| FROM x")).toEqual(["id", "name"]);
+    expect(columns("WITH x AS (SELECT id, name FROM users), y AS (SELECT total FROM orders) SELECT | FROM x, y")).toEqual(["id", "name", "total"]);
+    expect(
+      labels("WITH RECURSIVE t AS (SELECT id, manager_id FROM employees UNION ALL SELECT e.id, e.manager_id FROM employees e JOIN t ON t.id = e.manager_id) SELECT t.| FROM t"),
+    ).toEqual(["id", "manager_id"]);
+    expect(labels("WITH x(a, b) AS (SELECT id, name FROM users) SELECT x.| FROM x")).toEqual(["a", "b"]);
+  });
+
+  it("CASE WHEN and window functions: columns", () => {
+    expect(columns("SELECT CASE WHEN | THEN 1 END FROM users")).toEqual(["id", "email", "name"]);
+    expect(columns("SELECT row_number() OVER (PARTITION BY | ORDER BY id) FROM users")).toEqual(["id", "email", "name"]);
+    expect(columns("SELECT row_number() OVER (PARTITION BY email ORDER BY |) FROM users")).toEqual(["id", "email", "name"]);
+  });
+
+  it("CAST(x AS |) and x::|: types, no columns", () => {
+    for (const d of DIALECTS) {
+      for (const text of ["SELECT CAST(id AS |) FROM users", "SELECT * FROM users WHERE CAST(id AS |) = 1"]) {
+        const ctx = at(text, d);
+        expect(ctx.expect, `${d}: ${text}`).toBe("type");
+        const items = complete(text, d).items;
+        expect(items.some((i) => i.kind === "column"), `${d}: ${text}`).toBe(false);
+        expect(items.length, `${d}: ${text}`).toBeGreaterThan(0);
+      }
+    }
+    expect(labels("SELECT CAST(id AS |) FROM users", "postgres")).toContain("INTEGER");
+    expect(labels("SELECT CAST(id AS |) FROM users", "mysql")).toContain("SIGNED");
+    expect(labels("SELECT CAST(id AS |) FROM users", "sqlite")).toContain("TEXT");
+    expect(at("SELECT * FROM users WHERE id::|").expect).toBe("type");
+    // A column alias stays a new name.
+    expect(at("SELECT id AS |, name FROM users").expect).toBe("name");
+  });
+
+  it("GROUP BY and HAVING: columns", () => {
+    for (const d of DIALECTS) {
+      expect(columns("SELECT * FROM users GROUP BY |", d)).toEqual(["id", "email", "name"]);
+      expect(columns("SELECT email FROM users GROUP BY email HAVING count(*) > 1 AND |", d)).toEqual(["id", "email", "name"]);
+    }
+  });
+
+  it("ORDER BY / GROUP BY offer the select-list aliases", () => {
+    for (const d of DIALECTS) {
+      const l = labels("SELECT email AS mail, count(*) n, upper(name) AS big, id FROM users ORDER BY |", d);
+      expect(l.slice(0, 3), d).toEqual(["mail", "n", "big"]);
+      expect(l).toContain("email");
+      expect(labels("SELECT email AS mail FROM users GROUP BY |", d)[0]).toBe("mail");
+    }
+    expect(complete(`SELECT upper(name) AS "Big" FROM users ORDER BY |`).items[0]).toMatchObject({ label: "Big", insertText: '"Big"' });
+    // Not in WHERE, nor in a window's ORDER BY.
+    expect(labels("SELECT email AS mail FROM users WHERE |")).not.toContain("mail");
+    expect(labels("SELECT email AS mail, row_number() OVER (ORDER BY |) FROM users")).not.toContain("mail");
+  });
+
+  it("LIMIT / OFFSET: nothing until the number is typed", () => {
+    for (const d of DIALECTS) {
+      expect(complete("SELECT * FROM users LIMIT |", d).items, d).toEqual([]);
+      expect(complete("SELECT * FROM users LIMIT 10 OFFSET |", d).items, d).toEqual([]);
+      expect(labels("SELECT * FROM users LIMIT 10 |", d)[0], d).toBe("OFFSET");
+    }
+    expect(complete("SELECT * FROM users LIMIT 5, |", "mysql").items).toEqual([]);
+  });
+
+  it("UNION SELECT: the second branch's tables", () => {
+    expect(columns("SELECT id FROM users UNION SELECT | FROM orders")).toEqual(["id", "user_id", "total"]);
+  });
+
+  it("JOIN ... USING (|): the columns common to both sides, unqualified", () => {
+    for (const d of DIALECTS) {
+      expect(labels("SELECT * FROM users u JOIN orders o USING (|)", d), d).toEqual(["id"]);
+      expect(labels("SELECT * FROM logs JOIN orders USING (id, |)", d), d).toEqual(["id", "user_id"]);
+    }
+    expect(labels("SELECT * FROM users u JOIN orders o USING (id) JOIN logs l USING (|)")).toEqual(["id", "user_id"]);
+  });
+
+  it("NATURAL JOIN takes no ON", () => {
+    for (const text of ["SELECT * FROM users NATURAL JOIN orders |", "SELECT * FROM users NATURAL LEFT JOIN orders |"]) {
+      const ctx = at(text, "mysql");
+      expect(ctx.needsOn).toBe(false);
+      const l = labels(text, "mysql");
+      expect(l[0]).toBe("WHERE");
+      // ON only among the other keywords, at the lowest rank.
+      expect(complete(text, "mysql").items.find((i) => i.label === "ON")?.sortText).toBe("5");
+    }
+    expect(scope("SELECT * FROM users NATURAL JOIN orders WHERE |")).toEqual(["users", "orders"]);
+  });
+
+  it("LEFT JOIN LATERAL (Postgres): outer tables inside, the subquery's columns outside", () => {
+    expect(labels("SELECT * FROM users u LEFT JOIN LATERAL (SELECT total FROM orders o WHERE o.user_id = u.|) x ON true")).toEqual(["id", "email", "name"]);
+    expect(labels("SELECT x.| FROM users u LEFT JOIN LATERAL (SELECT total FROM orders o) x ON true")).toEqual(["total"]);
+  });
+
+  it("quoted identifiers and schema-qualified tables", () => {
+    expect(columns(`SELECT | FROM "Order" o`)).toEqual(["id", "Amount"]);
+    expect(columns("SELECT | FROM `Order` o", "mysql")).toEqual(["id", "Amount"]);
+    expect(columns("SELECT | FROM [Order] o", "sqlite")).toEqual(["id", "Amount"]);
+    expect(labels("SELECT u.| FROM public.users u")).toEqual(["id", "email", "name"]);
+    expect(columns("SELECT | FROM public.users u")).toEqual(["id", "email", "name"]);
+  });
+
+  it("several statements: only the one under the cursor", () => {
+    for (const d of DIALECTS) expect(columns("SELECT * FROM users;\nSELECT | FROM orders;\nSELECT * FROM logs", d)).toEqual(["id", "user_id", "total"]);
+  });
+
+  it("comments and strings between tokens are skipped", () => {
+    expect(scope("SELECT * FROM users /* c */ u WHERE |")).toEqual(["users u"]);
+    expect(labels("SELECT * FROM users -- c\n u WHERE u.|")).toEqual(["id", "email", "name"]);
+    expect(at("SELECT * FROM users WHERE email = 'a, b) FROM x' AND |")).toMatchObject({ clause: "where", expect: "column" });
+  });
+
+  it("cursor in the middle of a word: the prefix is what's before the cursor", () => {
+    const ctx = at("SELECT em|ail FROM users");
+    expect(ctx).toMatchObject({ prefix: "em", expect: "column", clause: "select" });
+    expect(ctx.scope.map((r) => r.name)).toEqual(["users"]);
+    expect(at("SELECT * FROM us|ers")).toMatchObject({ prefix: "us", expect: "table" });
+  });
+});
