@@ -22,7 +22,11 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - Passwords stored in the **OS keychain** (Windows Credential Manager / macOS Keychain / Secret Service), never in plain text
 - **Consoles** like DataGrip: one dedicated DB connection per session (`USE`, `SET`, transactions and temp tables persist), SQL kept across restarts
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script (one result tab per statement; if a statement fails, the results before it are kept)
-- **Schema-aware autocompletion** (tables, columns, `alias.` → columns)
+- **Context-aware autocompletion** for the statement under the cursor: tables, views and schemas after `FROM` / `JOIN` /
+  `UPDATE` / `INTO`; in expressions the columns of the tables in scope (aliases, CTEs and subqueries included, ambiguous
+  names inserted as `u.id`), then the dialect's functions (with their signature), then the keywords valid there;
+  `alias.` / `schema.table.` → columns, names quoted when needed; after `JOIN x ON` the join condition from the foreign keys;
+  `SELECT *` expands to the column list (completion or `Ctrl+.`); nothing inside strings and comments
 - **Virtualized grid**: 10k rows smooth, sorting, filtering, resizable columns, keyboard navigation, TSV/CSV copy
 - **Large results**: a console result shows its first 10 000 rows, then *Load more* (next 10 000) or *Load all*
   (page by page, asks before going past 200 000 rows; Stop keeps the rest available). The query's row stream stays
@@ -42,7 +46,7 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   (existing or new column, target table / column, ON DELETE / ON UPDATE, type checks); see which tables reference
   this one; add / drop indexes. In the data grid, foreign key values get an arrow to jump to the referenced row
   (`Ctrl+B`), and right-click on a key shows the rows pointing at it.
-- **WHERE filter with autocompletion** (the table's columns first, then the other tables and SQL keywords).
+- **WHERE filter with autocompletion** (the table's columns first, then functions and SQL keywords).
 - **Structure editor** (Data / Structure tab, or the icon on a table in the tree): add, drop, rename columns, change
   type / NOT NULL / DEFAULT, with a preview of the generated `ALTER TABLE` before applying. Postgres and SQLite apply it in a
   transaction; on SQLite, changing the type / NULL / DEFAULT of an existing column (table rebuild) isn't supported yet.

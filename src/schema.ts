@@ -1,10 +1,12 @@
-import { api, type ColumnInfo, type TableInfo } from "./api";
+import { api, type ColumnInfo, type TableInfo, type TableMeta } from "./api";
 
 /** Per-connection cache of introspected schema, shared by the sidebar tree
  *  and the editor autocompletion. */
 interface ConnSchema {
   tables: Map<string, TableInfo[]>; // namespace -> tables
   columns: Map<string, ColumnInfo[]>; // "ns.table" -> columns
+  meta: Map<string, TableMeta>; // "ns.table" -> foreign keys, indexes
+  namespaces?: string[];
 }
 
 const cache = new Map<string, ConnSchema>();
@@ -14,7 +16,7 @@ const tableListeners = new Set<(connId: string, ns: string) => void>();
 function entry(connId: string): ConnSchema {
   let e = cache.get(connId);
   if (!e) {
-    e = { tables: new Map(), columns: new Map() };
+    e = { tables: new Map(), columns: new Map(), meta: new Map() };
     cache.set(connId, e);
   }
   return e;
@@ -36,6 +38,33 @@ export const schema = {
     const c = await api.listColumns(connId, ns, table);
     e.columns.set(key, c);
     return c;
+  },
+
+  /** Foreign keys (both ways) and indexes of a table. */
+  async meta(connId: string, ns: string, table: string): Promise<TableMeta> {
+    const e = entry(connId);
+    const key = `${ns}.${table}`;
+    if (e.meta.has(key)) return e.meta.get(key)!;
+    const m = await api.tableMeta(connId, ns, table);
+    e.meta.set(key, m);
+    return m;
+  },
+
+  async namespaces(connId: string): Promise<string[]> {
+    const e = entry(connId);
+    if (!e.namespaces) e.namespaces = await api.listNamespaces(connId);
+    return e.namespaces;
+  },
+
+  /** Cached values only (undefined = not loaded yet), for the editor completion. */
+  peekTables(connId: string, ns: string): TableInfo[] | undefined {
+    return cache.get(connId)?.tables.get(ns);
+  },
+  peekMeta(connId: string, ns: string, table: string): TableMeta | undefined {
+    return cache.get(connId)?.meta.get(`${ns}.${table}`);
+  },
+  peekNamespaces(connId: string): string[] | undefined {
+    return cache.get(connId)?.namespaces;
   },
 
   cachedTables(connId: string, ns: string | null): TableInfo[] {
@@ -60,6 +89,8 @@ export const schema = {
   /** Forget a table's columns (after a structure change) and tell the views showing it. */
   invalidate(connId: string, ns: string, table: string) {
     cache.get(connId)?.columns.delete(`${ns}.${table}`);
+    // Its relations, and those of the tables on the other side of them.
+    cache.get(connId)?.meta.clear();
     listeners.forEach((l) => l(connId, ns, table));
   },
 
@@ -69,6 +100,7 @@ export const schema = {
     if (e) {
       e.tables.delete(ns);
       for (const k of [...e.columns.keys()]) if (k.startsWith(`${ns}.`)) e.columns.delete(k);
+      e.meta.clear();
     }
     tableListeners.forEach((l) => l(connId, ns));
   },
