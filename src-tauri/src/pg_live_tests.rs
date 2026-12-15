@@ -381,6 +381,52 @@ INSERT INTO rustgrip_dump.base (label) VALUES ('parent row');
 INSERT INTO rustgrip_dump.child (label, extra) VALUES ('child row', 1), (DEFAULT, 2);
 "#;
 
+/// Owners, grants (columns too) and row-level security, with the roles of `ROLES`
+/// (`rustgrip_dump_gone` is dropped before the last restore, to check it's skipped).
+const ACCESS_SCHEMA: &str = r#"
+ALTER TABLE rustgrip_dump.base OWNER TO rustgrip_dump_reader;
+ALTER TYPE rustgrip_dump.mood OWNER TO rustgrip_dump_reader;
+REVOKE USAGE ON TYPE rustgrip_dump.mood FROM PUBLIC;
+ALTER FUNCTION rustgrip_dump.stamp() OWNER TO rustgrip_dump_reader;
+REVOKE EXECUTE ON FUNCTION rustgrip_dump.is_even(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rustgrip_dump.is_even(int) TO rustgrip_dump_reader;
+GRANT USAGE ON SCHEMA rustgrip_dump TO rustgrip_dump_reader;
+GRANT SELECT ON rustgrip_dump.happy_items TO PUBLIC;
+GRANT USAGE, SELECT ON SEQUENCE rustgrip_dump.ticket TO rustgrip_dump_reader;
+ALTER SEQUENCE rustgrip_dump.ticket OWNER TO rustgrip_dump_gone;
+GRANT SELECT ON SEQUENCE rustgrip_dump.item_id_seq TO rustgrip_dump_reader;
+CREATE TABLE rustgrip_dump.secret (id int PRIMARY KEY, owner_name text, body text);
+INSERT INTO rustgrip_dump.secret VALUES (1, 'rustgrip_dump_reader', 'mine'), (2, 'someone', 'theirs');
+GRANT SELECT, INSERT ON rustgrip_dump.secret TO rustgrip_dump_reader;
+GRANT SELECT ON rustgrip_dump.secret TO rustgrip_dump_gone WITH GRANT OPTION;
+GRANT UPDATE (body), REFERENCES (id) ON rustgrip_dump.secret TO rustgrip_dump_reader;
+ALTER TABLE rustgrip_dump.secret ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rustgrip_dump.secret FORCE ROW LEVEL SECURITY;
+CREATE POLICY own_rows ON rustgrip_dump.secret AS PERMISSIVE FOR SELECT
+  TO rustgrip_dump_reader, rustgrip_dump_gone USING (owner_name = current_user);
+CREATE POLICY no_spam ON rustgrip_dump.secret AS RESTRICTIVE FOR ALL USING (true) WITH CHECK (body <> 'spam');
+CREATE POLICY gone_only ON rustgrip_dump.secret FOR INSERT TO rustgrip_dump_gone WITH CHECK (id > 100);
+ALTER TABLE rustgrip_dump.event ENABLE ROW LEVEL SECURITY;
+"#;
+
+const ROLES: [&str; 2] = ["rustgrip_dump_reader", "rustgrip_dump_gone"];
+
+/// Owners, ACLs and row security of the schema's objects, and its policies.
+const ACCESS_SNAPSHOT: [&str; 6] = [
+    "SELECT relname::text, pg_get_userbyid(relowner)::text, relacl::text, relrowsecurity, relforcerowsecurity \
+     FROM pg_class WHERE relnamespace = 'rustgrip_dump'::regnamespace ORDER BY 1",
+    "SELECT attrelid::regclass::text, attname::text, attacl::text FROM pg_attribute \
+     WHERE attacl IS NOT NULL AND attrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'rustgrip_dump'::regnamespace) \
+     ORDER BY 1, 2",
+    "SELECT proname::text, pg_get_userbyid(proowner)::text, proacl::text FROM pg_proc \
+     WHERE pronamespace = 'rustgrip_dump'::regnamespace ORDER BY 1",
+    "SELECT typname::text, pg_get_userbyid(typowner)::text, typacl::text FROM pg_type \
+     WHERE typnamespace = 'rustgrip_dump'::regnamespace ORDER BY 1",
+    "SELECT pg_get_userbyid(nspowner)::text, nspacl::text FROM pg_namespace WHERE nspname = 'rustgrip_dump'",
+    "SELECT tablename::text, policyname::text, permissive, roles::text, cmd, qual, with_check FROM pg_policies \
+     WHERE schemaname = 'rustgrip_dump' ORDER BY 1, 2",
+];
+
 /// What a restore is compared on: rows of each table (partitions and children counted once),
 /// views, functions, sequences, triggers.
 const FULL_SNAPSHOT: [&str; 7] = [
@@ -398,7 +444,7 @@ const FULL_SNAPSHOT: [&str; 7] = [
 
 async fn snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
     let mut out = Vec::new();
-    for q in FULL_SNAPSHOT {
+    for q in FULL_SNAPSHOT.iter().chain(&ACCESS_SNAPSHOT) {
         out.push(rows(s, q).await);
     }
     out
@@ -416,6 +462,9 @@ async fn postgres_full_schema_restores_into_an_empty_database() {
         run(&admin, &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).await;
         run(&admin, &format!("CREATE DATABASE {db}")).await;
     }
+    for role in ROLES {
+        run(&admin, &format!("DROP ROLE IF EXISTS {role}; CREATE ROLE {role}")).await;
+    }
     let src = open_db("rustgrip_dump_src").await.unwrap();
     // A column type from an extension, when the server has one of these (contrib may be missing).
     let available = rows(
@@ -431,6 +480,7 @@ async fn postgres_full_schema_restores_into_an_empty_database() {
         }
     };
     run(&src, &schema).await;
+    run(&src, ACCESS_SCHEMA).await;
 
     let relations = [
         "item",
@@ -489,6 +539,9 @@ async fn postgres_full_schema_restores_into_an_empty_database() {
     );
     assert!(at("CREATE VIEW \"rustgrip_dump\".\"happy_items\"") < at("FUNCTION rustgrip_dump.happy_count"));
     assert!(!text.contains("INSERT INTO \"rustgrip_dump\".\"event\" "), "the partitioned table holds no rows itself");
+    assert!(at("INSERT INTO \"rustgrip_dump\".\"secret\"") < at("ENABLE ROW LEVEL SECURITY"));
+    assert!(at("OWNER TO \"rustgrip_dump_reader\"") < at("GRANT"), "owners come before the grants");
+    assert!(text.contains("REVOKE ALL ON FUNCTION \"rustgrip_dump\".\"is_even\"(n integer) FROM PUBLIC;"));
     src.close().await;
 
     let target = open_db("rustgrip_dump_target").await.unwrap();
@@ -516,11 +569,114 @@ async fn postgres_full_schema_restores_into_an_empty_database() {
     target.dump_schema("rustgrip_dump", &empty.to_string_lossy(), false).await.unwrap();
     run(&target, &std::fs::read_to_string(&empty).unwrap()).await;
     assert_eq!(rows(&target, "SELECT count(*) FROM rustgrip_dump.event").await[0][0], Value::from(0));
+
+    // A role the dump names that the server doesn't have: what's given to it is skipped.
+    run(&admin, "DROP DATABASE rustgrip_dump_src WITH (FORCE)").await;
+    run(&target, "DROP OWNED BY rustgrip_dump_gone").await;
+    run(&admin, "DROP ROLE rustgrip_dump_gone").await;
+    run(&target, &text).await;
+    let me = rows(&target, "SELECT current_user::text").await[0][0].clone();
+    let r = rows(&target, "SELECT pg_get_userbyid(relowner)::text, relacl::text FROM pg_class WHERE oid = 'rustgrip_dump.ticket'::regclass").await;
+    assert_eq!(r[0][0], me, "the ticket sequence stays with the restoring user");
+    let r = rows(&target, "SELECT relacl::text FROM pg_class WHERE oid = 'rustgrip_dump.secret'::regclass").await;
+    let acl = r[0][0].as_str().unwrap().to_owned();
+    assert!(acl.contains("rustgrip_dump_reader=ar/") && !acl.contains("gone"), "{acl}");
+    let r = rows(
+        &target,
+        "SELECT policyname::text, roles::text FROM pg_policies WHERE schemaname = 'rustgrip_dump' ORDER BY 1",
+    )
+    .await;
+    assert_eq!(
+        r,
+        [
+            [Value::from("no_spam"), Value::from("{public}")],
+            [Value::from("own_rows"), Value::from("{rustgrip_dump_reader}")],
+        ],
+        "gone_only was only for the missing role"
+    );
     target.close().await;
 
     for db in ["rustgrip_dump_src", "rustgrip_dump_target"] {
         run(&admin, &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).await;
     }
+    for role in ROLES {
+        run(&admin, &format!("DROP ROLE IF EXISTS {role}")).await;
+    }
     admin.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const HOSTILE_SNAPSHOT: [&str; 6] = [
+    "SELECT relname::text, pg_get_userbyid(relowner)::text, relacl::text, relrowsecurity FROM pg_class \
+     WHERE relnamespace = 'rustgrip_roles'::regnamespace ORDER BY 1",
+    "SELECT attname::text, attacl::text FROM pg_attribute WHERE attrelid = 'rustgrip_roles.keep'::regclass \
+     AND attacl IS NOT NULL",
+    "SELECT proacl::text FROM pg_proc WHERE pronamespace = 'rustgrip_roles'::regnamespace",
+    "SELECT nspacl::text FROM pg_namespace WHERE nspname = 'rustgrip_roles'",
+    "SELECT policyname::text, roles::text, qual FROM pg_policies WHERE schemaname = 'rustgrip_roles'",
+    "SELECT count(*) FROM rustgrip_roles.keep",
+];
+
+async fn hostile_snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
+    let mut out = Vec::new();
+    for q in HOSTILE_SNAPSHOT {
+        out.push(rows(s, q).await);
+    }
+    out
+}
+
+/// A role name made to break out of the generated SQL: its owner, grants and policy restore as
+/// they were, and nothing hidden in the name runs; without the role, they're skipped.
+#[tokio::test]
+async fn postgres_dump_of_a_hostile_role_name_restores_safely() {
+    let Some(s) = open().await else { return };
+    let role = "rustgrip_h'\"$$; DROP TABLE rustgrip_roles.keep; --";
+    let q = format!("\"{}\"", role.replace('"', "\"\""));
+    run(&s, &format!("DROP SCHEMA IF EXISTS rustgrip_roles CASCADE; DROP ROLE IF EXISTS {q}; CREATE ROLE {q}")).await;
+    run(
+        &s,
+        &format!(
+            "CREATE SCHEMA rustgrip_roles;
+             CREATE TABLE rustgrip_roles.keep (id int, note text);
+             INSERT INTO rustgrip_roles.keep VALUES (1, 'x');
+             CREATE TABLE rustgrip_roles.theirs (id int);
+             ALTER TABLE rustgrip_roles.theirs OWNER TO {q};
+             GRANT SELECT ON rustgrip_roles.keep TO {q} WITH GRANT OPTION;
+             GRANT UPDATE (note) ON rustgrip_roles.keep TO {q};
+             CREATE FUNCTION rustgrip_roles.f() RETURNS int LANGUAGE sql AS 'SELECT 1';
+             REVOKE ALL ON FUNCTION rustgrip_roles.f() FROM PUBLIC;
+             GRANT EXECUTE ON FUNCTION rustgrip_roles.f() TO {q};
+             GRANT USAGE ON SCHEMA rustgrip_roles TO {q};
+             ALTER TABLE rustgrip_roles.keep ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY p ON rustgrip_roles.keep FOR SELECT TO {q} USING (id > 0);"
+        ),
+    )
+    .await;
+    let before = hostile_snapshot(&s).await;
+    assert!(format!("{:?}", before[4]).contains("rustgrip_h"), "{:?}", before[4]);
+
+    let dir = std::env::temp_dir().join(format!("rustgrip-pgrole-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dump = dir.join("dump.sql");
+    s.dump_schema("rustgrip_roles", &dump.to_string_lossy(), true).await.unwrap();
+    let text = std::fs::read_to_string(&dump).unwrap();
+    println!("---- dump\n{text}");
+    run(&s, "DROP SCHEMA rustgrip_roles CASCADE").await;
+    for round in 0..2 {
+        run(&s, &text).await;
+        assert_eq!(hostile_snapshot(&s).await, before, "round {round}");
+    }
+
+    // Without the role: the restore still runs, what was given to it is skipped.
+    run(&s, &format!("DROP SCHEMA rustgrip_roles CASCADE; DROP ROLE {q}")).await;
+    run(&s, &text).await;
+    let me = rows(&s, "SELECT current_user::text").await[0][0].clone();
+    let after = hostile_snapshot(&s).await;
+    assert!(after[0].iter().all(|r| r[1] == me), "{:?}", after[0]);
+    assert!(!format!("{after:?}").contains("rustgrip_h"), "{after:?}");
+    assert_eq!(after[4], Vec::<Vec<Value>>::new(), "the policy was only for the missing role");
+    assert_eq!(after[5][0][0], Value::from(1));
+    run(&s, "DROP SCHEMA rustgrip_roles CASCADE").await;
+    s.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
