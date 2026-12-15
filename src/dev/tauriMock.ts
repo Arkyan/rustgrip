@@ -118,6 +118,13 @@ const handlers: Record<string, (a: any) => unknown> = {
     referencedBy: table === "users" ? [fkLogsUsers] : [],
     indexes: [{ name: `pk_${table}`, columns: ["id"], unique: true, primary: true }],
   }),
+  table_ddl: ({ table }) => {
+    const t = tables[table];
+    if (!t) throw "No such table or view";
+    const cols = t.columns.map((c) => `  "${c.name}" ${c.dataType}${c.primaryKey ? " PRIMARY KEY" : ""}`);
+    if (table === "logs") cols.push('  FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE');
+    return `CREATE TABLE "${table}" (\n${cols.join(",\n")}\n);\n`;
+  },
   run_ddl: ({ statements }) => {
     console.info("[mock] DDL", statements);
     for (const sql of statements as string[]) {

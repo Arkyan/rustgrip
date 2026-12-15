@@ -1,4 +1,5 @@
-import { api, errorMessage, type Cell, type FileFilter, type StatementResult } from "./api";
+import { api, errorMessage, type FileFilter, type StatementResult } from "./api";
+import { resultCsv } from "./csv";
 import { toast } from "./components/Toasts";
 import { t, tn } from "./i18n";
 
@@ -20,13 +21,14 @@ async function pickSave(defaultName: string, filter: FileFilter): Promise<string
   }
 }
 
-/** Whole table (with the current WHERE filter) to a file, streamed by the backend. */
-export async function exportTable(connId: string, namespace: string, table: string, format: ExportFormat, filter?: string | null) {
+/** Whole table (with the current WHERE filter) to a file, streamed by the backend.
+ *  `safeCsv`: text cells a spreadsheet would run as formulas get a leading `'`. */
+export async function exportTable(connId: string, namespace: string, table: string, format: ExportFormat, filter?: string | null, safeCsv = false) {
   const path = await pickSave(`${table}.${format}`, FILTERS[format]);
   if (!path) return;
   toast.info(t("Exporting {table}…", { table }));
   try {
-    const n = await api.exportTable(connId, { namespace, table, filter: filter || null, format, path });
+    const n = await api.exportTable(connId, { namespace, table, filter: filter || null, format, path, safeCsv });
     toast.success(tn(n, "Exported {n} row to {file}", "Exported {n} rows to {file}", { file: path.split(/[\\/]/).pop() ?? path }));
   } catch (e) {
     toast.error(t("Export failed: {error}", { error: errorMessage(e) }));
@@ -61,20 +63,14 @@ export async function pickSqlFile(): Promise<{ name: string; text: string } | nu
   }
 }
 
-const csvField = (v: Cell) => {
-  if (v === null) return "";
-  const s = String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
-/** A console result (already in memory) to CSV / JSON. */
-export async function exportResult(result: StatementResult, format: "csv" | "json") {
+/** A console result (already in memory) to CSV / JSON. `safeCsv`: see `spreadsheetSafe`. */
+export async function exportResult(result: StatementResult, format: "csv" | "json", safeCsv = false) {
   const path = await pickSave(`result.${format}`, FILTERS[format]);
   if (!path) return;
   const names = result.columns.map((c) => c.name);
   const text =
     format === "csv"
-      ? [names.map(csvField).join(","), ...result.rows.map((r) => r.map(csvField).join(","))].join("\r\n") + "\r\n"
+      ? resultCsv(result, safeCsv)
       : JSON.stringify(result.rows.map((r) => Object.fromEntries(names.map((n, i) => [n, r[i]]))), null, 2) + "\n";
   try {
     await api.saveTextFile(path, text);

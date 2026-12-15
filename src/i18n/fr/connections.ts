@@ -100,7 +100,6 @@ export default {
   "Duplicate (other user / database)…": "Dupliquer (autre utilisateur / base)…",
   "via SSH": "via SSH",
   "New console here": "Nouvelle console ici",
-  "Dump data to SQL file…": "Dump des données en fichier SQL…",
   "Dump to SQL file (structure + data)…": "Dump en fichier SQL (structure + données)…",
   "Dump structure only…": "Dump de la structure seule…",
   "No tables": "Aucune table",

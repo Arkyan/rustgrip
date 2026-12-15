@@ -9,11 +9,12 @@ import { WhereInput } from "./WhereInput";
 import { openMenu } from "./ContextMenu";
 import { exportTable, importCsv } from "../transfer";
 import { StructureEditor } from "./StructureEditor";
+import { DdlView } from "./DdlView";
 import { locale, t, tn } from "../i18n";
 
 const PAGE = 500;
 
-export type TableMode = "data" | "structure";
+export type TableMode = "data" | "structure" | "ddl";
 
 interface Props {
   connId: string;
@@ -22,7 +23,7 @@ interface Props {
   onModeChange: (m: TableMode) => void;
   /** WHERE filter to apply on open (set when following a relation). */
   initialFilter?: string;
-  onOpenTable: (namespace: string, table: string, view: TableMode, filter?: string) => void;
+  onOpenTable: (namespace: string, table: string, view: "data" | "structure", filter?: string) => void;
   namespace: string;
   table: string;
   connected: boolean;
@@ -291,6 +292,9 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           <button className={mode === "structure" ? "on" : ""} onClick={() => guard(() => onModeChange("structure"))}>
             {t("Structure")}
           </button>
+          <button className={mode === "ddl" ? "on" : ""} onClick={() => guard(() => onModeChange("ddl"))} title={t("Creation SQL (read-only)")}>
+            DDL
+          </button>
         </div>
         {mode === "data" && (
           <>
@@ -338,6 +342,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
             const exportAs = (format: string) => t(filter ? "Export as {format} (filtered)…" : "Export as {format}…", { format });
             openMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} }, [
               { label: exportAs("CSV"), icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "csv", filter) },
+              { label: exportAs(t("CSV (safe for Excel)")), icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "csv", filter, true) },
               { label: exportAs("JSON"), icon: <Braces size={13} />, run: () => exportTable(connId, namespace, table, "json", filter) },
               { label: exportAs("SQL INSERTs"), icon: <FileCode size={13} />, run: () => exportTable(connId, namespace, table, "sql", filter) },
               "-",
@@ -393,6 +398,8 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           }}
         />
       )}
+
+      {mode === "ddl" && <DdlView connId={connId} kind={kind} namespace={namespace} table={table} connected={connected} />}
 
       {mode === "data" && error && (
         <div className="error-banner">

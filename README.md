@@ -40,6 +40,9 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Structure editor** (Data / Structure tab, or the icon on a table in the tree): add, drop, rename columns, change
   type / NOT NULL / DEFAULT, with a preview of the generated `ALTER TABLE` before applying. Postgres and SQLite apply it in a
   transaction; on SQLite, changing the type / NULL / DEFAULT of an existing column (table rebuild) isn't supported yet.
+- **DDL view** (DDL tab of a table or view): its creation SQL, read-only, with a Copy button. `SHOW CREATE TABLE / VIEW`
+  on MySQL/MariaDB, the stored SQL of the table, its indexes and triggers on SQLite; rebuilt from the catalogs on Postgres
+  (columns, identity / generated columns, collations, constraints, indexes, triggers, comments, view definitions).
 - **Tables**: create a table (columns, primary key, auto-increment, NOT NULL, defaults, live SQL preview), rename it
   (open tabs follow), empty or drop it, both confirmed by typing the table name.
 - **ER diagram** (schema menu or the icon in the tree): auto layout, drag cards, pan, zoom, fit, keys-only mode, find table;
@@ -53,8 +56,12 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   the *Favorites* panel (or the command palette) searches them, opens them in a new console on the connection they were
   saved from, runs, renames, updates them with the console's SQL, copies or deletes them.
 - **Export / import**: export a table (honouring the `WHERE` filter) to CSV, JSON or SQL `INSERT`s, streamed by the
-  backend; save console results as CSV / JSON; dump a schema to a `.sql` file (structure + data on MySQL/MariaDB and
-  SQLite, data only on Postgres); CSV import with preview, delimiter / header detection and column mapping, in one
+  backend; save console results as CSV / JSON. *CSV (safe for Excel)* puts a `'` before text cells starting with
+  `=`, `+`, `-`, `@`, tab or carriage return, so a spreadsheet doesn't run them as formulas (numbers are left alone).
+  Dump a schema to a `.sql` file, structure + data or structure only, in one transaction on restore; on Postgres the
+  structure is rebuilt from the catalogs (tables, sequences used by defaults, constraints, indexes, comments) and foreign
+  keys and indexes are added after the data, so table order doesn't matter (custom types, functions, triggers, views and
+  grants aren't included). CSV import with preview, delimiter / header detection and column mapping, in one
   transaction; open a `.sql` file in a new console.
 - **Visual query builder** (schema menu, the icon on a schema in the tree, or the command palette): pick tables
   (click or drag them onto the canvas), they're joined through their foreign keys; drag a column onto another to join
@@ -118,6 +125,7 @@ src-tauri/src/
   db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
               data edits, cancellation
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
+  ddl.rs      creation SQL of a table / view (DDL view, Postgres dump structure)
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
 src/
@@ -126,7 +134,7 @@ src/
   components/Workspace    tabs, toolbar, editor/results split
   components/SqlEditor    Monaco (one model per console)
   components/ResultGrid   virtualized grid
-  components/TableView    data editor (pages, filter, cell edits)
+  components/TableView    data editor (pages, filter, cell edits); DdlView: the DDL tab
   components/StructureEditor, RelationDialog, TableOps   columns, relations, indexes, tables
   components/ErDiagram    ER diagram
   components/QueryBuilder visual query builder (canvas, columns, conditions)
@@ -148,9 +156,9 @@ src/
 - [x] Query history
 - [x] Connection folders, English / French UI
 - [ ] Favorite queries
-- [ ] DDL view
+- [x] DDL view
 - [ ] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)
-- [ ] Postgres dump with structure (currently data only)
+- [x] Postgres dump with structure
 - [x] TLS modes with certificate verification, custom CA
 - [x] SSH agent / ProxyJump
 - [ ] TLS client certificates

@@ -129,6 +129,7 @@ const BACKEND_EXACT: Record<string, string> = {
   "Export path must be absolute": "Le chemin d'export doit être absolu",
   "Map at least one CSV column to a table column": "Associez au moins une colonne du CSV à une colonne de la table",
   "The delimiter must be a single character": "Le séparateur doit être un seul caractère",
+  "No such table or view": "Table ou vue introuvable",
   "Folder name can't be empty": "Le nom du dossier ne peut pas être vide",
   "No SSH agent is running: start the OpenSSH Authentication Agent service or Pageant":
     "Aucun agent SSH ne tourne : démarrez le service « Agent d'authentification OpenSSH » ou Pageant",

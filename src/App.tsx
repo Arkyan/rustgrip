@@ -23,7 +23,7 @@ export interface ConsoleTab {
    *  "builder" = visual query editor; default is a SQL console. */
   kind?: "console" | "table" | "diagram" | "builder";
   table?: string;
-  view?: "data" | "structure";
+  view?: "data" | "structure" | "ddl";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
   filter?: string;
   connId: string | null;

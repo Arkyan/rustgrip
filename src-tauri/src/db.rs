@@ -26,6 +26,9 @@ use crate::tunnel::Tunnel;
 #[path = "transfer.rs"]
 pub mod transfer;
 
+#[path = "ddl.rs"]
+pub mod ddl;
+
 /// Rows kept per result set. The rest is drained but not sent to the UI.
 const MAX_ROWS: usize = 10_000;
 

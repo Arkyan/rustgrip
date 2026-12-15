@@ -226,6 +226,11 @@ async fn table_meta(state: State<'_, AppState>, id: String, namespace: String, t
 }
 
 #[tauri::command]
+async fn table_ddl(state: State<'_, AppState>, id: String, namespace: String, table: String) -> Result<String> {
+    state.session(&id).await?.table_ddl(&namespace, &table).await
+}
+
+#[tauri::command]
 async fn run_ddl(state: State<'_, AppState>, id: String, statements: Vec<String>) -> Result<()> {
     state.session(&id).await?.run_ddl(statements).await
 }
@@ -382,6 +387,7 @@ pub fn run() {
             apply_changes,
             run_ddl,
             table_meta,
+            table_ddl,
             schema_graph,
             export_table,
             dump_schema,
