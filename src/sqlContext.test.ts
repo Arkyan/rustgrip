@@ -293,8 +293,23 @@ describe("buildCompletions", () => {
     expect(labels("SELECT * FROM users GROUP |")[0]).toBe("BY");
     expect(labels("|")[0]).toBe("SELECT");
     expect(labels("SELECT * FROM users ORDER BY id |").slice(0, 2)).toEqual(["ASC", "DESC"]);
-    // The other keywords stay available, after.
-    expect(labels("SELECT * FROM users |")).toContain("ROLLBACK");
+    // The other keywords of a query stay available, after.
+    expect(labels("SELECT * FROM users |")).toContain("HAVING");
+  });
+
+  it("offers no statement-starting keyword inside a query", () => {
+    for (const dialect of ["sqlite", "mysql", "postgres"] as const) {
+      for (const text of ["SELECT * FROM users WHERE s|", "SELECT * FROM users |", "SELECT * FROM users GROUP |", "SELECT |"]) {
+        const got = labels(text, dialect);
+        for (const k of ["SET", "SHOW TABLES", "SHOW", "DESCRIBE", "ROLLBACK", "INSERT INTO", "CREATE TABLE", "PRAGMA", "USE"]) expect(got, `${dialect}: ${text}`).not.toContain(k);
+      }
+    }
+    // Still there where a statement starts, per dialect.
+    expect(labels("|", "mysql")).toContain("SHOW TABLES");
+    expect(labels("|", "sqlite")).not.toContain("SHOW TABLES");
+    expect(labels("|", "sqlite")).toContain("PRAGMA");
+    // UPDATE ... SET stays offered after the table.
+    expect(labels("UPDATE users |")[0]).toBe("SET");
   });
 
   it("offers only the target's columns in an INSERT column list", () => {

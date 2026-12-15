@@ -53,8 +53,14 @@ const KEYWORDS = [
   "VALUES", "UPDATE", "SET", "DELETE FROM", "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE INDEX", "UNION",
   "UNION ALL", "CASE", "WHEN", "THEN", "ELSE", "END", "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "EXISTS",
   "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "WITH", "ASC", "DESC", "PRIMARY KEY", "FOREIGN KEY", "REFERENCES",
-  "DEFAULT", "SHOW TABLES", "DESCRIBE",
+  "DEFAULT",
 ];
+
+/** Keywords that only start a statement (or a DDL clause): not offered inside a query's clauses. */
+const STATEMENT_ONLY = new Set([
+  "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM", "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE INDEX",
+  "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "PRIMARY KEY", "FOREIGN KEY", "REFERENCES", "DEFAULT",
+]);
 
 const STATEMENT: Record<Dialect, string[]> = {
   mysql: ["SHOW TABLES", "SHOW CREATE TABLE", "DESCRIBE", "USE", "REPLACE INTO"],
@@ -148,7 +154,12 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
     const fn = new Set(sqlFunctions(dialect).map((f) => f[0]));
     const ownRank = ctx.afterOperand ? "0" : "4";
     ctxKw.forEach((k, i) => items.push({ label: k, kind: "keyword", insertText: k, sortText: `${ownRank}${String(i).padStart(2, "0")}` }));
-    for (const k of KEYWORDS) if (!ctxKw.includes(k) && !fn.has(k)) items.push({ label: k, kind: "keyword", insertText: k, sortText: "5" });
+    // Inside a query's clauses (`WHERE |`, `FROM t |`...), a keyword that starts another statement can't follow.
+    const inQuery = ctx.expect === "column" || ctx.expect === "afterTable" || ctx.expect === "keyword";
+    for (const k of KEYWORDS) {
+      if (ctxKw.includes(k) || fn.has(k) || (inQuery && STATEMENT_ONLY.has(k))) continue;
+      items.push({ label: k, kind: "keyword", insertText: k, sortText: "5" });
+    }
   };
   const functionItems = () => {
     for (const [fn, sig, desc] of sqlFunctions(dialect)) {
