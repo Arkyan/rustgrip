@@ -7,9 +7,21 @@ type Col = { name: string; typeName: string; dataType: string; primaryKey: boole
 
 const col = (name: string, type: string, primaryKey = false, extra: string | null = null): Col => ({ name, typeName: type, dataType: type, primaryKey, extra });
 
-const vehicle = (i: number) =>
-  JSON.stringify({ model: -1041692462 + i, plate: `CXO${8670 + i}`, fuelLevel: 65.0, neonEnabled: [false, false, false, false], extras: { "1": false, "2": 1 }, neonColor: [255, 0, 255] });
+const FIRST = ["Alice", "Bruno", "Chloé", "David", "Emma", "Farid", "Grace", "Hugo", "Inès", "Jonas", "Karim", "Léa", "Marco", "Nina", "Oscar", "Paula", "Quentin", "Rosa", "Sami", "Tara"];
+const LAST = ["Martin", "Nguyen", "Garcia", "Schmidt", "Rossi", "Dubois", "Kowalski", "Silva", "Novak", "Moreau", "Jensen", "Haddad", "Laurent", "Okafor"];
+const person = (i: number) => [FIRST[i % FIRST.length], LAST[(i * 5 + Math.floor(i / 20)) % LAST.length]] as const;
+const pad = (n: number) => String(n).padStart(2, "0");
+const preferences = (i: number) =>
+  JSON.stringify({ theme: i % 3 ? "dark" : "light", newsletter: i % 2 === 0, language: ["en", "fr", "de", "es"][i % 4], tags: i % 5 ? ["vip"] : [] });
 
+const PRODUCTS: [string, number][] = [
+  ["Mechanical keyboard", 129.0], ["Wireless mouse", 49.9], ["27\" monitor", 329.0], ["USB-C hub", 39.5], ["Laptop stand", 59.0],
+  ["Noise-cancelling headphones", 249.0], ["Webcam 4K", 119.0], ["Desk lamp", 34.9], ["Ergonomic chair", 489.0], ["Standing desk", 699.0],
+  ["Cable kit", 19.9], ["External SSD 1 TB", 109.0],
+];
+const STATUS = ["paid", "shipped", "delivered", "delivered", "cancelled", "pending"];
+
+// A small shop: the demo data of `npm run dev` (and of the README screenshots).
 const tables: Record<string, { columns: Col[]; rows: Row[] }> = {
   users: {
     columns: [
@@ -19,17 +31,41 @@ const tables: Record<string, { columns: Col[]; rows: Row[] }> = {
       col("score", "REAL"),
       col("created_at", "DATETIME"),
       col("birthday", "DATE"),
-      col("vehicle", "JSON"),
+      col("preferences", "JSON"),
     ],
-    rows: Array.from({ length: 1234 }, (_, i) => [
+    rows: Array.from({ length: 1234 }, (_, i) => {
+      const [first, last] = person(i);
+      return [
+        i + 1,
+        `${first.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")}.${last.toLowerCase()}${i >= 20 ? i : ""}@example.com`,
+        `${first} ${last}`,
+        i % 7 ? Math.round(((i * 37) % 1000) * 1.3) / 10 : null,
+        `2024-${pad((i % 12) + 1)}-${pad((i % 28) + 1)} ${pad(8 + (i % 12))}:${pad((i * 7) % 60)}:${pad((i * 13) % 60)}`,
+        i % 3 ? `19${70 + (i % 30)}-${pad((i % 12) + 1)}-${pad(((i * 3) % 28) + 1)}` : null,
+        i % 4 ? preferences(i) : null,
+      ];
+    }),
+  },
+  products: {
+    columns: [col("id", "INTEGER", true, "auto_increment"), col("name", "TEXT"), col("price", "DECIMAL(10,2)"), col("stock", "INTEGER")],
+    rows: PRODUCTS.map(([name, price], i) => [i + 1, name, price, (i * 17) % 90]),
+  },
+  orders: {
+    columns: [col("id", "INTEGER", true, "auto_increment"), col("user_id", "INTEGER"), col("status", "TEXT"), col("total", "DECIMAL(10,2)"), col("created_at", "DATETIME")],
+    rows: Array.from({ length: 480 }, (_, i) => [
       i + 1,
-      `user${i + 1}@example.com`,
-      `User ${i + 1}`,
-      i % 7 ? Math.round(i * 13.7) / 10 : null,
-      `2024-0${(i % 9) + 1}-1${i % 10} 1${i % 10}:2${i % 10}:0${i % 10}`,
-      i % 3 ? `199${i % 10}-0${(i % 9) + 1}-2${i % 9}` : null,
-      i % 4 ? vehicle(i) : null,
+      ((i * 13) % 200) + 1,
+      STATUS[i % STATUS.length],
+      Math.round(((i * 97) % 900) * 100 + 1990) / 100,
+      `2024-${pad((i % 12) + 1)}-${pad((i % 28) + 1)} ${pad(9 + (i % 10))}:${pad((i * 11) % 60)}:00`,
     ]),
+  },
+  order_items: {
+    columns: [col("id", "INTEGER", true, "auto_increment"), col("order_id", "INTEGER"), col("product_id", "INTEGER"), col("quantity", "INTEGER"), col("unit_price", "DECIMAL(10,2)")],
+    rows: Array.from({ length: 1100 }, (_, i) => {
+      const p = (i * 5) % PRODUCTS.length;
+      return [i + 1, (i % 480) + 1, p + 1, (i % 3) + 1, PRODUCTS[p][1]];
+    }),
   },
   logs: {
     columns: [col("id", "INTEGER", true, "auto_increment"), col("user_id", "INTEGER"), col("action", "TEXT"), col("at", "DATETIME")],
@@ -37,17 +73,18 @@ const tables: Record<string, { columns: Col[]; rows: Row[] }> = {
   },
 };
 
-const fkLogsUsers = {
-  name: "fk_logs_user_id",
+const fk = (table: string, column: string, refTable: string, onDelete = "CASCADE") => ({
+  name: `fk_${table}_${column}`,
   namespace: "main",
-  table: "logs",
-  columns: ["user_id"],
+  table,
+  columns: [column],
   refNamespace: "main",
-  refTable: "users",
+  refTable,
   refColumns: ["id"],
   onUpdate: "NO ACTION",
-  onDelete: "CASCADE",
-};
+  onDelete,
+});
+const foreignKeys = [fk("logs", "user_id", "users"), fk("orders", "user_id", "users", "RESTRICT"), fk("order_items", "order_id", "orders"), fk("order_items", "product_id", "products", "RESTRICT")];
 
 let cancelSlow: (() => void) | null = null;
 
@@ -56,8 +93,12 @@ let connections: (typeof connection)[] = [
   connection,
   { ...connection, id: "demo-admin", name: "Demo SQLite (admin)", color: "#EF4444" },
   { ...connection, id: "scratch", name: "Scratch", color: "#22C55E", folder: null },
+  // Only shown in the tree (the mock answers every connection like SQLite).
+  { ...connection, id: "pg-prod", name: "Billing (production)", kind: "postgres", host: "db.internal", port: 5432, user: "app", filePath: "", color: "#3B82F6", folder: "Billing" },
+  { ...connection, id: "maria-stats", name: "Analytics", kind: "mariadb", host: "127.0.0.1", port: 3306, user: "stats", filePath: "", color: "#A855F7", folder: "Billing" },
+  { ...connection, id: "mysql-legacy", name: "Legacy CRM", kind: "mysql", host: "127.0.0.1", port: 3307, user: "crm", filePath: "", color: "#EAB308", folder: "Billing" },
 ];
-let folders = ["Shop", "Empty project"];
+let folders = ["Shop", "Billing", "Empty project"];
 
 /** Understands the `"col" = value` filters produced by relation navigation. */
 function applyFilter(t: { columns: Col[]; rows: Row[] }, filter: string | null): Row[] {
@@ -111,11 +152,11 @@ const handlers: Record<string, (a: any) => unknown> = {
       kind: "table",
       columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey })),
     })),
-    foreignKeys: [fkLogsUsers],
+    foreignKeys,
   }),
   table_meta: ({ table }) => ({
-    foreignKeys: table === "logs" ? [fkLogsUsers] : [],
-    referencedBy: table === "users" ? [fkLogsUsers] : [],
+    foreignKeys: foreignKeys.filter((f) => f.table === table),
+    referencedBy: foreignKeys.filter((f) => f.refTable === table),
     indexes: [{ name: `pk_${table}`, columns: ["id"], unique: true, primary: true }],
   }),
   // "Demo SQLite" is the up-to-date schema; the other connections are a slightly older copy of it.
@@ -125,7 +166,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       name,
       kind: "table",
       columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey, default: null, extra: null })),
-      foreignKeys: name === "logs" ? [fkLogsUsers] : [],
+      foreignKeys: foreignKeys.filter((f) => f.table === name),
       indexes: [pk, ...(name === "logs" ? [{ name: "idx_logs_at", columns: ["at"], unique: false, primary: false, constraint: false, definition: "CREATE INDEX idx_logs_at ON logs (at)" }] : [])],
       checks: [],
       definition: (handlers.table_ddl({ table: name }) as string).trim().replace(/;$/, ""),
@@ -135,7 +176,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       return { tables: snapshot };
     }
     const users = snapshot.find((t) => t.name === "users")!;
-    users.columns = users.columns.filter((c) => c.name !== "vehicle").map((c) => (c.name === "score" ? { ...c, dataType: "TEXT" } : c));
+    users.columns = users.columns.filter((c) => c.name !== "preferences").map((c) => (c.name === "score" ? { ...c, dataType: "TEXT" } : c));
     users.columns.push({ name: "legacy_code", dataType: "TEXT", nullable: true, primaryKey: false, default: null, extra: null });
     const logs = snapshot.find((t) => t.name === "logs")!;
     logs.foreignKeys = [];
@@ -147,7 +188,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     const t = tables[table];
     if (!t) throw "No such table or view";
     const cols = t.columns.map((c) => `  "${c.name}" ${c.dataType}${c.primaryKey ? " PRIMARY KEY" : ""}`);
-    if (table === "logs") cols.push('  FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE');
+    for (const f of foreignKeys.filter((f) => f.table === table)) cols.push(`  FOREIGN KEY ("${f.columns[0]}") REFERENCES "${f.refTable}" ("id") ON DELETE ${f.onDelete}`);
     return `CREATE TABLE "${table}" (\n${cols.join(",\n")}\n);\n`;
   },
   run_ddl: ({ statements }) => {

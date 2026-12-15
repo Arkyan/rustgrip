@@ -7,6 +7,39 @@
 A fast, modern database client: a lightweight alternative to DataGrip.
 **Tauri 2** (100% Rust backend) + **React** / **Monaco** frontend.
 
+![Rustgrip: a console with its results, next to the connection folders and the schema tree](docs/screenshots/console.png)
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/data-editor.png" alt="Data editor with pending changes"><br>
+      <b>Data editor</b>: edit cells, add and delete rows, then submit everything in one transaction.</td>
+    <td width="50%"><img src="docs/screenshots/autocompletion.png" alt="Context-aware autocompletion"><br>
+      <b>Autocompletion</b>: the columns of the tables in scope, then functions and keywords.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/er-diagram.png" alt="ER diagram"><br>
+      <b>ER diagram</b>: relations drawn column to column; drag a column onto another to add a foreign key.</td>
+    <td><img src="docs/screenshots/query-builder.png" alt="Visual query builder"><br>
+      <b>Query builder</b>: pick tables and columns, joins come from the foreign keys, the SQL is written live.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/schema-compare.png" alt="Schema compare"><br>
+      <b>Schema compare</b>: what differs between two schemas and the SQL that aligns them, destructive changes left out.</td>
+    <td><img src="docs/screenshots/command-palette.png" alt="Command palette"><br>
+      <b>Command palette</b> (<code>Ctrl+K</code>): tables of every connected database, tabs, connections and actions.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/light-theme.png" alt="Light theme"><br>
+      <b>Light theme</b>: follows the system, or pick it yourself.</td>
+    <td><img src="docs/screenshots/ddl-view.png" alt="DDL view"><br>
+      <b>DDL view</b>: the creation SQL of a table or view, with its keys, indexes and triggers.</td>
+  </tr>
+</table>
+
+<sub>Taken in the browser build with the demo data of <code>npm run dev</code> (mocked backend).</sub>
+
 ## Features
 
 - **SQLite, MySQL, MariaDB, PostgreSQL** (sqlx, TLS via rustls: off, if available, required, or required with
@@ -124,7 +157,7 @@ Release build (installer in `src-tauri/target/release/bundle/`):
 npm run tauri build
 ```
 
-UI only in a browser (mocked backend, no DB needed): `npm run dev` then http://localhost:1420
+UI only in a browser (mocked backend with demo data, no DB needed): `npm run dev` then http://localhost:1420
 
 Tests:
 
@@ -198,7 +231,7 @@ src/
   rowEdits.ts, resultEdit.ts   pending grid edits -> changes; when a console result is editable (ResultEditing)
   queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)
   i18n.ts, i18n/fr/*.ts   UI language: English text is the key, French dictionaries per area
-  dev/tauriMock.ts        mocked backend for `npm run dev`
+  dev/tauriMock.ts        mocked backend for `npm run dev` (demo shop schema, used for the screenshots)
   monaco.ts / monaco-core.ts   minimal Monaco (SQL only) + autocompletion
 ```
 
