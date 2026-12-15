@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, History, Languages, Plug, Plus, Search, SquareTerminal, Table, Workflow, XCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowUpCircle, Eye, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, Table, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
 import { KindIcon } from "./KindIcon";
 import { commands } from "../history";
+import { favorites } from "../favorites";
 import { LANGS, getLang, setLang, t } from "../i18n";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -14,7 +15,7 @@ interface Item {
   icon: ReactNode;
   label: string;
   detail?: string;
-  group: "Tables" | "Tabs" | "Connections" | "Actions";
+  group: "Tables" | "Tabs" | "Connections" | "Actions" | "Favorites";
   /** Enter. `alt` is Shift+Enter, `ctrl` is Ctrl+Enter (when they make sense). */
   run: () => void;
   alt?: () => void;
@@ -60,6 +61,7 @@ export function CommandPalette(p: Props) {
   const [active, setActive] = useState(0);
   const [tables, setTables] = useState<{ connId: string; ns: string; t: TableInfo }[]>([]);
   const list = useRef<HTMLDivElement>(null);
+  const saved = useSyncExternalStore(favorites.subscribe, favorites.all);
 
   // Gather the tables of every connected database (cached after the first time).
   useEffect(() => {
@@ -112,6 +114,20 @@ export function CommandPalette(p: Props) {
         run: () => p.onSelectTab(tab.id),
       });
     }
+    for (const f of saved) {
+      // On the connection it was saved from, or else the first connected one.
+      const connId = p.connections.some((c) => c.id === f.connId)
+        ? f.connId
+        : (p.connections.find((c) => p.conn[c.id]?.status === "connected") ?? p.connections[0])?.id ?? null;
+      out.push({
+        key: `f:${f.id}`,
+        icon: <Star size={14} className="fav-star" />,
+        label: f.name,
+        detail: [connName(connId), t("open in a new console")].filter(Boolean).join(" · "),
+        group: "Favorites",
+        run: () => p.onOpenConsole(connId, null, f.sql),
+      });
+    }
     for (const c of p.connections) {
       const connected = p.conn[c.id]?.status === "connected";
       out.push({
@@ -127,6 +143,8 @@ export function CommandPalette(p: Props) {
       [t("New console"), <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
       [t("New connection"), <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
       [t("Query history"), <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
+      [t("Favorite queries"), <Star size={14} />, () => commands.emit("favorites:open")],
+      [t("Save the console's query to favorites"), <StarPlus size={14} />, () => commands.emit("favorites:save"), "Ctrl+Shift+S"],
       [
         t("New query builder"),
         <Workflow size={14} />,
@@ -144,13 +162,13 @@ export function CommandPalette(p: Props) {
     ];
     for (const [label, icon, run, hint] of actions) out.push({ key: `a:${label}`, icon, label, detail: hint, group: "Actions", run });
     return out;
-  }, [tables, p]);
+  }, [tables, saved, p]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
       // No query: tabs and actions first, then a few tables.
-      const order = { Tabs: 0, Actions: 1, Connections: 2, Tables: 3 };
+      const order = { Tabs: 0, Actions: 1, Favorites: 2, Connections: 3, Tables: 4 };
       return [...items].sort((a, b) => order[a.group] - order[b.group]).slice(0, 60);
     }
     return items

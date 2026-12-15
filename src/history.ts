@@ -73,7 +73,7 @@ export const history = {
 
 /** Tiny app-wide command bus: lets the command palette, menus and shortcuts
  *  trigger actions owned by other components. */
-type Command = "history:open" | "palette:open" | "update:check";
+type Command = "history:open" | "palette:open" | "update:check" | "favorites:open" | "favorites:save";
 const commandListeners = new Map<Command, Set<() => void>>();
 
 export const commands = {

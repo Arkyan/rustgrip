@@ -47,6 +47,9 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   on Postgres, `sqlite3_interrupt` on SQLite. The console stays usable.
 - **Query history** (`Ctrl+Shift+H`): every query with its connection, schema, duration, rows and status; search,
   filter to the current connection, put back in the console or run again.
+- **Favorite queries**: save a console's query (or the selection) under a name with the star button or `Ctrl+Shift+S`;
+  the *Favorites* panel (or the command palette) searches them, opens them in a new console on the connection they were
+  saved from, runs, renames, updates them with the console's SQL, copies or deletes them.
 - **Export / import**: export a table (honouring the `WHERE` filter) to CSV, JSON or SQL `INSERT`s, streamed by the
   backend; save console results as CSV / JSON; dump a schema to a `.sql` file (structure + data on MySQL/MariaDB and
   SQLite, data only on Postgres); CSV import with preview, delimiter / header detection and column mapping, in one

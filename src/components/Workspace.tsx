@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
+import { ArrowRightToLine, Copy, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -11,6 +11,10 @@ import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
+import { FavoritesPanel } from "./FavoritesPanel";
+import { favorites, type Favorite } from "../favorites";
+import { confirmDialog, promptDialog } from "./Dialogs";
+import { toast } from "./Toasts";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 import { locale, t } from "../i18n";
@@ -79,6 +83,49 @@ export function Workspace(p: Props) {
       setTimeout(() => p.onRun(id, e.sql), 50);
     }
   };
+
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
+  useEffect(() => commands.on("favorites:open", () => setFavoritesOpen(true)), []);
+  // A favorite opens on the connection it was saved from, or else the current one.
+  const favoriteConn = (f: Favorite) => (p.connections.some((c) => c.id === f.connId) ? f.connId : (tab?.connId ?? p.connections[0]?.id ?? null));
+  const openFavorite = (f: Favorite) => p.onOpenConsole(favoriteConn(f), null, f.sql);
+  const runFavorite = (f: Favorite) => {
+    const id = openFavorite(f);
+    // Let the new tab register before running in it.
+    setTimeout(() => p.onRun(id, f.sql), 50);
+  };
+  const saveFavorite = async () => {
+    if (!isConsole) return;
+    const sql = editor.current?.selectionOrAll().trim();
+    if (!sql) return toast.error(t("The console is empty"));
+    const name = await promptDialog({ title: t("Save to favorites"), label: t("Name"), initial: sql.replace(/\s+/g, " ").slice(0, 60), confirmLabel: t("Save") });
+    if (!name) return;
+    const existing = favorites.find(name);
+    const replace =
+      !existing ||
+      (await confirmDialog({
+        title: t("Replace favorite"),
+        message: t("A favorite named “{name}” already exists. Replace its query?", { name: existing.name }),
+        confirmLabel: t("Replace"),
+      }));
+    if (!replace) return;
+    favorites.save({ name, sql, connId: tab.connId });
+    toast.success(t("Saved to favorites: {name}", { name }));
+  };
+  const saveFavoriteRef = useRef(saveFavorite);
+  saveFavoriteRef.current = saveFavorite;
+  useEffect(() => commands.on("favorites:save", () => saveFavoriteRef.current()), []);
+  // Ctrl+Shift+S saves the console's query (or its selection) to the favorites.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveFavoriteRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Ctrl+F2 stops the running query (DataGrip's shortcut).
   useEffect(() => {
@@ -263,6 +310,12 @@ export function Workspace(p: Props) {
             <button className="btn btn-ghost" onClick={() => setHistoryOpen(true)} title={t("Query history ({shortcut})", { shortcut: "Ctrl+Shift+H" })}>
               <History size={14} /> {t("History")}
             </button>
+            <button className="btn btn-ghost" onClick={saveFavorite} title={t("Save the query (or the selection) to favorites ({shortcut})", { shortcut: "Ctrl+Shift+S" })}>
+              <StarPlus size={14} />
+            </button>
+            <button className="btn btn-ghost" onClick={() => setFavoritesOpen(true)} title={t("Favorite queries")}>
+              <Star size={14} /> {t("Favorites")}
+            </button>
             <div className="grow" />
             {state?.status === "connecting" && (
               <span className="muted small">
@@ -294,6 +347,15 @@ export function Workspace(p: Props) {
           onInsert={insertFromHistory}
           onRun={runFromHistory}
           onClose={() => setHistoryOpen(false)}
+        />
+      )}
+      {favoritesOpen && (
+        <FavoritesPanel
+          connections={p.connections}
+          consoleSql={() => (isConsole ? (editor.current?.selectionOrAll() ?? null) : null)}
+          onOpen={openFavorite}
+          onRun={runFavorite}
+          onClose={() => setFavoritesOpen(false)}
         />
       )}
     </main>

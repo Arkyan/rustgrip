@@ -1,0 +1,35 @@
+/** Favorite (saved) queries: console toolbar, favorites panel, command palette. */
+export default {
+  // Console toolbar, saving
+  Favorites: "Favoris",
+  "Favorite queries": "Requêtes favorites",
+  "Save the query (or the selection) to favorites ({shortcut})": "Ajouter la requête (ou la sélection) aux favoris ({shortcut})",
+  "Save the console's query to favorites": "Ajouter la requête de la console aux favoris",
+  "Save to favorites": "Ajouter aux favoris",
+  "The console is empty": "La console est vide",
+  "Replace favorite": "Remplacer le favori",
+  "A favorite named “{name}” already exists. Replace its query?": "Un favori nommé « {name} » existe déjà. Remplacer sa requête ?",
+  Replace: "Remplacer",
+  "Saved to favorites: {name}": "Ajouté aux favoris : {name}",
+
+  // Favorites panel
+  "Search favorites": "Rechercher dans les favoris",
+  "No matching favorite": "Aucun favori correspondant",
+  "Save a console's query with the star button or {shortcut}": "Enregistrez la requête d'une console avec le bouton étoile ou {shortcut}",
+  "deleted connection": "connexion supprimée",
+  "no connection": "aucune connexion",
+  "saved {when}": "enregistré {when}",
+  "Rename (F2)": "Renommer (F2)",
+  "Rename favorite": "Renommer le favori",
+  "A favorite named “{name}” already exists": "Un favori nommé « {name} » existe déjà",
+  "Replace with the console's SQL": "Remplacer par le SQL de la console",
+  "Open a console to update this favorite": "Ouvrez une console pour mettre à jour ce favori",
+  "Update favorite": "Mettre à jour le favori",
+  "Replace the query of “{name}” with the console's SQL?": "Remplacer la requête de « {name} » par le SQL de la console ?",
+  Update: "Mettre à jour",
+  "Favorite “{name}” updated": "Favori « {name} » mis à jour",
+  "Delete favorite": "Supprimer le favori",
+  "Delete the favorite “{name}”?": "Supprimer le favori « {name} » ?",
+  "open in a new console": "ouvrir dans une nouvelle console",
+  rename: "renommer",
+};

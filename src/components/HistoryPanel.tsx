@@ -12,7 +12,7 @@ interface Props {
   onClose: () => void;
 }
 
-function ago(at: number) {
+export function ago(at: number) {
   const s = (Date.now() - at) / 1000;
   if (s < 60) return t("just now");
   if (s < 3600) return t("{n} min ago", { n: Math.floor(s / 60) });

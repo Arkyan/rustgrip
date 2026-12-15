@@ -2578,3 +2578,21 @@ kbd {
 .kind-icon img {
   display: block;
 }
+
+/* ---------- favorites ---------- */
+.fav-star {
+  color: var(--warn);
+  fill: currentColor;
+}
+.fav-name {
+  margin-bottom: 3px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.favorites .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}

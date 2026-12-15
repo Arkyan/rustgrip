@@ -9,6 +9,8 @@ export interface SqlEditorHandle {
   runAll: () => void;
   /** Appends SQL at the end of the console (separated by a blank line) and selects it. */
   insert: (sql: string) => void;
+  /** The selected text, or the whole console when nothing is selected. */
+  selectionOrAll: () => string;
 }
 
 interface Props {
@@ -78,14 +80,23 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     ed.focus();
   };
 
-  const actions = useRef({ runCurrent, runAll, insert });
-  actions.current = { runCurrent, runAll, insert };
+  const selectionOrAll = () => {
+    const ed = editor.current;
+    const model = ed?.getModel();
+    if (!ed || !model) return "";
+    const sel = ed.getSelection();
+    return sel && !sel.isEmpty() ? model.getValueInRange(sel) : model.getValue();
+  };
+
+  const actions = useRef({ runCurrent, runAll, insert, selectionOrAll });
+  actions.current = { runCurrent, runAll, insert, selectionOrAll };
   useImperativeHandle(
     ref,
     () => ({
       runCurrent: () => actions.current.runCurrent(),
       runAll: () => actions.current.runAll(),
       insert: (sql: string) => actions.current.insert(sql),
+      selectionOrAll: () => actions.current.selectionOrAll(),
     }),
     [],
   );
