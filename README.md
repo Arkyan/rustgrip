@@ -165,7 +165,7 @@ src/
 - [x] CSV / JSON / SQL export to file, schema dumps, CSV import
 - [x] Query history
 - [x] Connection folders, English / French UI
-- [ ] Favorite queries
+- [x] Favorite queries
 - [x] DDL view
 - [ ] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)
 - [x] Postgres dump with structure
