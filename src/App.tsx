@@ -226,7 +226,7 @@ export default function App() {
           rows: withRows.length ? withRows.reduce((n, x) => n + x.rows.length, 0) : result.results.reduce((n, x) => n + x.rowsAffected, 0),
           error: result.error,
           cancelled: cancelledTabs.current.has(tabId),
-        });
+        }, connections.find((c) => c.id === tab.connId)?.kind);
         // DDL may have changed the schema: drop the cache so the tree reloads.
         if (/^\s*(create|alter|drop|rename)\b/im.test(sql)) schema.clear(tab.connId);
       } catch (e) {

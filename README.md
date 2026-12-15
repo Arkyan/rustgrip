@@ -16,6 +16,7 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Connection folders** (one per project): drag connections between folders, rename / delete a folder (its
   connections stay). *Duplicate* a connection to reach the same server with another user or database.
 - **English / French** interface (follows the system language, switch with the language button or the command palette)
+- **Dark / light theme**: follows the system (live), or pick Dark or Light with the theme button next to the language button, or from the command palette
 - Passwords stored in the **OS keychain** (Windows Credential Manager / macOS Keychain / Secret Service), never in plain text
 - **Consoles** like DataGrip: one dedicated DB connection per session (`USE`, `SET`, transactions and temp tables persist), SQL kept across restarts
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script (one result tab per statement; if a statement fails, the results before it are kept)
@@ -169,7 +170,7 @@ Database marks are shown only to identify the database a connection uses, follow
 - **PostgreSQL**: the [official three-color logo](https://wiki.postgresql.org/wiki/Logo), unmodified. Postgres,
   PostgreSQL and the Slonik Logo are trademarks or registered trademarks of the PostgreSQL Community
   Association of Canada.
-- **MariaDB**: the symbol of its [official logo](https://mariadb.com/about-us/logos/), in its own white. MariaDB
+- **MariaDB**: the symbol of its [official logo](https://mariadb.com/about-us/logos/), in its own white (black on the light theme). MariaDB
   is a trademark of MariaDB plc.
 - **SQLite**: the feather from [Simple Icons](https://simpleicons.org) (CC0).
 - **MySQL** and **Docker**: neutral icons. Oracle reserves the MySQL logo to companies with a written agreement,

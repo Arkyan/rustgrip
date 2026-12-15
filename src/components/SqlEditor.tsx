@@ -3,6 +3,7 @@ import { monaco, setEditorContext } from "../monaco";
 import { statementAt } from "../sql";
 import type { DbKind } from "../api";
 import type { ConsoleTab } from "../App";
+import { monacoTheme } from "../theme";
 
 export interface SqlEditorHandle {
   runCurrent: () => void;
@@ -103,7 +104,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
 
   useEffect(() => {
     const ed = monaco.editor.create(host.current!, {
-      theme: "rustgrip-dark",
+      theme: monacoTheme(),
       automaticLayout: true,
       minimap: { enabled: false },
       fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
@@ -148,8 +149,10 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     if (!ed) return;
     if (currentTab.current && currentTab.current !== tab.id) viewStates.set(currentTab.current, ed.saveViewState());
     let model = models.get(tab.id);
-    if (!model) {
-      model = monaco.editor.createModel(tab.sql, language(kind), monaco.Uri.parse(`inmemory://console/${tab.id}.sql`));
+    if (!model || model.isDisposed()) {
+      // After a hot reload this module's map is empty but Monaco still holds the console's model.
+      const uri = monaco.Uri.parse(`inmemory://console/${tab.id}.sql`);
+      model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(tab.sql, language(kind), uri);
       models.set(tab.id, model);
     }
     if (ed.getModel() !== model) {

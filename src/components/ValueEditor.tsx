@@ -4,6 +4,7 @@ import { monaco } from "../monaco";
 import type { Cell } from "../api";
 import { toast } from "./Toasts";
 import { t } from "../i18n";
+import { monacoTheme } from "../theme";
 
 interface Props {
   column: string;
@@ -66,7 +67,7 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
     const ed = monaco.editor.create(host.current!, {
       value: isJson ? pretty(original) : original,
       language: isJson ? "json-lite" : "plaintext",
-      theme: "rustgrip-dark",
+      theme: monacoTheme(),
       readOnly,
       automaticLayout: true,
       minimap: { enabled: false },

@@ -3,6 +3,7 @@ import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker.start?worker";
 import { schema } from "./schema";
 import { t } from "./i18n";
+import { monacoTheme, onThemeChange } from "./theme";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
@@ -35,6 +36,37 @@ monaco.editor.defineTheme("rustgrip-dark", {
     "scrollbarSlider.background": "#ffffff14",
   },
 });
+
+monaco.editor.defineTheme("rustgrip-light", {
+  base: "vs",
+  inherit: true,
+  rules: [
+    { token: "keyword", foreground: "C2410C", fontStyle: "bold" },
+    { token: "operator", foreground: "0E7490" },
+    { token: "string", foreground: "3F7A12" },
+    { token: "number", foreground: "A15C07" },
+    { token: "comment", foreground: "6B7280", fontStyle: "italic" },
+    { token: "predefined", foreground: "1D4ED8" },
+    { token: "identifier.quote", foreground: "4338CA" },
+  ],
+  colors: {
+    "editor.background": "#FFFFFF",
+    "editor.foreground": "#1F2329",
+    "editorLineNumber.foreground": "#A3A9B5",
+    "editorLineNumber.activeForeground": "#4B5260",
+    "editor.lineHighlightBackground": "#F4F5F7",
+    "editor.selectionBackground": "#F9731633",
+    "editorCursor.foreground": "#C2410C",
+    "editorWidget.background": "#FFFFFF",
+    "editorSuggestWidget.background": "#FFFFFF",
+    "editorSuggestWidget.selectedBackground": "#E6E8EC",
+    "editorIndentGuide.background1": "#E6E8EC",
+    "scrollbarSlider.background": "#0000001f",
+  },
+});
+
+monaco.editor.setTheme(monacoTheme());
+onThemeChange(() => monaco.editor.setTheme(monacoTheme()));
 
 /** Which connection/namespace the focused editor belongs to; drives completion. */
 const editorContext = new Map<string, { connId: string | null; namespace: string | null; table?: string }>();

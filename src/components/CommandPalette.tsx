@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, Table, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -7,6 +7,7 @@ import { KindIcon } from "./KindIcon";
 import { commands } from "../history";
 import { favorites } from "../favorites";
 import { LANGS, getLang, setLang, t } from "../i18n";
+import { THEMES, getThemePref, setThemePref } from "../theme";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -158,6 +159,9 @@ export function CommandPalette(p: Props) {
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
       ...LANGS.filter((l) => l.id !== getLang()).map(
         (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
+      ),
+      ...THEMES.filter((th) => th.id !== getThemePref()).map(
+        (th): [string, ReactNode, () => void] => [`${t("Theme")}: ${t(th.label)}`, <SunMoon size={14} />, () => setThemePref(th.id)],
       ),
     ];
     for (const [label, icon, run, hint] of actions) out.push({ key: `a:${label}`, icon, label, detail: hint, group: "Actions", run });

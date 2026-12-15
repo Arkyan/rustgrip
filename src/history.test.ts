@@ -83,6 +83,28 @@ describe("history", () => {
     expect((await import("./history")).history.all()).toEqual([]);
   });
 
+  it("stores passwords redacted, and only those", async () => {
+    const { history, saved } = await load();
+    history.add(run("CREATE USER bob IDENTIFIED BY 'hunter2';\nSELECT password FROM users WHERE password = 'abc'"), "mysql");
+    history.add(run("ALTER ROLE app PASSWORD 'pg\\'"), "postgres");
+    const stored = JSON.stringify(saved());
+    expect(stored).not.toContain("hunter2");
+    expect(stored).not.toContain("pg\\\\");
+    expect(history.all().map((e) => e.sql)).toEqual([
+      "ALTER ROLE app PASSWORD '***'",
+      "CREATE USER bob IDENTIFIED BY '***';\nSELECT password FROM users WHERE password = 'abc'",
+    ]);
+  });
+
+  it("scrubs passwords from entries saved by older versions", async () => {
+    const { history, saved } = await load([
+      { ...run("SET PASSWORD = 'old'"), id: "x", runs: 1 },
+      { ...run("SELECT 'old'"), id: "y", runs: 1 },
+    ]);
+    expect(history.all().map((e) => e.sql)).toEqual(["SET PASSWORD = '***'", "SELECT 'old'"]);
+    expect(saved().map((e) => e.sql)).toEqual(["SET PASSWORD = '***'", "SELECT 'old'"]);
+  });
+
   it("caps the list", async () => {
     const { history } = await load();
     for (let i = 0; i < 2005; i++) history.add(run(`SELECT ${i}`));

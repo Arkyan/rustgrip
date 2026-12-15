@@ -6,7 +6,7 @@ import postgresLogo from "../brands/postgresql-3colors.svg";
 
 /* Database marks follow each project's trademark rules (see README, "Logos"):
  *  - PostgreSQL: its official three-color file, unmodified (shown as an image).
- *  - MariaDB: its official symbol, in its own white.
+ *  - MariaDB: its official symbol, in its own white (its black version on the light theme).
  *  - SQLite: Simple Icons' feather (CC0); SQLite publishes no logo rules.
  *  - MySQL: Oracle allows its logo only under a written agreement, so a neutral badge.
  *  - Docker: its whale needs Docker's authorization, so a generic container icon. */
@@ -21,7 +21,7 @@ export function KindIcon({ kind, size = 18 }: { kind: DbKind; size?: number }) {
         </span>
       );
     case "mariadb":
-      return <Glyph title={MARIADB_SYMBOL.title} viewBox={MARIADB_SYMBOL.viewBox} color={MARIADB_SYMBOL.color} paths={MARIADB_SYMBOL.paths} size={size} />;
+      return <Glyph title={MARIADB_SYMBOL.title} viewBox={MARIADB_SYMBOL.viewBox} color={`var(--mariadb-mark, ${MARIADB_SYMBOL.color})`} paths={MARIADB_SYMBOL.paths} size={size} />;
     case "sqlite":
       return <Glyph title="SQLite" viewBox="0 0 24 24" color={readable(siSqlite.hex)} paths={[siSqlite.path]} size={size} />;
     case "mysql":
@@ -38,7 +38,7 @@ const MYSQL_BLUE = "#5b8fc0";
 /** A neutral container icon: Docker's whale may not be used without its authorization. */
 export function DockerIcon({ size = 14 }: { size?: number }) {
   return (
-    <span className="kind-icon" title="Docker" style={{ width: size, height: size, color: "#8b9cff" }}>
+    <span className="kind-icon" title="Docker" style={{ width: size, height: size, color: "var(--docker)" }}>
       <Container size={size} strokeWidth={1.8} />
     </span>
   );

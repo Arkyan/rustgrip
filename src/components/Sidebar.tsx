@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
   FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
-  SquareTerminal, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow,
+  SquareTerminal, SunMoon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow,
 } from "lucide-react";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { confirmDialog, promptDialog } from "./Dialogs";
@@ -16,6 +16,7 @@ import { toast } from "./Toasts";
 import { DockerIcon, KindIcon } from "./KindIcon";
 import { Logo } from "./Logo";
 import { LANGS, getLang, setLang, t, tn } from "../i18n";
+import { THEMES, getThemePref, setThemePref } from "../theme";
 
 const copyText = (text: string) =>
   navigator.clipboard.writeText(text).then(
@@ -181,6 +182,12 @@ export function Sidebar(p: Props) {
       LANGS.map((l) => ({ label: `${getLang() === l.id ? "✓ " : "    "}${l.label}`, run: () => setLang(l.id) })),
     );
 
+  const themeMenu = (e: React.MouseEvent) =>
+    openMenu(
+      e,
+      THEMES.map((th) => ({ label: `${getThemePref() === th.id ? "✓ " : "    "}${t(th.label)}`, run: () => setThemePref(th.id) })),
+    );
+
   const node = (c: ConnectionConfig) => (
     <ConnectionNode
       key={c.id}
@@ -205,6 +212,9 @@ export function Sidebar(p: Props) {
         <div className="head-actions">
           <button className="icon-btn" title={t("Language")} onClick={langMenu}>
             <Languages size={15} />
+          </button>
+          <button className="icon-btn" title={t("Theme")} onClick={themeMenu}>
+            <SunMoon size={15} />
           </button>
           <button className="icon-btn" title={t("Search everything (Ctrl+K)")} onClick={() => commands.emit("palette:open")}>
             <Search size={15} />
