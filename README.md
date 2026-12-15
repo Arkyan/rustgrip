@@ -74,7 +74,8 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Query cancellation**: Stop button with a live timer (`Ctrl+F2`): `KILL QUERY` on MySQL/MariaDB, `pg_cancel_backend`
   on Postgres, `sqlite3_interrupt` on SQLite. The console stays usable.
 - **Query history** (`Ctrl+Shift+H`): every query with its connection, schema, duration, rows and status; search,
-  filter to the current connection, put back in the console or run again.
+  filter to the current connection, put back in the console or run again. Passwords written in SQL
+  (`CREATE USER ... IDENTIFIED BY`, `ALTER ROLE ... PASSWORD`, `SET PASSWORD`...) are stored as `'***'`.
 - **Favorite queries**: save a console's query (or the selection) under a name with the star button or `Ctrl+Shift+S`;
   the *Favorites* panel (or the command palette) searches them, opens them in a new console on the connection they were
   saved from, runs, renames, updates them with the console's SQL, copies or deletes them.
@@ -132,9 +133,12 @@ npm test                      # frontend (Vitest)
 cd src-tauri && cargo test    # backend
 ```
 
-Postgres tests (DDL, dump and restore, results past the row cap, schema compare round trip) also run against a real server when
-`RUSTGRIP_TEST_PG` names one, e.g. `RUSTGRIP_TEST_PG=127.0.0.1:5432` (user `postgres`, password in
-`RUSTGRIP_TEST_PG_PASSWORD`); they create and drop the schemas `rustgrip_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`.
+Postgres tests (DDL view, dumps restored into an empty database, results past the row cap, editable results, schema
+compare round trip) also run against a real server when `RUSTGRIP_TEST_PG` names one, e.g.
+`RUSTGRIP_TEST_PG=127.0.0.1:5432` (user `postgres`, password in `RUSTGRIP_TEST_PG_PASSWORD`). They create and drop
+the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b` and the databases
+`rustgrip_dump_src`, `rustgrip_dump_target`. The mutual TLS test needs a server set up for it: see
+`postgres_client_certificates` in `src-tauri/src/pg_live_tests.rs` (`RUSTGRIP_TEST_PG_MTLS`, `RUSTGRIP_TEST_PG_MTLS_CERTS`).
 
 ## CI/CD
 
@@ -183,9 +187,14 @@ src/
   components/ErDiagram    ER diagram
   components/QueryBuilder visual query builder (canvas, columns, conditions)
   schemaDiff.ts           schema compare: diff of two snapshots + migration script (SchemaCompare: picker and tab)
-  components/CommandPalette, HistoryPanel, ImportDialog, UpdateBanner
-  ddl.ts                  ALTER / CREATE TABLE generation per dialect
+  components/CommandPalette, HistoryPanel, FavoritesPanel, ImportDialog, UpdateBanner
+  components/ErrorBoundary   an error in a tab shows in that tab instead of blanking the window
+  ddl.ts                  ALTER / CREATE TABLE generation per dialect; rebuild.ts: SQLite rebuild preview / apply
   sql.ts                  statement splitting
+  sqlContext.ts, sqlCompletion.ts, sqlFunctions.ts   completion: cursor context, suggestions, functions per dialect
+  history.ts, favorites.ts, redact.ts   query history, favorite queries, passwords masked before saving
+  paging.ts, csv.ts       loading more rows of a console result; CSV writing (formula-safe option)
+  theme.ts                dark / light / system theme (CSS variables + Monaco theme)
   rowEdits.ts, resultEdit.ts   pending grid edits -> changes; when a console result is editable (ResultEditing)
   queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)
   i18n.ts, i18n/fr/*.ts   UI language: English text is the key, French dictionaries per area
