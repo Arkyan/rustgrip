@@ -106,6 +106,31 @@ async fn delete_connection(state: State<'_, AppState>, id: String) -> Result<()>
 }
 
 #[tauri::command]
+async fn list_folders(state: State<'_, AppState>) -> Result<Vec<String>> {
+    Ok(state.store.lock().await.folders())
+}
+
+#[tauri::command]
+async fn add_folder(state: State<'_, AppState>, name: String) -> Result<String> {
+    state.store.lock().await.add_folder(&name)
+}
+
+#[tauri::command]
+async fn rename_folder(state: State<'_, AppState>, from: String, to: String) -> Result<String> {
+    state.store.lock().await.rename_folder(&from, &to)
+}
+
+#[tauri::command]
+async fn delete_folder(state: State<'_, AppState>, name: String) -> Result<()> {
+    state.store.lock().await.delete_folder(&name)
+}
+
+#[tauri::command]
+async fn move_connection(state: State<'_, AppState>, id: String, folder: Option<String>) -> Result<ConnectionConfig> {
+    state.store.lock().await.move_connection(&id, folder.as_deref())
+}
+
+#[tauri::command]
 async fn test_connection(state: State<'_, AppState>, config: ConnectionConfig, secrets: Secrets) -> Result<String> {
     let secrets = secrets_for(&config, secrets);
     let (session, _) = open_session(&state, &config, &secrets).await?;
@@ -332,6 +357,11 @@ pub fn run() {
             list_connections,
             save_connection,
             delete_connection,
+            list_folders,
+            add_folder,
+            rename_folder,
+            delete_folder,
+            move_connection,
             test_connection,
             connect,
             disconnect,

@@ -1103,6 +1103,7 @@ mod tests {
             docker_container: None,
             ssl_mode: Default::default(),
             ssl_ca: None,
+            folder: None,
         }
     }
 

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, History, Plug, Plus, Search, SquareTerminal, Table, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, History, Languages, Plug, Plus, Search, SquareTerminal, Table, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
 import { KindIcon } from "./KindIcon";
 import { commands } from "../history";
+import { LANGS, getLang, setLang, t } from "../i18n";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -39,19 +40,19 @@ interface Props {
 /** Subsequence match with bonuses for prefixes and word starts; null = no match. */
 function score(text: string, q: string): number | null {
   if (!q) return 0;
-  const t = text.toLowerCase();
-  const idx = t.indexOf(q);
-  if (idx === 0) return 1000 - t.length;
-  if (idx > 0) return 700 - idx - t.length / 10 + (/[\s_.\-]/.test(t[idx - 1]) ? 100 : 0);
+  const low = text.toLowerCase();
+  const idx = low.indexOf(q);
+  if (idx === 0) return 1000 - low.length;
+  if (idx > 0) return 700 - idx - low.length / 10 + (/[\s_.\-]/.test(low[idx - 1]) ? 100 : 0);
   let ti = 0;
   let s = 300;
   for (const ch of q) {
-    const found = t.indexOf(ch, ti);
+    const found = low.indexOf(ch, ti);
     if (found < 0) return null;
     s -= found - ti;
     ti = found + 1;
   }
-  return s - t.length / 10;
+  return s - low.length / 10;
 }
 
 export function CommandPalette(p: Props) {
@@ -72,7 +73,7 @@ export function CommandPalette(p: Props) {
         jobs.push(
           schema.tables(c.id, ns).then(
             (ts) => {
-              for (const t of ts) found.push({ connId: c.id, ns, t });
+              for (const tb of ts) found.push({ connId: c.id, ns, t: tb });
               if (alive) setTables([...found]);
             },
             () => {},
@@ -89,26 +90,26 @@ export function CommandPalette(p: Props) {
     const out: Item[] = [];
     const connName = (id: string | null) => p.connections.find((c) => c.id === id)?.name ?? "";
     const multiConn = new Set(tables.map((x) => x.connId)).size > 1;
-    for (const { connId, ns, t } of tables) {
+    for (const { connId, ns, t: tb } of tables) {
       out.push({
-        key: `t:${connId}:${ns}:${t.name}`,
-        icon: t.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />,
-        label: t.name,
+        key: `t:${connId}:${ns}:${tb.name}`,
+        icon: tb.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />,
+        label: tb.name,
         detail: multiConn ? `${connName(connId)} · ${ns}` : ns,
         group: "Tables",
-        run: () => p.onOpenTable(connId, ns, t.name),
-        alt: () => p.onOpenTable(connId, ns, t.name, "structure"),
-        ctrl: () => p.onOpenConsole(connId, ns, `SELECT *\nFROM ${p.quote(connId, t.name)}\nLIMIT 500;`),
+        run: () => p.onOpenTable(connId, ns, tb.name),
+        alt: () => p.onOpenTable(connId, ns, tb.name, "structure"),
+        ctrl: () => p.onOpenConsole(connId, ns, `SELECT *\nFROM ${p.quote(connId, tb.name)}\nLIMIT 500;`),
       });
     }
-    for (const t of p.tabs) {
+    for (const tab of p.tabs) {
       out.push({
-        key: `tab:${t.id}`,
-        icon: t.kind === "table" ? <Table size={14} /> : <SquareTerminal size={14} />,
-        label: t.title,
-        detail: "open tab",
+        key: `tab:${tab.id}`,
+        icon: tab.kind === "table" ? <Table size={14} /> : <SquareTerminal size={14} />,
+        label: tab.title,
+        detail: t("open tab"),
         group: "Tabs",
-        run: () => p.onSelectTab(t.id),
+        run: () => p.onSelectTab(tab.id),
       });
     }
     for (const c of p.connections) {
@@ -117,26 +118,29 @@ export function CommandPalette(p: Props) {
         key: `c:${c.id}`,
         icon: <KindIcon kind={c.kind} size={15} />,
         label: c.name,
-        detail: connected ? "new console" : "connect",
+        detail: [c.folder, connected ? t("new console") : t("connect")].filter(Boolean).join(" · "),
         group: "Connections",
         run: () => (connected ? p.onOpenConsole(c.id) : p.onConnect(c.id)),
       });
     }
     const actions: [string, ReactNode, () => void, string?][] = [
-      ["New console", <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
-      ["New connection", <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
-      ["Query history", <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
+      [t("New console"), <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
+      [t("New connection"), <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
+      [t("Query history"), <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
       [
-        "New query builder",
+        t("New query builder"),
         <Workflow size={14} />,
         () => {
           const c = p.connections.find((x) => p.conn[x.id]?.status === "connected") ?? p.connections[0];
           if (c) p.onOpenBuilder(c.id, null);
         },
       ],
-      ["Close all tabs", <XCircle size={14} />, p.onCloseAll],
-      ["Check for updates", <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
-      ["Connect all", <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
+      [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],
+      [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
+      [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
+      ...LANGS.filter((l) => l.id !== getLang()).map(
+        (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
+      ),
     ];
     for (const [label, icon, run, hint] of actions) out.push({ key: `a:${label}`, icon, label, detail: hint, group: "Actions", run });
     return out;
@@ -183,12 +187,12 @@ export function CommandPalette(p: Props) {
       <div className="palette" onKeyDown={onKey}>
         <div className="palette-input">
           <Search size={16} className="muted" />
-          <input autoFocus placeholder="Search tables, tabs, connections, actions…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input autoFocus placeholder={t("Search tables, tabs, connections, actions…")} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="palette-list" ref={list}>
           {shown.length === 0 && (
             <div className="palette-empty">
-              <Search size={18} /> Nothing matches “{query}”
+              <Search size={18} /> {t("Nothing matches “{query}”", { query })}
             </div>
           )}
           {shown.map((it, i) => {
@@ -196,7 +200,7 @@ export function CommandPalette(p: Props) {
             lastGroup = it.group;
             return (
               <div key={it.key}>
-                {header && <div className="pal-group">{header}</div>}
+                {header && <div className="pal-group">{t(header)}</div>}
                 <div className={`pal-item ${i === active ? "active" : ""}`} onMouseMove={() => setActive(i)} onClick={() => go(it)}>
                   <span className="pal-icon">{it.icon}</span>
                   <span className="pal-label">{it.label}</span>
@@ -208,7 +212,8 @@ export function CommandPalette(p: Props) {
         </div>
         <div className="palette-foot">
           <span>
-            <kbd>Enter</kbd> open · <kbd>Shift+Enter</kbd> structure · <kbd>Ctrl+Enter</kbd> query in console · <kbd>Esc</kbd> close
+            <kbd>Enter</kbd> {t("open")} · <kbd>Shift+Enter</kbd> {t("structure")} · <kbd>Ctrl+Enter</kbd> {t("query in console")} · <kbd>Esc</kbd>{" "}
+            {t("close")}
           </span>
         </div>
       </div>

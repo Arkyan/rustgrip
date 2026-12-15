@@ -49,6 +49,7 @@ import {
 import { ResultsPanel } from "./ResultsPanel";
 import { openMenu } from "./ContextMenu";
 import { toast } from "./Toasts";
+import { t } from "../i18n";
 
 const W = 220;
 const HEAD = 32;
@@ -266,16 +267,16 @@ export function QueryBuilder(p: Props) {
   const joinMenu = (e: React.MouseEvent, j: QbJoin) =>
     openMenu(e, [
       ...JOIN_TYPES.map((type) => ({
-        label: JOIN_LABEL[type],
+        label: t(JOIN_LABEL[type]),
         icon: j.type === type ? <Check size={13} /> : <span style={{ width: 13 }} />,
         run: () => setQ((cur) => ({ ...cur, joins: cur.joins.map((x) => (x.id === j.id ? { ...x, type } : x)) })),
       })),
       "-",
       {
-        label: "Swap sides",
+        label: t("Swap sides"),
         run: () => setQ((cur) => ({ ...cur, joins: cur.joins.map((x) => (x.id === j.id ? { ...x, left: x.right, right: x.left } : x)) })),
       },
-      { label: "Delete join", icon: <Trash2 size={13} />, danger: true, run: () => setQ((cur) => ({ ...cur, joins: cur.joins.filter((x) => x.id !== j.id) })) },
+      { label: t("Delete join"), icon: <Trash2 size={13} />, danger: true, run: () => setQ((cur) => ({ ...cur, joins: cur.joins.filter((x) => x.id !== j.id) })) },
     ]);
 
   const world = useMemo(() => {
@@ -308,19 +309,19 @@ export function QueryBuilder(p: Props) {
       value={isExpr ? EXPR : refKey(value)}
       onChange={(e) => (e.target.value === EXPR ? onPick(undefined, true) : onPick(parseRef(e.target.value), false))}
     >
-      {!value && !isExpr && <option value="">— pick a column —</option>}
+      {!value && !isExpr && <option value="">{t("— pick a column —")}</option>}
       {options.map((o) => (
         <optgroup key={o.alias} label={o.label}>
           {o.columns
             .filter((c) => allowStar || c !== "*")
             .map((c) => (
               <option key={c} value={refKey({ alias: o.alias, column: c })}>
-                {o.alias}.{c === "*" ? "* (all columns)" : c}
+                {o.alias}.{c === "*" ? t("* (all columns)") : c}
               </option>
             ))}
         </optgroup>
       ))}
-      <option value={EXPR}>SQL expression…</option>
+      <option value={EXPR}>{t("SQL expression…")}</option>
     </select>
   );
 
@@ -345,14 +346,14 @@ export function QueryBuilder(p: Props) {
     );
   };
 
-  const copy = () => navigator.clipboard.writeText(built.sql).then(() => toast.success("SQL copied"));
+  const copy = () => navigator.clipboard.writeText(built.sql).then(() => toast.success(t("SQL copied")));
 
   if (error)
     return (
       <div className="error-banner">
         <pre>{error}</pre>
         <button className="btn" onClick={load}>
-          <RefreshCw size={13} /> Retry
+          <RefreshCw size={13} /> {t("Retry")}
         </button>
       </div>
     );
@@ -365,42 +366,42 @@ export function QueryBuilder(p: Props) {
     <div className="qb" ref={root}>
       <div className="toolbar">
         {running ? (
-          <button className="btn btn-stop" onClick={p.onCancel} disabled={p.run?.cancelled} title="Stop (Ctrl+F2)">
-            <Square size={12} fill="currentColor" /> {p.run?.cancelled ? "Stopping…" : "Stop"}
+          <button className="btn btn-stop" onClick={p.onCancel} disabled={p.run?.cancelled} title={t("Stop (Ctrl+F2)")}>
+            <Square size={12} fill="currentColor" /> {p.run?.cancelled ? t("Stopping…") : t("Stop")}
           </button>
         ) : (
-          <button className="btn btn-run" disabled={!built.sql} onClick={run} title="Run the query (Ctrl+Enter)">
-            <Play size={14} fill="currentColor" /> Run
+          <button className="btn btn-run" disabled={!built.sql} onClick={run} title={t("Run the query (Ctrl+Enter)")}>
+            <Play size={14} fill="currentColor" /> {t("Run")}
           </button>
         )}
-        <button className="btn" disabled={!built.sql} onClick={() => p.onOpenConsole(built.sql)} title="Open the SQL in a new console to edit it by hand">
-          <SquareTerminal size={14} /> Open in console
+        <button className="btn" disabled={!built.sql} onClick={() => p.onOpenConsole(built.sql)} title={t("Open the SQL in a new console to edit it by hand")}>
+          <SquareTerminal size={14} /> {t("Open in console")}
         </button>
         <button className="btn btn-ghost" disabled={!built.sql} onClick={copy}>
-          <ClipboardCopy size={14} /> Copy SQL
+          <ClipboardCopy size={14} /> {t("Copy SQL")}
         </button>
         <div className="sep" />
-        <label className="check small" title="Remove duplicate rows">
-          <input type="checkbox" checked={q.distinct} onChange={(e) => setQ({ ...q, distinct: e.target.checked })} /> Distinct
+        <label className="check small" title={t("Remove duplicate rows")}>
+          <input type="checkbox" checked={q.distinct} onChange={(e) => setQ({ ...q, distinct: e.target.checked })} /> {t("Distinct")}
         </label>
         <label className="check small qb-limit">
-          Limit
+          {t("Limit")}
           <input
             type="number"
             min={0}
-            placeholder="none"
+            placeholder={t("none")}
             value={q.limit || ""}
             onChange={(e) => setQ({ ...q, limit: Math.max(0, Number(e.target.value) || 0) })}
           />
         </label>
         <div className="grow" />
         <span className="muted small">{ns}</span>
-        <button className="icon-btn" title="Reload the schema" onClick={load}>
+        <button className="icon-btn" title={t("Reload the schema")} onClick={load}>
           <RefreshCw size={14} />
         </button>
         <button
           className="icon-btn danger"
-          title="Start over"
+          title={t("Start over")}
           disabled={!q.tables.length}
           onClick={() => setQ(emptyQuery())}
         >
@@ -412,22 +413,22 @@ export function QueryBuilder(p: Props) {
         <aside className="qb-tables">
           <div className="search small-search">
             <Search size={13} />
-            <input placeholder="Tables" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input placeholder={t("Tables")} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           {!graph ? (
             <div className="muted small qb-pad">
-              <LoaderCircle size={12} className="spin" /> Loading…
+              <LoaderCircle size={12} className="spin" /> {t("Loading…")}
             </div>
           ) : (
             <div className="qb-table-list">
-              {tables.map((t) => (
-                <div key={t.name} className="qb-table-item" title="Click or drag onto the canvas" onPointerDown={(e) => listDrag(e, t.name)}>
-                  {t.kind === "view" ? <Eye size={13} className="ic-view" /> : <Table size={13} className="ic-table" />}
-                  <span className="ellipsis">{t.name}</span>
-                  {q.tables.some((x) => x.table === t.name) && <span className="qb-used" />}
+              {tables.map((tb) => (
+                <div key={tb.name} className="qb-table-item" title={t("Click or drag onto the canvas")} onPointerDown={(e) => listDrag(e, tb.name)}>
+                  {tb.kind === "view" ? <Eye size={13} className="ic-view" /> : <Table size={13} className="ic-table" />}
+                  <span className="ellipsis">{tb.name}</span>
+                  {q.tables.some((x) => x.table === tb.name) && <span className="qb-used" />}
                 </div>
               ))}
-              {!tables.length && <div className="muted small qb-pad">No table</div>}
+              {!tables.length && <div className="muted small qb-pad">{t("No table")}</div>}
             </div>
           )}
         </aside>
@@ -436,8 +437,8 @@ export function QueryBuilder(p: Props) {
           {!q.tables.length && (
             <div className="qb-empty muted">
               <Columns3 size={30} strokeWidth={1.3} />
-              <p>Click a table on the left, or drag it here, to start.</p>
-              <p className="small">Tables are joined through their foreign keys; drag a column's dot onto another column to join them yourself.</p>
+              <p>{t("Click a table on the left, or drag it here, to start.")}</p>
+              <p className="small">{t("Tables are joined through their foreign keys; drag a column's dot onto another column to join them yourself.")}</p>
             </div>
           )}
           <div className="qb-world" style={{ width: world.w, height: world.h }}>
@@ -456,7 +457,7 @@ export function QueryBuilder(p: Props) {
                   key={j.id}
                   className={`qb-join ${j.type !== "INNER" ? "outer" : ""}`}
                   style={{ left: g.mx, top: g.my }}
-                  title={`${j.left.alias}.${j.left.column} = ${j.right.alias}.${j.right.column}\n${JOIN_LABEL[j.type]}\nClick to change`}
+                  title={`${j.left.alias}.${j.left.column} = ${j.right.alias}.${j.right.column}\n${t(JOIN_LABEL[j.type])}\n${t("Click to change")}`}
                   onClick={(e) => joinMenu(e, j)}
                   onContextMenu={(e) => joinMenu(e, j)}
                 >
@@ -465,40 +466,40 @@ export function QueryBuilder(p: Props) {
               );
             })}
 
-            {q.tables.map((t) => {
-              const info = tableInfo(t.table);
-              const cols = colsOf(t);
-              const all = q.columns.some((c) => sameRef(c.ref, { alias: t.alias, column: "*" }));
+            {q.tables.map((tb) => {
+              const info = tableInfo(tb.table);
+              const cols = colsOf(tb);
+              const all = q.columns.some((c) => sameRef(c.ref, { alias: tb.alias, column: "*" }));
               return (
                 <div
-                  key={t.alias}
+                  key={tb.alias}
                   className={`er-card qb-card ${graph && !info ? "missing" : ""}`}
-                  style={{ left: t.x, top: t.y, width: W }}
+                  style={{ left: tb.x, top: tb.y, width: W }}
                   onContextMenu={(e) =>
                     openMenu(e, [
-                      { label: "Select every column", icon: <Columns3 size={13} />, run: () => selectAll(t) },
-                      { label: "Add a condition", icon: <ListFilter size={13} />, run: () => addCondition({ alias: t.alias, column: cols[0]?.name ?? "*" }) },
-                      { label: "Open data", icon: <Table size={13} />, run: () => p.onOpenTable(t.table) },
+                      { label: t("Select every column"), icon: <Columns3 size={13} />, run: () => selectAll(tb) },
+                      { label: t("Add a condition"), icon: <ListFilter size={13} />, run: () => addCondition({ alias: tb.alias, column: cols[0]?.name ?? "*" }) },
+                      { label: t("Open data"), icon: <Table size={13} />, run: () => p.onOpenTable(tb.table) },
                       "-",
-                      { label: "Remove from query", icon: <X size={13} />, danger: true, run: () => setQ((cur) => removeTable(cur, t.alias)) },
+                      { label: t("Remove from query"), icon: <X size={13} />, danger: true, run: () => setQ((cur) => removeTable(cur, tb.alias)) },
                     ])
                   }
                 >
-                  <div className="er-head" onPointerDown={(e) => cardDrag(e, t.alias)}>
+                  <div className="er-head" onPointerDown={(e) => cardDrag(e, tb.alias)}>
                     {info?.kind === "view" ? <Eye size={13} className="ic-view" /> : <Table size={13} className="ic-table" />}
-                    <span className="er-name">{t.table}</span>
-                    {t.alias !== t.table && <span className="qb-alias">{t.alias}</span>}
-                    <button className="icon-btn qb-card-x" title="Remove from query" onClick={() => setQ((cur) => removeTable(cur, t.alias))}>
+                    <span className="er-name">{tb.table}</span>
+                    {tb.alias !== tb.table && <span className="qb-alias">{tb.alias}</span>}
+                    <button className="icon-btn qb-card-x" title={t("Remove from query")} onClick={() => setQ((cur) => removeTable(cur, tb.alias))}>
                       <X size={12} />
                     </button>
                   </div>
                   <label className="er-col qb-col">
-                    <input type="checkbox" checked={all} onChange={() => setQ((cur) => toggleColumn(cur, { alias: t.alias, column: "*" }))} />
+                    <input type="checkbox" checked={all} onChange={() => setQ((cur) => toggleColumn(cur, { alias: tb.alias, column: "*" }))} />
                     <Asterisk size={11} className="muted" />
-                    <span className="er-col-name muted">all columns</span>
+                    <span className="er-col-name muted">{t("all columns")}</span>
                   </label>
                   {cols.map((c) => {
-                    const ref = { alias: t.alias, column: c.name };
+                    const ref = { alias: tb.alias, column: c.name };
                     const on = q.columns.some((x) => sameRef(x.ref, ref));
                     const filtered = q.conditions.some((x) => sameRef(x.ref, ref));
                     return (
@@ -506,7 +507,7 @@ export function QueryBuilder(p: Props) {
                         <input type="checkbox" checked={on} onChange={() => setQ((cur) => toggleColumn(cur, ref))} />
                         {c.primaryKey ? (
                           <KeyRound size={11} className="ic-key" />
-                        ) : fkCols.has(`${t.table}.${c.name}`) ? (
+                        ) : fkCols.has(`${tb.table}.${c.name}`) ? (
                           <Link2 size={11} className="er-fk-ic" />
                         ) : (
                           <span className="er-col-pad" />
@@ -516,7 +517,7 @@ export function QueryBuilder(p: Props) {
                         <span className="er-col-type">{c.dataType.toLowerCase()}</span>
                         <span
                           className="er-dot"
-                          title="Drag onto another column to join"
+                          title={t("Drag onto another column to join")}
                           onPointerDown={(e) => linkStart(e, ref)}
                           // Inside the row's <label>: don't let the click toggle the checkbox.
                           onClick={(e) => e.preventDefault()}
@@ -524,7 +525,7 @@ export function QueryBuilder(p: Props) {
                       </label>
                     );
                   })}
-                  {graph && !info && <div className="er-more warn">Table not found in {ns}</div>}
+                  {graph && !info && <div className="er-more warn">{t("Table not found in {ns}", { ns })}</div>}
                 </div>
               );
             })}
@@ -538,13 +539,13 @@ export function QueryBuilder(p: Props) {
         <div className="qb-panel">
           <div className="result-tabs">
             <button className={`result-tab ${panel === "columns" ? "active" : ""}`} onClick={() => setPanel("columns")}>
-              <Columns3 size={12} /> Columns {q.columns.length > 0 && <span className="count">{q.columns.length}</span>}
+              <Columns3 size={12} /> {t("Columns")} {q.columns.length > 0 && <span className="count">{q.columns.length}</span>}
             </button>
             <button className={`result-tab ${panel === "conditions" ? "active" : ""}`} onClick={() => setPanel("conditions")}>
-              <ListFilter size={12} /> Conditions {q.conditions.length > 0 && <span className="count">{q.conditions.length}</span>}
+              <ListFilter size={12} /> {t("Conditions")} {q.conditions.length > 0 && <span className="count">{q.conditions.length}</span>}
             </button>
             <button className={`result-tab ${panel === "results" ? "active" : ""}`} onClick={() => setPanel("results")}>
-              <Table size={12} /> Results {running && <LoaderCircle size={11} className="spin" />}
+              <Table size={12} /> {t("Results")} {running && <LoaderCircle size={11} className="spin" />}
             </button>
           </div>
           {panel === "results" ? (
@@ -557,11 +558,11 @@ export function QueryBuilder(p: Props) {
                 <thead>
                   <tr>
                     <th style={{ width: 52 }} />
-                    <th>Column</th>
-                    <th style={{ width: 150 }}>Aggregate</th>
-                    <th style={{ width: 160 }}>Name in result</th>
-                    <th style={{ width: 60 }}>Show</th>
-                    <th style={{ width: 110 }}>Sort</th>
+                    <th>{t("Column")}</th>
+                    <th style={{ width: 150 }}>{t("Aggregate")}</th>
+                    <th style={{ width: 160 }}>{t("Name in result")}</th>
+                    <th style={{ width: 60 }}>{t("Show")}</th>
+                    <th style={{ width: 110 }}>{t("Sort")}</th>
                     <th style={{ width: 36 }} />
                   </tr>
                 </thead>
@@ -569,10 +570,10 @@ export function QueryBuilder(p: Props) {
                   {q.columns.map((c, i) => (
                     <tr key={c.id} className={c.show ? "" : "qb-hidden"}>
                       <td className="qb-order">
-                        <button className="icon-btn" title="Move up" disabled={i === 0} onClick={() => setQ({ ...q, columns: move(q.columns, i, i - 1) })}>
+                        <button className="icon-btn" title={t("Move up")} disabled={i === 0} onClick={() => setQ({ ...q, columns: move(q.columns, i, i - 1) })}>
                           <ArrowUp size={12} />
                         </button>
-                        <button className="icon-btn" title="Move down" disabled={i === q.columns.length - 1} onClick={() => setQ({ ...q, columns: move(q.columns, i, i + 1) })}>
+                        <button className="icon-btn" title={t("Move down")} disabled={i === q.columns.length - 1} onClick={() => setQ({ ...q, columns: move(q.columns, i, i + 1) })}>
                           <ArrowDown size={12} />
                         </button>
                       </td>
@@ -580,7 +581,7 @@ export function QueryBuilder(p: Props) {
                         <div className="qb-ref">
                           {refSelect(c.ref, c.expr !== undefined, (ref, expr) => setColumn(c.id, expr ? { ref: undefined, expr: c.expr ?? "" } : { ref, expr: undefined }))}
                           {c.expr !== undefined && (
-                            <input className="mono" autoFocus={!c.expr} placeholder="e.g. upper(u.name)" value={c.expr} onChange={(e) => setColumn(c.id, { expr: e.target.value })} />
+                            <input className="mono" autoFocus={!c.expr} placeholder={t("e.g. {example}", { example: "upper(u.name)" })} value={c.expr} onChange={(e) => setColumn(c.id, { expr: e.target.value })} />
                           )}
                         </div>
                       </td>
@@ -602,12 +603,12 @@ export function QueryBuilder(p: Props) {
                       <td>
                         <select className="select qb-select" value={c.sort} onChange={(e) => setColumn(c.id, { sort: e.target.value as SortDir })}>
                           <option value="">—</option>
-                          <option value="ASC">Ascending</option>
-                          <option value="DESC">Descending</option>
+                          <option value="ASC">{t("Ascending")}</option>
+                          <option value="DESC">{t("Descending")}</option>
                         </select>
                       </td>
                       <td>
-                        <button className="icon-btn danger" title="Remove" onClick={() => setQ({ ...q, columns: q.columns.filter((x) => x.id !== c.id) })}>
+                        <button className="icon-btn danger" title={t("Remove")} onClick={() => setQ({ ...q, columns: q.columns.filter((x) => x.id !== c.id) })}>
                           <Trash2 size={13} />
                         </button>
                       </td>
@@ -617,10 +618,12 @@ export function QueryBuilder(p: Props) {
               </table>
               <div className="qb-grid-foot">
                 <button className="btn btn-ghost" disabled={!q.tables.length} onClick={() => setQ({ ...q, columns: [...q.columns, newColumn(undefined, "")] })}>
-                  <Plus size={14} /> Add expression
+                  <Plus size={14} /> {t("Add expression")}
                 </button>
                 <span className="muted small">
-                  {q.columns.length ? "Columns with an aggregate are computed per group of the others; sort order follows the list." : "Tick columns in the tables above, or leave empty for all columns."}
+                  {q.columns.length
+                    ? t("Columns with an aggregate are computed per group of the others; sort order follows the list.")
+                    : t("Tick columns in the tables above, or leave empty for all columns.")}
                 </span>
               </div>
             </div>
@@ -630,10 +633,10 @@ export function QueryBuilder(p: Props) {
                 <thead>
                   <tr>
                     <th style={{ width: 76 }} />
-                    <th style={{ width: "24%" }}>Column</th>
-                    <th style={{ width: 130 }}>Aggregate</th>
-                    <th style={{ width: 170 }}>Condition</th>
-                    <th>Value</th>
+                    <th style={{ width: "24%" }}>{t("Column")}</th>
+                    <th style={{ width: 130 }}>{t("Aggregate")}</th>
+                    <th style={{ width: 170 }}>{t("Condition")}</th>
+                    <th>{t("Value")}</th>
                     <th style={{ width: 36 }} />
                   </tr>
                 </thead>
@@ -655,14 +658,14 @@ export function QueryBuilder(p: Props) {
                         <td>
                           <div className="qb-ref">
                             {refSelect(c.ref, c.expr !== undefined, (ref, expr) => setCondition(c.id, expr ? { ref: undefined, expr: c.expr ?? "" } : { ref, expr: undefined }))}
-                            {c.expr !== undefined && <input className="mono" placeholder="e.g. lower(u.email)" value={c.expr} onChange={(e) => setCondition(c.id, { expr: e.target.value })} />}
+                            {c.expr !== undefined && <input className="mono" placeholder={t("e.g. {example}", { example: "lower(u.email)" })} value={c.expr} onChange={(e) => setCondition(c.id, { expr: e.target.value })} />}
                           </div>
                         </td>
                         <td>
                           <select className="select qb-select" value={c.aggregate} onChange={(e) => setCondition(c.id, { aggregate: e.target.value as Aggregate })}>
                             {AGGREGATES.map((a) => (
                               <option key={a} value={a}>
-                                {a ? aggregateLabel(a) : "— (each row)"}
+                                {a ? aggregateLabel(a) : t("— (each row)")}
                               </option>
                             ))}
                           </select>
@@ -671,7 +674,7 @@ export function QueryBuilder(p: Props) {
                           <select className="select qb-select" value={c.op} onChange={(e) => setCondition(c.id, { op: e.target.value as Operator })}>
                             {OPERATORS.map((o) => (
                               <option key={o.op} value={o.op}>
-                                {o.label}
+                                {t(o.label)}
                               </option>
                             ))}
                           </select>
@@ -681,21 +684,21 @@ export function QueryBuilder(p: Props) {
                             {op.values >= 1 && (
                               <input
                                 className={c.op === "sql" ? "mono" : ""}
-                                placeholder={c.op === "in" || c.op === "not in" ? "a, b, c" : c.op === "sql" ? "e.g. > now() - interval '1 day'" : "value, or :param"}
+                                placeholder={c.op === "in" || c.op === "not in" ? "a, b, c" : c.op === "sql" ? t("e.g. {example}", { example: "> now() - interval '1 day'" }) : t("value, or :param")}
                                 value={c.value}
                                 onChange={(e) => setCondition(c.id, { value: e.target.value })}
                               />
                             )}
                             {op.values === 2 && (
                               <>
-                                <span className="muted small">and</span>
-                                <input placeholder="value" value={c.value2} onChange={(e) => setCondition(c.id, { value2: e.target.value })} />
+                                <span className="muted small">{t("and")}</span>
+                                <input placeholder={t("value")} value={c.value2} onChange={(e) => setCondition(c.id, { value2: e.target.value })} />
                               </>
                             )}
                           </div>
                         </td>
                         <td>
-                          <button className="icon-btn danger" title="Remove" onClick={() => setQ({ ...q, conditions: q.conditions.filter((x) => x.id !== c.id) })}>
+                          <button className="icon-btn danger" title={t("Remove")} onClick={() => setQ({ ...q, conditions: q.conditions.filter((x) => x.id !== c.id) })}>
                             <Trash2 size={13} />
                           </button>
                         </td>
@@ -706,9 +709,11 @@ export function QueryBuilder(p: Props) {
               </table>
               <div className="qb-grid-foot">
                 <button className="btn btn-ghost" disabled={!q.tables.length} onClick={() => addCondition()}>
-                  <Plus size={14} /> Add condition
+                  <Plus size={14} /> {t("Add condition")}
                 </button>
-                <span className="muted small">Text is quoted for you; numbers and :parameters are kept as they are. A condition on an aggregate filters the groups (HAVING).</span>
+                <span className="muted small">
+                  {t("Text is quoted for you; numbers and :parameters are kept as they are. A condition on an aggregate filters the groups (HAVING).")}
+                </span>
               </div>
             </div>
           )}
@@ -718,7 +723,7 @@ export function QueryBuilder(p: Props) {
           <div className="qb-sql-head">
             <span className="small">SQL</span>
             <div className="grow" />
-            <button className="icon-btn" title="Copy" disabled={!built.sql} onClick={copy}>
+            <button className="icon-btn" title={t("Copy")} disabled={!built.sql} onClick={copy}>
               <ClipboardCopy size={13} />
             </button>
           </div>
@@ -767,7 +772,8 @@ export function QueryBuilder(p: Props) {
 }
 
 function aggregateLabel(a: Aggregate) {
-  return { COUNT: "Count", "COUNT DISTINCT": "Count distinct", SUM: "Sum", AVG: "Average", MIN: "Minimum", MAX: "Maximum", "": "" }[a];
+  const label = { COUNT: "Count", "COUNT DISTINCT": "Count distinct", SUM: "Sum", AVG: "Average", MIN: "Minimum", MAX: "Maximum", "": "" }[a];
+  return label && t(label);
 }
 
 function readBottom() {

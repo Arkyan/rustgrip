@@ -9,6 +9,7 @@ import { WhereInput } from "./WhereInput";
 import { openMenu } from "./ContextMenu";
 import { exportTable, importCsv } from "../transfer";
 import { StructureEditor } from "./StructureEditor";
+import { locale, t, tn } from "../i18n";
 
 const PAGE = 500;
 
@@ -136,7 +137,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
 
   /** Runs `fn` unless there are unsaved changes the user doesn't want to drop. */
   const guard = (fn: () => void) => {
-    if (pendingRef.current && !confirm(`Discard ${pendingRef.current} unsaved change(s)?`)) return;
+    if (pendingRef.current && !confirm(tn(pendingRef.current, "Discard {n} unsaved change?", "Discard {n} unsaved changes?"))) return;
     fn();
   };
 
@@ -171,7 +172,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
     const existing = rows.filter((r) => r < base);
     const fresh = rows.filter((r) => r >= base);
     if (existing.length && noKey) {
-      toast.error("This table has no primary key: rows can't be deleted safely from here.");
+      toast.error(t("This table has no primary key: rows can't be deleted safely from here."));
       return;
     }
     if (existing.length) {
@@ -224,7 +225,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
     if (v === null) return [];
     const items: { label: string; run: () => void }[] = [];
     const fk = outgoing(col);
-    if (fk) items.push({ label: `Go to ${fk.refTable} (${String(v).slice(0, 24)})`, run: () => follow(row, col) });
+    if (fk) items.push({ label: t("Go to {table} ({value})", { table: fk.refTable, value: String(v).slice(0, 24) }), run: () => follow(row, col) });
     // Rows of other tables pointing at this value.
     const colName = loaded.columns[col].name;
     const pk = cols?.find((c) => c.primaryKey)?.name;
@@ -232,7 +233,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
       if (f.columns.length !== 1) continue;
       const target = f.refColumns[0] || pk;
       if (target !== colName) continue;
-      items.push({ label: `Show ${f.table} rows where ${f.columns[0]} = ${String(v).slice(0, 24)}`, run: () => onOpenTable(f.namespace, f.table, "data", `${q(f.columns[0])} = ${literal(v)}`) });
+      items.push({ label: t("Show {table} rows where {column} = {value}", { table: f.table, column: f.columns[0], value: String(v).slice(0, 24) }), run: () => onOpenTable(f.namespace, f.table, "data", `${q(f.columns[0])} = ${literal(v)}`) });
     }
     return items;
   };
@@ -251,11 +252,11 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
     try {
       await api.applyChanges(connId, namespace, table, changes);
       const parts = [
-        changes.updates.length && `${changes.updates.length} updated`,
-        changes.inserts.length && `${changes.inserts.length} inserted`,
-        changes.deletes.length && `${changes.deletes.length} deleted`,
+        changes.updates.length && tn(changes.updates.length, "{n} row updated", "{n} rows updated"),
+        changes.inserts.length && tn(changes.inserts.length, "{n} row inserted", "{n} rows inserted"),
+        changes.deletes.length && tn(changes.deletes.length, "{n} row deleted", "{n} rows deleted"),
       ].filter(Boolean);
-      toast.success(`Saved: ${parts.join(", ")}`);
+      toast.success(t("Saved: {changes}", { changes: parts.join(", ") }));
       await load();
     } catch (e) {
       toast.error(errorMessage(e));
@@ -285,15 +286,15 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
       <div className="toolbar">
         <div className="segmented">
           <button className={mode === "data" ? "on" : ""} onClick={() => onModeChange("data")}>
-            Data
+            {t("Data")}
           </button>
           <button className={mode === "structure" ? "on" : ""} onClick={() => guard(() => onModeChange("structure"))}>
-            Structure
+            {t("Structure")}
           </button>
         </div>
         {mode === "data" && (
           <>
-        <button className="icon-btn" title="Reload" onClick={() => guard(load)} disabled={loading}>
+        <button className="icon-btn" title={t("Reload")} onClick={() => guard(load)} disabled={loading}>
           <RefreshCw size={14} className={loading ? "spin" : ""} />
         </button>
         <div className="where">
@@ -318,8 +319,8 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
             <ChevronLeft size={15} />
           </button>
           <span className="small">
-            {shown ? `${(offset + 1).toLocaleString()}–${(offset + shown).toLocaleString()}` : "0"}
-            <span className="muted"> of {total === null ? "?" : total.toLocaleString()}</span>
+            {shown ? `${(offset + 1).toLocaleString(locale())}–${(offset + shown).toLocaleString(locale())}` : "0"}
+            <span className="muted"> {t("of {total}", { total: total ?? "?" })}</span>
           </span>
           <button
             className="icon-btn"
@@ -331,47 +332,47 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
         </div>
         <button
           className="btn btn-ghost"
-          title="Export / import"
+          title={t("Export / import")}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            const where = filter ? " (filtered)" : "";
+            const exportAs = (format: string) => t(filter ? "Export as {format} (filtered)…" : "Export as {format}…", { format });
             openMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} }, [
-              { label: `Export as CSV${where}…`, icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "csv", filter) },
-              { label: `Export as JSON${where}…`, icon: <Braces size={13} />, run: () => exportTable(connId, namespace, table, "json", filter) },
-              { label: `Export as SQL INSERTs${where}…`, icon: <FileCode size={13} />, run: () => exportTable(connId, namespace, table, "sql", filter) },
+              { label: exportAs("CSV"), icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "csv", filter) },
+              { label: exportAs("JSON"), icon: <Braces size={13} />, run: () => exportTable(connId, namespace, table, "json", filter) },
+              { label: exportAs("SQL INSERTs"), icon: <FileCode size={13} />, run: () => exportTable(connId, namespace, table, "sql", filter) },
               "-",
-              { label: "Import CSV…", icon: <FileUp size={13} />, run: () => importCsv({ connId, namespace, table }) },
+              { label: t("Import CSV…"), icon: <FileUp size={13} />, run: () => importCsv({ connId, namespace, table }) },
             ]);
           }}
         >
-          <ArrowDownToLine size={14} /> Export
+          <ArrowDownToLine size={14} /> {t("Export")}
         </button>
         <div className="sep" />
-        <button className="btn btn-ghost" onClick={addRow} disabled={!loaded} title="Add row (Alt+Insert)">
-          <Plus size={14} /> Row
+        <button className="btn btn-ghost" onClick={addRow} disabled={!loaded} title={`${t("Add row")} (Alt+Insert)`}>
+          <Plus size={14} /> {t("Row")}
         </button>
         <button
           className="btn btn-ghost"
           onClick={() => deleteRows(selection)}
           disabled={!selection.length}
-          title="Delete selected rows (Delete). Shift/Ctrl+click to select several."
+          title={t("Delete selected rows (Delete). Shift/Ctrl+click to select several.")}
         >
-          <Minus size={14} /> Delete{selection.length > 1 ? ` (${selection.length})` : ""}
+          <Minus size={14} /> {t("Delete")}{selection.length > 1 ? ` (${selection.length})` : ""}
         </button>
         <div className="grow" />
         {noKey && (
-          <span className="badge-ro" title="No primary key: existing rows can't be identified safely, so only inserts are allowed">
-            <Lock size={12} /> no primary key: insert only
+          <span className="badge-ro" title={t("No primary key: existing rows can't be identified safely, so only inserts are allowed")}>
+            <Lock size={12} /> {t("no primary key: insert only")}
           </span>
         )}
         {pendingCount > 0 && (
           <>
-            <span className="pending">{pendingCount} pending</span>
+            <span className="pending">{t("{n} pending", { n: pendingCount })}</span>
             <button className="btn btn-ghost" onClick={resetChanges} disabled={saving}>
-              <RotateCcw size={13} /> Revert
+              <RotateCcw size={13} /> {t("Revert")}
             </button>
             <button className="btn btn-primary" onClick={submit} disabled={saving} title="Ctrl+S">
-              {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} Submit
+              {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} {t("Submit")}
             </button>
           </>
         )}
@@ -431,14 +432,14 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           keyColumns={keyColumns}
           status={
             <span className="muted small">
-              {fmtMs(loaded!.elapsedMs)} · type to edit · Alt+Ins add · Del delete · Ctrl+Alt+N NULL
+              {fmtMs(loaded!.elapsedMs)} · {t("type to edit · Alt+Ins add · Del delete · Ctrl+Alt+N NULL")}
             </span>
           }
         />
       ) : (
         !error && (
           <div className="results-empty">
-            <LoaderCircle size={18} className="spin" /> Loading {table}…
+            <LoaderCircle size={18} className="spin" /> {t("Loading {table}…", { table })}
           </div>
         )
       )}

@@ -1,0 +1,58 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { setLang, t, tn, translateBackend } from "./i18n";
+
+const dicts = import.meta.glob<Record<string, string>>("./i18n/fr/*.ts", { eager: true, import: "default" });
+const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+describe("i18n", () => {
+  afterEach(() => setLang("en", false));
+
+  it("falls back to English and fills placeholders", () => {
+    expect(t("Something without translation {x}", { x: "ok" })).toBe("Something without translation ok");
+    setLang("fr", false);
+    expect(t("Something without translation")).toBe("Something without translation");
+  });
+
+  it("uses each language's plural rule", () => {
+    expect(tn(0, "{n} row", "{n} rows")).toBe("0 rows");
+    expect(tn(1, "{n} row", "{n} rows")).toBe("1 row");
+    setLang("fr", false);
+    // French: 0 and 1 are singular; numbers use the French grouping.
+    expect(tn(0, "{n} row", "{n} rows")).toBe(t("{n} row", { n: 0 }));
+    expect(tn(1500, "{n} row", "{n} rows")).toBe(t("{n} rows", { n: 1500 }));
+  });
+
+  it("translates backend errors, keeping their variable parts", () => {
+    expect(translateBackend("Not connected")).toBe("Not connected");
+    setLang("fr", false);
+    expect(translateBackend("Not connected")).toBe("Non connecté");
+    expect(translateBackend("Statement 2 failed: no such table: x. Nothing was changed.")).toBe(
+      "L'instruction 2 a échoué : no such table: x. Rien n'a été modifié.",
+    );
+    expect(translateBackend("some database error")).toBe("some database error");
+  });
+
+  it("French entries keep the English placeholders, and aren't empty", () => {
+    const problems: string[] = [];
+    for (const [file, dict] of Object.entries(dicts)) {
+      for (const [en, fr] of Object.entries(dict)) {
+        if (!fr.trim()) problems.push(`${file}: empty entry for "${en}"`);
+        else if (vars(en).join() !== vars(fr).join()) problems.push(`${file}: "${en}" → "${fr}" (placeholders differ)`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("the same English text has one French translation everywhere", () => {
+    const seen = new Map<string, [string, string]>();
+    const conflicts: string[] = [];
+    for (const [file, dict] of Object.entries(dicts)) {
+      for (const [en, fr] of Object.entries(dict)) {
+        const prev = seen.get(en);
+        if (prev && prev[1] !== fr) conflicts.push(`"${en}": "${prev[1]}" (${prev[0]}) vs "${fr}" (${file})`);
+        else seen.set(en, [file, fr]);
+      }
+    }
+    expect(conflicts).toEqual([]);
+  });
+});

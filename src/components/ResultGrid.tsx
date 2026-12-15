@@ -8,6 +8,7 @@ import { fromPickerValue, nowFor, pickerKind, toPickerValue } from "../cellTypes
 import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
 import { ValueEditor, looksLikeJson } from "./ValueEditor";
+import { t, tn } from "../i18n";
 
 const ROW_H = 26;
 const NUM_W = 56;
@@ -151,12 +152,13 @@ export function ResultGrid(p: Props) {
     window.addEventListener("pointerup", up);
   };
 
-  const copy = async (text: string, what: string) => {
+  /** `done` is the (translated) toast shown once copied. */
+  const copy = async (text: string, done: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(`Copied ${what}`);
+      toast.success(done);
     } catch {
-      toast.error("Clipboard unavailable");
+      toast.error(t("Clipboard unavailable"));
     }
   };
 
@@ -246,7 +248,7 @@ export function ResultGrid(p: Props) {
     }
     if (mod && e.key.toLowerCase() === "c") {
       e.preventDefault();
-      copy(fmtCopy(value(row, sel.c)), "cell");
+      copy(fmtCopy(value(row, sel.c)), t("Copied cell"));
       return;
     }
     // Ctrl+Alt+N (DataGrip) sets NULL.
@@ -311,21 +313,21 @@ export function ResultGrid(p: Props) {
     else setSel({ r: vr, c });
     const editableCell = canEdit(row, c);
     const rowsSel = targetRows(row);
-    const plural = rowsSel.length > 1 ? `${rowsSel.length} rows` : "row";
+    const n = rowsSel.length;
     const extra = p.menuExtra?.(row, c) ?? [];
     openMenu(e, [
       ...extra.map((x, i) => ({ ...x, icon: <Link2 size={13} />, hint: i === 0 && p.link?.(c) ? "Ctrl+B" : undefined })),
       "-",
-      { label: editableCell ? "Open in editor" : "View value", hint: "Shift+Enter", icon: <Braces size={13} />, run: () => setValueEd({ row, col: c }) },
-      editableCell && { label: "Edit cell", hint: "Enter", icon: <Pencil size={13} />, run: () => beginEdit(vr, c) },
-      editableCell && { label: "Set NULL", hint: "Ctrl+Alt+N", icon: <CircleSlash size={13} />, run: () => p.onEdit!(row, c, null) },
+      { label: editableCell ? t("Open in editor") : t("View value"), hint: "Shift+Enter", icon: <Braces size={13} />, run: () => setValueEd({ row, col: c }) },
+      editableCell && { label: t("Edit cell"), hint: "Enter", icon: <Pencil size={13} />, run: () => beginEdit(vr, c) },
+      editableCell && { label: t("Set NULL"), hint: "Ctrl+Alt+N", icon: <CircleSlash size={13} />, run: () => p.onEdit!(row, c, null) },
       "-",
-      { label: "Copy value", hint: "Ctrl+C", icon: <ClipboardCopy size={13} />, run: () => copy(fmtCopy(value(row, c)), "cell") },
-      { label: `Copy ${plural} (TSV)`, icon: <Rows3 size={13} />, run: () => copy(tsv(rowsSel), plural) },
-      { label: `Copy column name`, icon: <Columns3 size={13} />, run: () => copy(columns[c].name, "column name") },
+      { label: t("Copy value"), hint: "Ctrl+C", icon: <ClipboardCopy size={13} />, run: () => copy(fmtCopy(value(row, c)), t("Copied cell")) },
+      { label: tn(n, "Copy row (TSV)", "Copy {n} rows (TSV)"), icon: <Rows3 size={13} />, run: () => copy(tsv(rowsSel), tn(n, "Copied row", "Copied {n} rows")) },
+      { label: t("Copy column name"), icon: <Columns3 size={13} />, run: () => copy(columns[c].name, t("Copied column name")) },
       "-",
-      p.onAddRow && { label: "Add row", hint: "Alt+Insert", icon: <Plus size={13} />, run: () => p.onAddRow!() },
-      p.onDeleteRows && { label: `Delete ${plural}`, hint: "Delete", icon: <Trash2 size={13} />, danger: true, run: () => p.onDeleteRows!(rowsSel) },
+      p.onAddRow && { label: t("Add row"), hint: "Alt+Insert", icon: <Plus size={13} />, run: () => p.onAddRow!() },
+      p.onDeleteRows && { label: tn(n, "Delete row", "Delete {n} rows"), hint: "Delete", icon: <Trash2 size={13} />, danger: true, run: () => p.onDeleteRows!(rowsSel) },
     ]);
   };
 
@@ -334,36 +336,37 @@ export function ResultGrid(p: Props) {
       <div className="grid-toolbar">
         <div className="search small-search">
           <Search size={13} />
-          <input placeholder="Search in page" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <input placeholder={t("Search in page")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
-        <button className="btn btn-ghost" onClick={() => copy(asDelimited("\t"), `${view.length} rows (TSV)`)}>
+        <button className="btn btn-ghost" onClick={() => copy(asDelimited("\t"), tn(view.length, "Copied {n} row ({format})", "Copied {n} rows ({format})", { format: "TSV" }))}>
           <ClipboardCopy size={13} /> TSV
         </button>
-        <button className="btn btn-ghost" onClick={() => copy(asDelimited(","), `${view.length} rows (CSV)`)}>
+        <button className="btn btn-ghost" onClick={() => copy(asDelimited(","), tn(view.length, "Copied {n} row ({format})", "Copied {n} rows ({format})", { format: "CSV" }))}>
           <ClipboardCopy size={13} /> CSV
         </button>
         {!p.onEdit && (
           <button
             className="btn btn-ghost"
-            title="Save the result to a file"
+            title={t("Save the result to a file")}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               openMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} }, [
-                { label: "Save as CSV…", icon: <Rows3 size={13} />, run: () => exportResult(result, "csv") },
-                { label: "Save as JSON…", icon: <Braces size={13} />, run: () => exportResult(result, "json") },
+                { label: t("Save as {format}…", { format: "CSV" }), icon: <Rows3 size={13} />, run: () => exportResult(result, "csv") },
+                { label: t("Save as {format}…", { format: "JSON" }), icon: <Braces size={13} />, run: () => exportResult(result, "json") },
               ]);
             }}
           >
-            <ArrowDownToLine size={13} /> Save
+            <ArrowDownToLine size={13} /> {t("Save")}
           </button>
         )}
         <div className="grow" />
         {p.running && <LoaderCircle size={13} className="spin muted" />}
         {p.status ?? (
           <span className="muted small">
-            {view.length !== rows.length && `${view.length} of `}
-            {rows.length.toLocaleString()} row{rows.length === 1 ? "" : "s"}
-            {result.truncated && <span className="warn"> (truncated)</span>} · {fmtMs(result.elapsedMs)}
+            {view.length !== rows.length
+              ? tn(rows.length, "{shown} of {n} row", "{shown} of {n} rows", { shown: view.length })
+              : tn(rows.length, "{n} row", "{n} rows")}
+            {result.truncated && <span className="warn"> ({t("truncated")})</span>} · {fmtMs(result.elapsedMs)}
           </span>
         )}
       </div>
@@ -375,7 +378,7 @@ export function ResultGrid(p: Props) {
               <div key={i} className="gh" style={{ width: widths[i] }} onClick={() => toggleSort(i)} title={`${c.name} · ${c.typeName}`}>
                 {p.keyColumns?.has(i) && <KeyRound size={11} className="ic-key" />}
                 {p.link?.(i) && (
-                  <span className="fk-head" title={`References ${p.link(i)}`}>
+                  <span className="fk-head" title={t("References {target}", { target: p.link(i)! })}>
                     <Link2 size={11} />
                   </span>
                 )}
@@ -445,14 +448,14 @@ export function ResultGrid(p: Props) {
                           {kind && (
                             <button
                               className="now-btn"
-                              title="Now"
+                              title={t("Now")}
                               onMouseDown={(e) => {
                                 // Keep focus in the input so it doesn't blur-commit.
                                 e.preventDefault();
                                 setEditing({ ...editing, draft: nowFor(kind, col.typeName), touched: true });
                               }}
                             >
-                              now
+                              {t("now")}
                             </button>
                           )}
                         </div>
@@ -476,7 +479,7 @@ export function ResultGrid(p: Props) {
                         {v !== null && !isDef && p.onFollow && p.link?.(ci) && (
                           <button
                             className="fk-go"
-                            title={`Go to ${p.link(ci)} (Ctrl+B)`}
+                            title={`${t("Go to {target}", { target: p.link(ci)! })} (Ctrl+B)`}
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();

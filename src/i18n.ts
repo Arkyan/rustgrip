@@ -1,0 +1,133 @@
+import { useSyncExternalStore } from "react";
+
+/** UI language. English text is the key: `t("New connection")` looks it up in the French
+ *  dictionary and falls back to the English when an entry is missing.
+ *  `{name}` placeholders are filled from `vars`, in both languages. */
+export type Lang = "en" | "fr";
+
+export const LANGS: { id: Lang; label: string }[] = [
+  { id: "en", label: "English" },
+  { id: "fr", label: "Français" },
+];
+
+const KEY = "rustgrip.lang";
+
+/** French entries, one file per area of the app (src/i18n/fr/*.ts), merged here. */
+const fr: Record<string, string> = Object.assign(
+  {},
+  ...Object.values(import.meta.glob<Record<string, string>>("./i18n/fr/*.ts", { eager: true, import: "default" })),
+);
+
+function initial(): Lang {
+  try {
+    const saved = localStorage.getItem(KEY);
+    if (saved === "en" || saved === "fr") return saved;
+  } catch {
+    /* no storage */
+  }
+  return typeof navigator !== "undefined" && navigator.language?.toLowerCase().startsWith("fr") ? "fr" : "en";
+}
+
+let lang: Lang = initial();
+const listeners = new Set<() => void>();
+
+export const getLang = () => lang;
+
+/** Number / date formatting locale for the current language. */
+export const locale = () => (lang === "fr" ? "fr-FR" : "en-US");
+
+export function setLang(next: Lang, persist = true) {
+  if (next === lang) return;
+  lang = next;
+  if (typeof document !== "undefined") document.documentElement.lang = next;
+  if (persist) {
+    try {
+      localStorage.setItem(KEY, next);
+    } catch {
+      /* keeps the choice for this session */
+    }
+  }
+  listeners.forEach((l) => l());
+}
+
+/** Re-renders the calling component (App: the whole tree) when the language changes. */
+export function useLang(): Lang {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+      };
+    },
+    () => lang,
+  );
+}
+
+type Vars = Record<string, string | number>;
+
+function fill(s: string, vars?: Vars) {
+  if (!vars) return s;
+  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? fmt(vars[k]) : m));
+}
+
+const fmt = (v: string | number) => (typeof v === "number" ? v.toLocaleString(locale()) : v);
+
+export function t(s: string, vars?: Vars): string {
+  return fill(lang === "fr" ? (fr[s] ?? s) : s, vars);
+}
+
+/** Singular / plural by the language's rule (French: 0 and 1 are singular).
+ *  `{n}` is the count: `tn(rows, "{n} row", "{n} rows")`. */
+export function tn(n: number, one: string, other: string, vars?: Vars): string {
+  const singular = lang === "fr" ? Math.abs(n) < 2 : n === 1;
+  return t(singular ? one : other, { n, ...vars });
+}
+
+// ---- backend messages -------------------------------------------------------
+
+/** Errors written by the Rust side, matched whole (with their variable parts) so
+ *  they can be shown in French too. Database errors are passed through unchanged. */
+const BACKEND: [RegExp, string][] = [
+  [/^Statement (\d+) failed: ([\s\S]*)\. Nothing was changed\.$/, "L'instruction $1 a échoué : $2. Rien n'a été modifié."],
+  [
+    /^Statement (\d+) of (\d+) failed: ([\s\S]*)\. The (\d+) statement\(s\) before it were already applied \(MySQL can't roll back DDL\)\.$/,
+    "L'instruction $1 sur $2 a échoué : $3. Les $4 instruction(s) précédente(s) sont déjà appliquées (MySQL ne peut pas annuler du DDL).",
+  ],
+  [/^Row (.+?) failed: ([\s\S]*)\. Nothing was saved\.$/, "La ligne $1 a échoué : $2. Rien n'a été enregistré."],
+  [
+    /^A row (.+?) matched (\d+) rows instead of 1 \(row changed or deleted meanwhile\?\)\. Nothing was saved\.$/,
+    "La ligne $1 correspond à $2 lignes au lieu d'une (modifiée ou supprimée entre-temps ?). Rien n'a été enregistré.",
+  ],
+  [/^Lines (\d+)–(\d+): ([\s\S]*)\. Nothing was imported\.$/, "Lignes $1–$2 : $3. Rien n'a été importé."],
+  [
+    /^SSH host key for (.+?) has CHANGED \(expected (.+?), got (.+?)\)\. Refusing to connect: this could be a man-in-the-middle attack\.$/,
+    "La clé d'hôte SSH de $1 a CHANGÉ (attendue $2, reçue $3). Connexion refusée : il pourrait s'agir d'une attaque de l'homme du milieu.",
+  ],
+  [/^SSH authentication failed for (.+)$/, "Échec de l'authentification SSH pour $1"],
+  [/^CSV: ([\s\S]*)$/, "CSV : $1"],
+  [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
+];
+
+const BACKEND_EXACT: Record<string, string> = {
+  "Not connected": "Non connecté",
+  "Unknown connection": "Connexion inconnue",
+  "No SQLite file selected": "Aucun fichier SQLite choisi",
+  "Cannot target a row without a primary key": "Impossible de cibler une ligne sans clé primaire",
+  "Rustgrip only reads and writes files chosen in its file dialogs":
+    "Rustgrip ne lit et n'écrit que les fichiers choisis dans ses boîtes de dialogue",
+  "File is larger than 50 MB": "Le fichier dépasse 50 Mo",
+  "The file isn't UTF-8 text": "Le fichier n'est pas du texte UTF-8",
+  "Export path must be absolute": "Le chemin d'export doit être absolu",
+  "Map at least one CSV column to a table column": "Associez au moins une colonne du CSV à une colonne de la table",
+  "The delimiter must be a single character": "Le séparateur doit être un seul caractère",
+  "Folder name can't be empty": "Le nom du dossier ne peut pas être vide",
+  '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
+    "« Vérifier certificat + nom d'hôte » ne peut pas vérifier le nom d'hôte à travers un tunnel SSH (le serveur est joint en 127.0.0.1). Choisissez « vérifier le certificat » : le tunnel chiffre déjà le trafic jusqu'au serveur SSH.",
+};
+
+export function translateBackend(msg: string): string {
+  if (lang !== "fr") return msg;
+  if (msg in BACKEND_EXACT) return BACKEND_EXACT[msg];
+  for (const [re, out] of BACKEND) if (re.test(msg)) return msg.replace(re, out);
+  return msg;
+}

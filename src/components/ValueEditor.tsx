@@ -3,6 +3,7 @@ import { Braces, Check, CircleAlert, ClipboardCopy, Minimize2, X } from "lucide-
 import { monaco } from "../monaco";
 import type { Cell } from "../api";
 import { toast } from "./Toasts";
+import { t } from "../i18n";
 
 interface Props {
   column: string;
@@ -107,7 +108,7 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
       const parsed = JSON.parse(ed.getValue());
       ed.executeEdits("format", [{ range: ed.getModel()!.getFullModelRange(), text: JSON.stringify(parsed, null, indent ? 2 : 0) }]);
     } catch {
-      toast.error("Invalid JSON: fix it before formatting");
+      toast.error(t("Invalid JSON: fix it before formatting"));
     }
   };
 
@@ -128,18 +129,18 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
           {isJson && (
             <>
               <button className="btn btn-ghost" onClick={() => reformat(true)} disabled={readOnly}>
-                <Braces size={13} /> Format
+                <Braces size={13} /> {t("Format")}
               </button>
               <button className="btn btn-ghost" onClick={() => reformat(false)} disabled={readOnly}>
-                <Minimize2 size={13} /> Minify
+                <Minimize2 size={13} /> {t("Minify")}
               </button>
             </>
           )}
           <button
             className="btn btn-ghost"
-            onClick={() => navigator.clipboard.writeText(editor.current!.getValue()).then(() => toast.success("Copied"))}
+            onClick={() => navigator.clipboard.writeText(editor.current!.getValue()).then(() => toast.success(t("Copied")))}
           >
-            <ClipboardCopy size={13} /> Copy
+            <ClipboardCopy size={13} /> {t("Copy")}
           </button>
           <div className="grow" />
           {error ? (
@@ -149,16 +150,16 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
           ) : (
             isJson && (
               <span className="json-status ok">
-                <Check size={13} /> valid JSON
+                <Check size={13} /> {t("valid JSON")}
               </span>
             )
           )}
           <button className="btn btn-ghost" onClick={onClose}>
-            {readOnly ? "Close" : "Cancel"}
+            {readOnly ? t("Close") : t("Cancel")}
           </button>
           {!readOnly && (
             <button className="btn btn-primary" onClick={() => apply.current()} disabled={!!error} title="Ctrl+Enter">
-              Apply
+              {t("Apply")}
             </button>
           )}
         </div>

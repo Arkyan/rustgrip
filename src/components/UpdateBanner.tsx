@@ -5,6 +5,7 @@ import { ArrowUpCircle, LoaderCircle, X } from "lucide-react";
 import { commands } from "../history";
 import { errorMessage } from "../api";
 import { toast } from "./Toasts";
+import { t } from "../i18n";
 
 const EVERY = 6 * 60 * 60 * 1000;
 
@@ -20,10 +21,10 @@ export function UpdateBanner() {
       if (u) {
         setUpdate(u);
         setDismissed(false);
-      } else if (manual) toast.success("Rustgrip is up to date");
+      } else if (manual) toast.success(t("Rustgrip is up to date"));
     } catch (e) {
       // Offline, rate-limited or no release yet: only worth mentioning when asked.
-      if (manual) toast.error(`Update check failed: ${errorMessage(e)}`);
+      if (manual) toast.error(t("Update check failed: {error}", { error: errorMessage(e) }));
     }
   }, []);
 
@@ -55,7 +56,7 @@ export function UpdateBanner() {
       await relaunch();
     } catch (e) {
       setProgress(null);
-      toast.error(`Update failed: ${errorMessage(e)}`);
+      toast.error(t("Update failed: {error}", { error: errorMessage(e) }));
     }
   };
 
@@ -64,15 +65,15 @@ export function UpdateBanner() {
     <div className="update-banner">
       <ArrowUpCircle size={18} className="accent" />
       <div className="update-text">
-        <b>Rustgrip {update.version}</b> is available
+        <b>Rustgrip {update.version}</b> {t("is available")}
         {update.body && <div className="update-notes">{update.body.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.replace(/^[*-]\s*/, "")}</div>}
       </div>
       {progress === null ? (
         <>
           <button className="btn btn-primary" onClick={install}>
-            Install & restart
+            {t("Install & restart")}
           </button>
-          <button className="icon-btn" title="Later" onClick={() => setDismissed(true)}>
+          <button className="icon-btn" title={t("Later")} onClick={() => setDismissed(true)}>
             <X size={14} />
           </button>
         </>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { TriangleAlert, X } from "lucide-react";
+import { t } from "../i18n";
 
 /** Promise-based confirm / prompt dialogs in the app's style (instead of window.confirm). */
 type Request =
@@ -11,14 +12,14 @@ let push: ((r: Request) => void) | null = null;
 export function confirmDialog(opts: { title: string; message: React.ReactNode; confirmLabel?: string; danger?: boolean; requireText?: string }) {
   return new Promise<boolean>((resolve) => {
     if (!push) return resolve(false);
-    push({ kind: "confirm", confirmLabel: opts.confirmLabel ?? "OK", danger: opts.danger ?? false, ...opts, resolve });
+    push({ kind: "confirm", confirmLabel: opts.confirmLabel ?? t("OK"), danger: opts.danger ?? false, ...opts, resolve });
   });
 }
 
 export function promptDialog(opts: { title: string; label: string; initial?: string; confirmLabel?: string }) {
   return new Promise<string | null>((resolve) => {
     if (!push) return resolve(null);
-    push({ kind: "prompt", initial: opts.initial ?? "", confirmLabel: opts.confirmLabel ?? "OK", ...opts, resolve });
+    push({ kind: "prompt", initial: opts.initial ?? "", confirmLabel: opts.confirmLabel ?? t("OK"), ...opts, resolve });
   });
 }
 
@@ -44,6 +45,7 @@ export function DialogHost() {
     else req.resolve(ok && text.trim() ? text.trim() : null);
   };
   const blocked = req.kind === "confirm" ? !!req.requireText && text !== req.requireText : !text.trim();
+  const [typeBefore, typeAfter] = t("Type {text} to confirm").split("{text}");
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close(false)}>
@@ -68,7 +70,9 @@ export function DialogHost() {
               <div className="dialog-message">{req.message}</div>
               {req.requireText && (
                 <label className="dialog-label">
-                  Type <b className="mono">{req.requireText}</b> to confirm
+                  {typeBefore}
+                  <b className="mono">{req.requireText}</b>
+                  {typeAfter}
                   <input className="text-input wide-input" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
                 </label>
               )}
@@ -89,7 +93,7 @@ export function DialogHost() {
         <div className="modal-foot">
           <div className="grow" />
           <button className="btn btn-ghost" onClick={() => close(false)}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button
             className={`btn ${req.kind === "confirm" && req.danger ? "btn-danger" : "btn-primary"}`}

@@ -1,4 +1,5 @@
 import { quoteIdent, sqlString, type DbKind, type ForeignKey } from "./api";
+import { t } from "./i18n";
 
 /** Visual query editor model: tables on a canvas, joins between their columns,
  *  a grid of output columns and a list of conditions. Turned into SQL by `buildSql`. */
@@ -259,7 +260,7 @@ function fromClause(kind: DbKind, q: QbQuery, warnings: string[]): { sql: string
     if (placed.has(start.alias)) continue;
     if (lines.length) {
       lines.push(`CROSS JOIN ${tableSql(start)}`);
-      warnings.push(`${start.alias} isn't joined to the other tables: every row is combined with every row (CROSS JOIN).`);
+      warnings.push(t("{alias} isn't joined to the other tables: every row is combined with every row (CROSS JOIN).", { alias: start.alias }));
     } else lines.push(`FROM ${tableSql(start)}`);
     placed.add(start.alias);
     const queue = [start.alias];
@@ -299,7 +300,7 @@ const flip = (t: JoinType): JoinType => (t === "LEFT" ? "RIGHT" : t === "RIGHT" 
 
 export function buildSql(kind: DbKind, q: QbQuery): BuiltSql {
   const warnings: string[] = [];
-  if (!q.tables.length) return { sql: "", warnings: ["Add a table to start."] };
+  if (!q.tables.length) return { sql: "", warnings: [t("Add a table to start.")] };
 
   const shown = q.columns.filter((c) => c.show && (c.ref || c.expr?.trim()));
   const select = shown.map((c) => {
@@ -322,7 +323,7 @@ export function buildSql(kind: DbKind, q: QbQuery): BuiltSql {
 
   // Every non-aggregated output column is grouped as soon as something is aggregated.
   const groupBy = anyAggregate ? shown.filter((c) => !c.aggregate).map((c) => columnExpr(kind, c)) : [];
-  if (groupBy.some((g) => g.endsWith(".*"))) warnings.push("All columns (*) can't be grouped: pick the columns to group by.");
+  if (groupBy.some((g) => g.endsWith(".*"))) warnings.push(t("All columns (*) can't be grouped: pick the columns to group by."));
 
   const order = q.columns
     .filter((c) => c.sort && (c.ref || c.expr?.trim()))
@@ -333,7 +334,7 @@ export function buildSql(kind: DbKind, q: QbQuery): BuiltSql {
     });
 
   if (kind === "mysql" || kind === "mariadb") {
-    if (q.joins.some((j) => j.type === "FULL")) warnings.push("MySQL / MariaDB don't support FULL JOIN.");
+    if (q.joins.some((j) => j.type === "FULL")) warnings.push(t("MySQL / MariaDB don't support FULL JOIN."));
   }
 
   let sql = `SELECT ${q.distinct ? "DISTINCT " : ""}${select.length ? select.join(",\n       ") : "*"}\n${from}`;

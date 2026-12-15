@@ -51,7 +51,13 @@ const fkLogsUsers = {
 
 let cancelSlow: (() => void) | null = null;
 
-const connection = { id: "demo", name: "Demo SQLite", kind: "sqlite", host: "", port: 0, user: "", filePath: "demo.db", color: "#F97316" };
+const connection = { id: "demo", name: "Demo SQLite", kind: "sqlite", host: "", port: 0, user: "", filePath: "demo.db", color: "#F97316", folder: "Shop" as string | null };
+let connections: (typeof connection)[] = [
+  connection,
+  { ...connection, id: "demo-admin", name: "Demo SQLite (admin)", color: "#EF4444" },
+  { ...connection, id: "scratch", name: "Scratch", color: "#22C55E", folder: null },
+];
+let folders = ["Shop", "Empty project"];
 
 /** Understands the `"col" = value` filters produced by relation navigation. */
 function applyFilter(t: { columns: Col[]; rows: Row[] }, filter: string | null): Row[] {
@@ -62,7 +68,38 @@ function applyFilter(t: { columns: Col[]; rows: Row[] }, filter: string | null):
 }
 
 const handlers: Record<string, (a: any) => unknown> = {
-  list_connections: () => [connection],
+  list_connections: () => connections,
+  save_connection: ({ config }) => {
+    const c = { ...config, id: config.id || `c${connections.length}`, folder: config.folder?.trim() || null };
+    const i = connections.findIndex((x) => x.id === c.id);
+    if (i >= 0) connections[i] = c;
+    else connections.push(c);
+    if (c.folder && !folders.includes(c.folder)) folders.push(c.folder);
+    return c;
+  },
+  delete_connection: ({ id }) => {
+    connections = connections.filter((c) => c.id !== id);
+  },
+  list_folders: () => folders,
+  add_folder: ({ name }) => {
+    if (!folders.includes(name.trim())) folders.push(name.trim());
+    return name.trim();
+  },
+  rename_folder: ({ from, to }) => {
+    folders = [...new Set(folders.map((f) => (f === from ? to : f)))];
+    connections.forEach((c) => c.folder === from && (c.folder = to));
+    return to;
+  },
+  delete_folder: ({ name }) => {
+    folders = folders.filter((f) => f !== name);
+    connections.forEach((c) => c.folder === name && (c.folder = null));
+  },
+  move_connection: ({ id, folder }) => {
+    const c = connections.find((x) => x.id === id)!;
+    c.folder = folder;
+    if (folder && !folders.includes(folder)) folders.push(folder);
+    return c;
+  },
   connect: () => ({ version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null }),
   list_namespaces: () => ["main"],
   list_tables: () => Object.keys(tables).map((name) => ({ name, kind: "table" })),

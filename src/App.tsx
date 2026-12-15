@@ -14,6 +14,8 @@ import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
 import type { QbQuery } from "./queryBuilder";
+import { t, useLang } from "./i18n";
+import { confirmDialog } from "./components/Dialogs";
 
 export interface ConsoleTab {
   id: string;
@@ -62,17 +64,21 @@ let counter = 0;
 const newId = () => `c${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 export default function App() {
+  // The whole tree re-renders in the new language (no memoized components).
+  useLang();
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
   const [conn, setConn] = useState<Record<string, ConnState>>({});
   const [tabs, setTabs] = useState<ConsoleTab[]>(() => loadConsoles().tabs);
   const [active, setActive] = useState<string | null>(() => loadConsoles().active);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
-  const [dialog, setDialog] = useState<{ editing: ConnectionConfig | null } | null>(null);
+  const [dialog, setDialog] = useState<{ editing: ConnectionConfig | null; preset?: Partial<ConnectionConfig> } | null>(null);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
 
   useEffect(() => {
     api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)));
+    api.listFolders().then(setFolders, (e) => toast.error(errorMessage(e)));
   }, []);
 
   // Persist consoles (debounced) so SQL survives restarts, like DataGrip scratch consoles.
@@ -164,7 +170,7 @@ export default function App() {
   const openDiagram = useCallback((connId: string, namespace: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "diagram" && t.connId === connId && t.namespace === namespace);
     if (existing) return setActive(existing.id);
-    const tab: ConsoleTab = { id: newId(), kind: "diagram", connId, namespace, title: `ER · ${namespace}`, sql: "" };
+    const tab: ConsoleTab = { id: newId(), kind: "diagram", connId, namespace, title: `${t("ER")} · ${namespace}`, sql: "" };
     setTabs((t) => [...t, tab]);
     setActive(tab.id);
   }, []);
@@ -173,7 +179,7 @@ export default function App() {
     (connId: string, namespace: string | null) => {
       const ns = namespace ?? connections.find((c) => c.id === connId)?.database ?? conn[connId]?.info?.namespaces[0] ?? "";
       const n = tabsRef.current.filter((t) => t.kind === "builder" && t.connId === connId && t.namespace === ns).length;
-      const tab: ConsoleTab = { id: newId(), kind: "builder", connId, namespace: ns, title: `Query · ${ns}${n ? ` (${n + 1})` : ""}`, sql: "" };
+      const tab: ConsoleTab = { id: newId(), kind: "builder", connId, namespace: ns, title: `${t("Query")} · ${ns}${n ? ` (${n + 1})` : ""}`, sql: "" };
       setTabs((t) => [...t, tab]);
       setActive(tab.id);
       if (conn[connId]?.status !== "connected") connect(connId);
@@ -239,18 +245,26 @@ export default function App() {
     try {
       await api.cancelQuery(tab.connId);
     } catch (e) {
-      toast.error(`Couldn't cancel: ${errorMessage(e)}`);
+      toast.error(t("Couldn't cancel: {error}", { error: errorMessage(e) }));
     }
   }, []);
 
   const saved = async (c: ConnectionConfig) => {
     setConnections((list) => (list.some((x) => x.id === c.id) ? list.map((x) => (x.id === c.id ? c : x)) : [...list, c]));
     setDialog(null);
+    if (c.folder && !folders.includes(c.folder)) setFolders((f) => [...f, c.folder!]);
     if (conn[c.id]?.status === "connected") await disconnect(c.id);
   };
 
   const remove = async (c: ConnectionConfig) => {
-    if (!confirm(`Delete connection "${c.name}"?`)) return;
+    const ok = await confirmDialog({
+      title: t("Delete connection"),
+      message: t("Delete the connection “{name}” and its stored passwords? The database itself isn't touched.", { name: c.name }),
+      confirmLabel: t("Delete"),
+      danger: true,
+    });
+    if (!ok) return;
+    if (conn[c.id]?.status === "connected") await disconnect(c.id);
     try {
       await api.deleteConnection(c.id);
       setConnections((list) => list.filter((x) => x.id !== c.id));
@@ -300,10 +314,14 @@ export default function App() {
     <div className="app">
       <Sidebar
         connections={connections}
+        folders={folders}
         conn={conn}
         onConnect={connect}
         onDisconnect={disconnect}
-        onNew={() => setDialog({ editing: null })}
+        onNew={(preset) => setDialog({ editing: null, preset })}
+        onFoldersChanged={setFolders}
+        onConnectionChanged={(c) => setConnections((list) => list.map((x) => (x.id === c.id ? c : x)))}
+        onReloadConnections={() => api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)))}
         onEdit={(c) => setDialog({ editing: c })}
         onDelete={remove}
         onOpenConsole={openConsole}
@@ -336,7 +354,9 @@ export default function App() {
         onConnect={connect}
         onOpenTable={openTable}
       />
-      {dialog && <ConnectionDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={saved} />}
+      {dialog && (
+        <ConnectionDialog editing={dialog.editing} preset={dialog.preset} folders={folders} onClose={() => setDialog(null)} onSaved={saved} />
+      )}
       {paletteOpen && (
         <CommandPalette
           connections={connections}

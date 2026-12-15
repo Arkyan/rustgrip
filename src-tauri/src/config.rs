@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 const KEYRING_SERVICE: &str = "rustgrip";
 
@@ -76,6 +76,9 @@ pub struct ConnectionConfig {
     /// CA certificate (PEM) to check the server against, instead of the system roots.
     #[serde(default)]
     pub ssl_ca: Option<String>,
+    /// Folder (project) the connection is filed under in the tree; `None` = top level.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// How hard to insist on TLS. `Prefer` (the default, as in libpq and the MySQL client)
@@ -107,6 +110,9 @@ struct StoreFile {
     /// "host:port" -> SHA256 fingerprint, trust-on-first-use.
     #[serde(default)]
     known_hosts: HashMap<String, String>,
+    /// Connection folders, in display order. Kept here so empty folders survive.
+    #[serde(default)]
+    folders: Vec<String>,
 }
 
 pub struct Store {
@@ -145,6 +151,12 @@ impl Store {
         if cfg.id.is_empty() {
             cfg.id = uuid::Uuid::new_v4().to_string();
         }
+        cfg.folder = clean_folder(cfg.folder.as_deref());
+        if let Some(f) = &cfg.folder
+            && !self.data.folders.contains(f)
+        {
+            self.data.folders.push(f.clone());
+        }
         save_secrets(&cfg.id, secrets)?;
         match self.data.connections.iter_mut().find(|c| c.id == cfg.id) {
             Some(existing) => *existing = cfg.clone(),
@@ -164,6 +176,71 @@ impl Store {
         self.flush()
     }
 
+    pub fn folders(&self) -> Vec<String> {
+        self.data.folders.clone()
+    }
+
+    pub fn add_folder(&mut self, name: &str) -> Result<String> {
+        let name = clean_folder(Some(name)).ok_or_else(|| Error::msg("Folder name can't be empty"))?;
+        if !self.data.folders.contains(&name) {
+            self.data.folders.push(name.clone());
+            self.flush()?;
+        }
+        Ok(name)
+    }
+
+    /// Renames a folder and moves its connections along. Renaming onto an existing
+    /// folder merges the two.
+    pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<String> {
+        let to = clean_folder(Some(to)).ok_or_else(|| Error::msg("Folder name can't be empty"))?;
+        if to == from {
+            return Ok(to);
+        }
+        let exists = self.data.folders.contains(&to);
+        for f in &mut self.data.folders {
+            if f == from {
+                *f = to.clone();
+            }
+        }
+        if exists {
+            let mut seen = std::collections::HashSet::new();
+            self.data.folders.retain(|f| seen.insert(f.clone()));
+        }
+        for c in &mut self.data.connections {
+            if c.folder.as_deref() == Some(from) {
+                c.folder = Some(to.clone());
+            }
+        }
+        self.flush()?;
+        Ok(to)
+    }
+
+    /// Deletes a folder; its connections go back to the top level (they aren't deleted).
+    pub fn delete_folder(&mut self, name: &str) -> Result<()> {
+        self.data.folders.retain(|f| f != name);
+        for c in &mut self.data.connections {
+            if c.folder.as_deref() == Some(name) {
+                c.folder = None;
+            }
+        }
+        self.flush()
+    }
+
+    pub fn move_connection(&mut self, id: &str, folder: Option<&str>) -> Result<ConnectionConfig> {
+        let folder = clean_folder(folder);
+        if let Some(f) = &folder
+            && !self.data.folders.contains(f)
+        {
+            self.data.folders.push(f.clone());
+        }
+        let c =
+            self.data.connections.iter_mut().find(|c| c.id == id).ok_or_else(|| Error::msg("Unknown connection"))?;
+        c.folder = folder;
+        let out = c.clone();
+        self.flush()?;
+        Ok(out)
+    }
+
     pub fn known_host(&self, host_port: &str) -> Option<String> {
         self.data.known_hosts.get(host_port).cloned()
     }
@@ -172,6 +249,10 @@ impl Store {
         self.data.known_hosts.insert(host_port, fingerprint);
         self.flush()
     }
+}
+
+fn clean_folder(name: Option<&str>) -> Option<String> {
+    name.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty())
 }
 
 fn save_secrets(id: &str, secrets: &Secrets) -> Result<()> {
@@ -213,6 +294,7 @@ mod tests {
             docker_container: None,
             ssl_mode: Default::default(),
             ssl_ca: None,
+            folder: None,
         }
     }
 
@@ -241,6 +323,39 @@ mod tests {
 
         let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
         assert!(!raw.to_lowercase().contains("password"), "no secrets in the file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn connection_folders() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-folders-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.clone()).unwrap();
+        let none = Secrets::default();
+
+        // Saving a connection into a folder creates the folder; names are tidied.
+        let mut api = cfg("api (app user)");
+        api.folder = Some("  Shop   project ".into());
+        let api = store.upsert(api, &none).unwrap();
+        assert_eq!(api.folder.as_deref(), Some("Shop project"));
+        let admin = store.upsert(cfg("admin (root)"), &none).unwrap();
+        store.move_connection(&admin.id, Some("Shop project")).unwrap();
+        assert_eq!(store.add_folder("Empty one").unwrap(), "Empty one");
+        assert!(store.add_folder("   ").is_err());
+        assert_eq!(store.folders(), ["Shop project", "Empty one"]);
+
+        // Rename moves the connections along; renaming onto another folder merges them.
+        store.rename_folder("Shop project", "Shop").unwrap();
+        assert!(store.list().iter().all(|c| c.folder.as_deref() == Some("Shop")));
+        store.rename_folder("Empty one", "Shop").unwrap();
+        assert_eq!(store.folders(), ["Shop"]);
+
+        // Deleting a folder keeps its connections, at the top level. Empty folders persist.
+        store.add_folder("Later").unwrap();
+        store.delete_folder("Shop").unwrap();
+        let store = Store::load(dir.clone()).unwrap();
+        assert_eq!(store.folders(), ["Later"]);
+        assert_eq!(store.list().len(), 2);
+        assert!(store.list().iter().all(|c| c.folder.is_none()));
         let _ = std::fs::remove_dir_all(dir);
     }
 

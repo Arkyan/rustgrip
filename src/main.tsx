@@ -2,6 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles.css";
+import { getLang } from "./i18n";
+
+document.documentElement.lang = getLang();
 
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
   await import("./dev/tauriMock");

@@ -2533,3 +2533,41 @@ kbd {
   font-size: 12.5px;
   pointer-events: none;
 }
+
+/* ---------- connection folders ---------- */
+.row-folder {
+  height: 28px;
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.ic-folder {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.row-conn.dragging {
+  opacity: 0.45;
+}
+.row.drop-over,
+.tree.drop-over {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+.tree.drop-over {
+  outline-offset: -4px;
+}
+.drag-ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  white-space: nowrap;
+}

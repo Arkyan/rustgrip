@@ -1,4 +1,5 @@
 import { quoteIdent, type ColumnInfo, type DbKind, type ForeignKey, type IndexInfo } from "./api";
+import { t } from "./i18n";
 
 /** One line of the structure editor. `orig` is absent for a new column.
  *  `default` is always a SQL expression ('text', 0, CURRENT_TIMESTAMP...), "" = none. */
@@ -123,7 +124,7 @@ export function generateDdl(
   indexes: IndexDraft[] = [],
 ): DdlPlan {
   const qualify = (n: string, tb: string) => (n ? `${quoteIdent(kind, n)}.${quoteIdent(kind, tb)}` : quoteIdent(kind, tb));
-  const t = qualify(ns, table);
+  const tbl = qualify(ns, table);
   const q = (n: string) => quoteIdent(kind, n);
   const list = (cols: string[]) => cols.map(q).join(", ");
   const out: string[] = [];
@@ -141,35 +142,35 @@ export function generateDdl(
   // 1. Drop relations and indexes first: they may depend on columns dropped below.
   for (const f of fks) {
     if (!f.orig || !f.dropped) continue;
-    if (sqlite) problems.push(`SQLite can't drop the relation ${f.orig.columns.join(", ")} → ${f.orig.refTable} without rebuilding the table.`);
-    else out.push(isMy(kind) ? `ALTER TABLE ${t} DROP FOREIGN KEY ${q(f.orig.name)}` : `ALTER TABLE ${t} DROP CONSTRAINT ${q(f.orig.name)}`);
+    if (sqlite) problems.push(t("SQLite can't drop the relation {columns} → {table} without rebuilding the table.", { columns: f.orig.columns.join(", "), table: f.orig.refTable }));
+    else out.push(isMy(kind) ? `ALTER TABLE ${tbl} DROP FOREIGN KEY ${q(f.orig.name)}` : `ALTER TABLE ${tbl} DROP CONSTRAINT ${q(f.orig.name)}`);
   }
   for (const ix of indexes) {
     if (!ix.orig || !ix.dropped) continue;
-    if (ix.orig.primary) problems.push(`The primary key index can't be dropped from here.`);
-    else if (ix.orig.name.startsWith("sqlite_autoindex")) problems.push(`${ix.orig.name} belongs to a UNIQUE constraint; SQLite can't drop it without rebuilding the table.`);
-    else if (isMy(kind)) out.push(`DROP INDEX ${q(ix.orig.name)} ON ${t}`);
+    if (ix.orig.primary) problems.push(t("The primary key index can't be dropped from here."));
+    else if (ix.orig.name.startsWith("sqlite_autoindex")) problems.push(t("{name} belongs to a UNIQUE constraint; SQLite can't drop it without rebuilding the table.", { name: ix.orig.name }));
+    else if (isMy(kind)) out.push(`DROP INDEX ${q(ix.orig.name)} ON ${tbl}`);
     else out.push(`DROP INDEX ${qualify(ns, ix.orig.name)}`);
   }
 
   // 2. Columns.
-  for (const d of drafts) if (d.orig && d.dropped) out.push(`ALTER TABLE ${t} DROP COLUMN ${q(d.orig.name)}`);
+  for (const d of drafts) if (d.orig && d.dropped) out.push(`ALTER TABLE ${tbl} DROP COLUMN ${q(d.orig.name)}`);
 
   for (const d of drafts) {
     const o = d.orig;
     if (!o || d.dropped) continue;
-    if (d.name !== o.name) out.push(`ALTER TABLE ${t} RENAME COLUMN ${q(o.name)} TO ${q(d.name)}`);
+    if (d.name !== o.name) out.push(`ALTER TABLE ${tbl} RENAME COLUMN ${q(o.name)} TO ${q(d.name)}`);
     if (!canAlterColumn(kind)) continue;
     const typeChanged = d.type.trim() !== o.dataType;
     const nullChanged = d.nullable !== o.nullable;
     const defChanged = d.default.trim() !== initialDefault(kind, o).trim();
     if (isMy(kind)) {
-      if (typeChanged || nullChanged || defChanged) out.push(`ALTER TABLE ${t} MODIFY COLUMN ${columnDef(kind, d)}`);
+      if (typeChanged || nullChanged || defChanged) out.push(`ALTER TABLE ${tbl} MODIFY COLUMN ${columnDef(kind, d)}`);
     } else {
       const c = q(d.name);
-      if (typeChanged) out.push(`ALTER TABLE ${t} ALTER COLUMN ${c} TYPE ${d.type.trim()} USING ${c}::${d.type.trim()}`);
-      if (nullChanged) out.push(`ALTER TABLE ${t} ALTER COLUMN ${c} ${d.nullable ? "DROP" : "SET"} NOT NULL`);
-      if (defChanged) out.push(d.default.trim() ? `ALTER TABLE ${t} ALTER COLUMN ${c} SET DEFAULT ${d.default.trim()}` : `ALTER TABLE ${t} ALTER COLUMN ${c} DROP DEFAULT`);
+      if (typeChanged) out.push(`ALTER TABLE ${tbl} ALTER COLUMN ${c} TYPE ${d.type.trim()} USING ${c}::${d.type.trim()}`);
+      if (nullChanged) out.push(`ALTER TABLE ${tbl} ALTER COLUMN ${c} ${d.nullable ? "DROP" : "SET"} NOT NULL`);
+      if (defChanged) out.push(d.default.trim() ? `ALTER TABLE ${tbl} ALTER COLUMN ${c} SET DEFAULT ${d.default.trim()}` : `ALTER TABLE ${tbl} ALTER COLUMN ${c} DROP DEFAULT`);
     }
   }
 
@@ -180,31 +181,31 @@ export function generateDdl(
     if (f.orig || f.dropped) continue;
     if (sqlite) {
       if (f.columns.length === 1 && newCols.has(f.columns[0])) inline.set(f.columns[0], f);
-      else problems.push(`SQLite can't add a relation to the existing column ${f.columns.join(", ")}: create it on a new column instead.`);
+      else problems.push(t("SQLite can't add a relation to the existing column {columns}: create it on a new column instead.", { columns: f.columns.join(", ") }));
     }
-    if (isMy(kind) && (f.onDelete === "SET DEFAULT" || f.onUpdate === "SET DEFAULT")) problems.push(`MySQL / MariaDB (InnoDB) don't support SET DEFAULT on relations.`);
+    if (isMy(kind) && (f.onDelete === "SET DEFAULT" || f.onUpdate === "SET DEFAULT")) problems.push(t("MySQL / MariaDB (InnoDB) don't support SET DEFAULT on relations."));
     const setNullOn = drafts.find((d) => f.columns.includes(d.name) && !d.nullable);
-    if (setNullOn && (f.onDelete === "SET NULL" || f.onUpdate === "SET NULL")) problems.push(`ON ... SET NULL needs "${setNullOn.name}" to accept NULL (uncheck Not null).`);
+    if (setNullOn && (f.onDelete === "SET NULL" || f.onUpdate === "SET NULL")) problems.push(t('ON ... SET NULL needs "{name}" to accept NULL (uncheck Not null).', { name: setNullOn.name }));
   }
 
   for (const d of drafts) {
     if (d.orig || d.dropped || !d.name.trim()) continue;
     const fk = inline.get(d.name);
-    out.push(`ALTER TABLE ${t} ADD COLUMN ${columnDef(kind, d)}${fk ? " " + refClause(fk) : ""}`);
+    out.push(`ALTER TABLE ${tbl} ADD COLUMN ${columnDef(kind, d)}${fk ? " " + refClause(fk) : ""}`);
   }
 
   // 3. New indexes, then new relations (they may use the new columns).
   for (const ix of indexes) {
     if (ix.orig || ix.dropped || !ix.columns.length) continue;
     const name = ix.name.trim() || defaultIndexName(table, ix.columns, ix.unique);
-    const on = sqlite ? `${qualify(ns, name)} ON ${q(table)}` : `${q(name)} ON ${t}`;
+    const on = sqlite ? `${qualify(ns, name)} ON ${q(table)}` : `${q(name)} ON ${tbl}`;
     out.push(`CREATE ${ix.unique ? "UNIQUE " : ""}INDEX ${on} (${list(ix.columns)})`);
   }
   if (!sqlite) {
     for (const f of fks) {
       if (f.orig || f.dropped) continue;
       const name = f.name.trim() || defaultFkName(table, f.columns);
-      out.push(`ALTER TABLE ${t} ADD CONSTRAINT ${q(name)} FOREIGN KEY (${list(f.columns)}) ${refClause(f)}`);
+      out.push(`ALTER TABLE ${tbl} ADD CONSTRAINT ${q(name)} FOREIGN KEY (${list(f.columns)}) ${refClause(f)}`);
     }
   }
 
@@ -244,18 +245,18 @@ export function createTableDdl(kind: DbKind, ns: string, table: string, cols: Ne
   const q = (n: string) => quoteIdent(kind, n);
   const problems: string[] = [];
   const live = cols.filter((c) => c.name.trim());
-  if (!table.trim()) problems.push("Give the table a name.");
-  if (!live.length) problems.push("Add at least one column.");
+  if (!table.trim()) problems.push(t("Give the table a name."));
+  if (!live.length) problems.push(t("Add at least one column."));
   const names = live.map((c) => c.name.trim());
   const dupe = names.find((n, i) => names.indexOf(n) !== i);
-  if (dupe) problems.push(`Column "${dupe}" appears twice.`);
+  if (dupe) problems.push(t('Column "{name}" appears twice.', { name: dupe }));
   const pk = live.filter((c) => c.primaryKey);
   const auto = live.filter((c) => c.autoIncrement);
-  if (auto.length > 1) problems.push("Only one column can auto-increment.");
-  if (auto.length && !auto[0].primaryKey) problems.push(`The auto-increment column "${auto[0].name}" must be the primary key.`);
+  if (auto.length > 1) problems.push(t("Only one column can auto-increment."));
+  if (auto.length && !auto[0].primaryKey) problems.push(t('The auto-increment column "{name}" must be the primary key.', { name: auto[0].name }));
   // SQLite only auto-increments a lone INTEGER PRIMARY KEY.
   const sqliteAuto = kind === "sqlite" && auto.length === 1 && pk.length === 1;
-  if (kind === "sqlite" && auto.length && pk.length > 1) problems.push("SQLite can't auto-increment a composite primary key.");
+  if (kind === "sqlite" && auto.length && pk.length > 1) problems.push(t("SQLite can't auto-increment a composite primary key."));
 
   const defs = live.map((c) => {
     if (sqliteAuto && c.autoIncrement) return `  ${q(c.name.trim())} INTEGER PRIMARY KEY AUTOINCREMENT`;

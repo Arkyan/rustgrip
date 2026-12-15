@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { translateBackend } from "./i18n";
 
 export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
 
@@ -27,6 +28,8 @@ export interface ConnectionConfig {
   sslMode?: SslMode;
   /** CA certificate (PEM) to verify the server with, instead of the system roots. */
   sslCa?: string | null;
+  /** Folder (project) the connection is filed under; null = top level. */
+  folder?: string | null;
 }
 
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
@@ -190,6 +193,11 @@ export const api = {
   saveConnection: (config: ConnectionConfig, secrets: Secrets) =>
     invoke<ConnectionConfig>("save_connection", { config, secrets }),
   deleteConnection: (id: string) => invoke<void>("delete_connection", { id }),
+  listFolders: () => invoke<string[]>("list_folders"),
+  addFolder: (name: string) => invoke<string>("add_folder", { name }),
+  renameFolder: (from: string, to: string) => invoke<string>("rename_folder", { from, to }),
+  deleteFolder: (name: string) => invoke<void>("delete_folder", { name }),
+  moveConnection: (id: string, folder: string | null) => invoke<ConnectionConfig>("move_connection", { id, folder }),
   testConnection: (config: ConnectionConfig, secrets: Secrets) =>
     invoke<string>("test_connection", { config, secrets }),
   connect: (id: string) => invoke<ConnectInfo>("connect", { id }),
@@ -251,5 +259,5 @@ export function sqlString(kind: DbKind, v: string): string {
 }
 
 export function errorMessage(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+  return translateBackend(typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 }

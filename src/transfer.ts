@@ -1,5 +1,6 @@
 import { api, errorMessage, type Cell, type FileFilter, type StatementResult } from "./api";
 import { toast } from "./components/Toasts";
+import { t, tn } from "./i18n";
 
 export type ExportFormat = "csv" | "json" | "sql";
 
@@ -19,30 +20,31 @@ async function pickSave(defaultName: string, filter: FileFilter): Promise<string
   }
 }
 
-const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
-
 /** Whole table (with the current WHERE filter) to a file, streamed by the backend. */
 export async function exportTable(connId: string, namespace: string, table: string, format: ExportFormat, filter?: string | null) {
   const path = await pickSave(`${table}.${format}`, FILTERS[format]);
   if (!path) return;
-  toast.info(`Exporting ${table}…`);
+  toast.info(t("Exporting {table}…", { table }));
   try {
     const n = await api.exportTable(connId, { namespace, table, filter: filter || null, format, path });
-    toast.success(`Exported ${plural(n, "row")} to ${path.split(/[\\/]/).pop()}`);
+    toast.success(tn(n, "Exported {n} row to {file}", "Exported {n} rows to {file}", { file: path.split(/[\\/]/).pop() ?? path }));
   } catch (e) {
-    toast.error(`Export failed: ${errorMessage(e)}`);
+    toast.error(t("Export failed: {error}", { error: errorMessage(e) }));
   }
 }
 
 export async function dumpSchema(connId: string, namespace: string, includeData: boolean) {
   const path = await pickSave(`${namespace}-${new Date().toISOString().slice(0, 10)}.sql`, FILTERS.sql);
   if (!path) return;
-  toast.info(`Dumping ${namespace}…`);
+  toast.info(t("Dumping {namespace}…", { namespace }));
   try {
     const n = await api.dumpSchema(connId, namespace, path, includeData);
-    toast.success(`Dump written: ${includeData ? plural(n, "row") : "structure only"} → ${path.split(/[\\/]/).pop()}`);
+    const file = path.split(/[\\/]/).pop() ?? path;
+    toast.success(
+      includeData ? tn(n, "Dump written: {n} row → {file}", "Dump written: {n} rows → {file}", { file }) : t("Dump written: structure only → {file}", { file }),
+    );
   } catch (e) {
-    toast.error(`Dump failed: ${errorMessage(e)}`);
+    toast.error(t("Dump failed: {error}", { error: errorMessage(e) }));
   }
 }
 
@@ -76,7 +78,10 @@ export async function exportResult(result: StatementResult, format: "csv" | "jso
       : JSON.stringify(result.rows.map((r) => Object.fromEntries(names.map((n, i) => [n, r[i]]))), null, 2) + "\n";
   try {
     await api.saveTextFile(path, text);
-    toast.success(`Saved ${plural(result.rows.length, "row")}${result.truncated ? " (result was truncated)" : ""}`);
+    const n = result.rows.length;
+    toast.success(
+      result.truncated ? tn(n, "Saved {n} row (result was truncated)", "Saved {n} rows (result was truncated)") : tn(n, "Saved {n} row", "Saved {n} rows"),
+    );
   } catch (e) {
     toast.error(errorMessage(e));
   }

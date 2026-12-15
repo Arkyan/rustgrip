@@ -11,6 +11,9 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   certificate / host name verification, optionally against your own CA certificate)
 - **SSH tunnels** (russh, password or private key, host key *trust-on-first-use* with a mismatch alert)
 - **Docker detection**: lists running MySQL/MariaDB/Postgres containers and pre-fills port, user, password and database from their env vars
+- **Connection folders** (one per project): drag connections between folders, rename / delete a folder (its
+  connections stay). *Duplicate* a connection to reach the same server with another user or database.
+- **English / French** interface (follows the system language, switch with the language button or the command palette)
 - Passwords stored in the **OS keychain** (Windows Credential Manager / macOS Keychain / Secret Service), never in plain text
 - **Consoles** like DataGrip: one dedicated DB connection per session (`USE`, `SET`, transactions and temp tables persist), SQL kept across restarts
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script (one result tab per statement; if a statement fails, the results before it are kept)
@@ -104,7 +107,7 @@ the Rust cache is only written from `master`, and release builds don't use cache
 ```
 src-tauri/src/
   lib.rs      Tauri commands + state (sessions, store)
-  config.rs   saved connections (JSON) + keychain secrets + known_hosts
+  config.rs   saved connections and folders (JSON) + keychain secrets + known_hosts
   db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
               data edits, cancellation
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
@@ -112,7 +115,7 @@ src-tauri/src/
   docker.rs   container detection (bollard)
 src/
   App.tsx                 global state, consoles, shortcuts
-  components/Sidebar      schema tree
+  components/Sidebar      connection folders + schema tree
   components/Workspace    tabs, toolbar, editor/results split
   components/SqlEditor    Monaco (one model per console)
   components/ResultGrid   virtualized grid
@@ -124,6 +127,7 @@ src/
   ddl.ts                  ALTER / CREATE TABLE generation per dialect
   sql.ts                  statement splitting
   queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)
+  i18n.ts, i18n/fr/*.ts   UI language: English text is the key, French dictionaries per area
   dev/tauriMock.ts        mocked backend for `npm run dev`
   monaco.ts / monaco-core.ts   minimal Monaco (SQL only) + autocompletion
 ```
@@ -135,6 +139,7 @@ src/
 - [x] ER diagram, indexes, foreign keys
 - [x] CSV / JSON / SQL export to file, schema dumps, CSV import
 - [x] Query history
+- [x] Connection folders, English / French UI
 - [ ] Favorite queries
 - [ ] DDL view
 - [ ] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)

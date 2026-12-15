@@ -12,6 +12,7 @@ import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
+import { locale, t } from "../i18n";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -117,55 +118,55 @@ export function Workspace(p: Props) {
   return (
     <main className="workspace">
       <div className="tabbar">
-        {p.tabs.map((t) => {
-          const c = p.connections.find((x) => x.id === t.connId);
+        {p.tabs.map((tb) => {
+          const c = p.connections.find((x) => x.id === tb.connId);
           return (
             <div
-              key={t.id}
-              className={`tab ${t.id === p.active ? "active" : ""}`}
-              onClick={() => p.onSelect(t.id)}
-              onAuxClick={(e) => e.button === 1 && p.onClose(t.id)}
+              key={tb.id}
+              className={`tab ${tb.id === p.active ? "active" : ""}`}
+              onClick={() => p.onSelect(tb.id)}
+              onAuxClick={(e) => e.button === 1 && p.onClose(tb.id)}
               onContextMenu={(e) => {
-                const i = p.tabs.findIndex((x) => x.id === t.id);
-                const others = p.tabs.filter((x) => x.id !== t.id).map((x) => x.id);
+                const i = p.tabs.findIndex((x) => x.id === tb.id);
+                const others = p.tabs.filter((x) => x.id !== tb.id).map((x) => x.id);
                 const right = p.tabs.slice(i + 1).map((x) => x.id);
                 openMenu(e, [
-                  { label: "Close", hint: "Ctrl+W", icon: <X size={13} />, run: () => p.onClose(t.id) },
-                  { label: "Close others", icon: <XCircle size={13} />, disabled: !others.length, run: () => p.onCloseMany(others) },
-                  { label: "Close tabs to the right", icon: <ArrowRightToLine size={13} />, disabled: !right.length, run: () => p.onCloseMany(right) },
-                  { label: "Close all", icon: <XCircle size={13} />, danger: true, run: () => p.onCloseMany(p.tabs.map((x) => x.id)) },
+                  { label: t("Close"), hint: "Ctrl+W", icon: <X size={13} />, run: () => p.onClose(tb.id) },
+                  { label: t("Close others"), icon: <XCircle size={13} />, disabled: !others.length, run: () => p.onCloseMany(others) },
+                  { label: t("Close tabs to the right"), icon: <ArrowRightToLine size={13} />, disabled: !right.length, run: () => p.onCloseMany(right) },
+                  { label: t("Close all"), icon: <XCircle size={13} />, danger: true, run: () => p.onCloseMany(p.tabs.map((x) => x.id)) },
                   "-",
-                  { label: "Duplicate", icon: <Copy size={13} />, run: () => p.onDuplicate(t.id) },
-                  t.kind === "table" && {
-                    label: t.view === "structure" ? "Show data" : "Show structure",
-                    icon: t.view === "structure" ? <Table size={13} /> : <TableProperties size={13} />,
+                  { label: t("Duplicate"), icon: <Copy size={13} />, run: () => p.onDuplicate(tb.id) },
+                  tb.kind === "table" && {
+                    label: tb.view === "structure" ? t("Show data") : t("Show structure"),
+                    icon: tb.view === "structure" ? <Table size={13} /> : <TableProperties size={13} />,
                     run: () => {
-                      p.onSelect(t.id);
-                      p.onUpdate(t.id, { view: t.view === "structure" ? "data" : "structure" });
+                      p.onSelect(tb.id);
+                      p.onUpdate(tb.id, { view: tb.view === "structure" ? "data" : "structure" });
                     },
                   },
                 ]);
               }}
               style={{ "--tab-color": c?.color || "var(--accent)" } as React.CSSProperties}
             >
-              {t.kind === "table" ? (
+              {tb.kind === "table" ? (
                 <Table size={14} className="ic-table" />
-              ) : t.kind === "diagram" ? (
+              ) : tb.kind === "diagram" ? (
                 <Network size={14} className="accent" />
-              ) : t.kind === "builder" ? (
+              ) : tb.kind === "builder" ? (
                 <Workflow size={14} className="accent" />
               ) : c ? (
                 <KindIcon kind={c.kind} size={15} />
               ) : (
                 <SquareTerminal size={14} />
               )}
-              <span className="tab-title">{t.title}</span>
-              {p.runs[t.id]?.running && <LoaderCircle size={12} className="spin" />}
+              <span className="tab-title">{tb.title}</span>
+              {p.runs[tb.id]?.running && <LoaderCircle size={12} className="spin" />}
               <button
                 className="tab-close"
                 onClick={(e) => {
                   e.stopPropagation();
-                  p.onClose(t.id);
+                  p.onClose(tb.id);
                 }}
               >
                 <X size={12} />
@@ -173,7 +174,7 @@ export function Workspace(p: Props) {
             </div>
           );
         })}
-        <button className="icon-btn tab-new" title="New console (Ctrl+T)" onClick={p.onNewConsole}>
+        <button className="icon-btn tab-new" title={t("New console ({shortcut})", { shortcut: "Ctrl+T" })} onClick={p.onNewConsole}>
           <Plus size={15} />
         </button>
       </div>
@@ -220,17 +221,17 @@ export function Workspace(p: Props) {
         <>
           <div className="toolbar">
             {run?.running ? (
-              <button className="btn btn-stop" onClick={() => p.onCancel(tab.id)} disabled={run.cancelled} title="Stop the running query (Ctrl+F2)">
-                <Square size={12} fill="currentColor" /> {run.cancelled ? "Stopping…" : "Stop"}
+              <button className="btn btn-stop" onClick={() => p.onCancel(tab.id)} disabled={run.cancelled} title={t("Stop the running query ({shortcut})", { shortcut: "Ctrl+F2" })}>
+                <Square size={12} fill="currentColor" /> {run.cancelled ? t("Stopping…") : t("Stop")}
                 <Elapsed since={run.startedAt} />
               </button>
             ) : (
-              <button className="btn btn-run" disabled={!tab.connId} onClick={() => editor.current?.runCurrent()} title="Run statement at cursor (Ctrl+Enter)">
-                <Play size={14} fill="currentColor" /> Run
+              <button className="btn btn-run" disabled={!tab.connId} onClick={() => editor.current?.runCurrent()} title={t("Run statement at cursor ({shortcut})", { shortcut: "Ctrl+Enter" })}>
+                <Play size={14} fill="currentColor" /> {t("Run")}
               </button>
             )}
-            <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title="Run whole script (Ctrl+Shift+Enter)">
-              <ListVideo size={14} /> Run all
+            <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title={t("Run whole script ({shortcut})", { shortcut: "Ctrl+Shift+Enter" })}>
+              <ListVideo size={14} /> {t("Run all")}
             </button>
             <div className="sep" />
             <select
@@ -241,7 +242,7 @@ export function Workspace(p: Props) {
                 p.onUpdate(tab.id, { connId: c?.id ?? null, namespace: c?.database ?? null, title: c?.name ?? "Console" });
               }}
             >
-              <option value="">— no connection —</option>
+              <option value="">{t("— no connection —")}</option>
               {p.connections.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -250,7 +251,7 @@ export function Workspace(p: Props) {
             </select>
             {state?.info && state.info.namespaces.length > 1 && (
               <select className="select" value={tab.namespace ?? ""} onChange={(e) => p.onUpdate(tab.id, { namespace: e.target.value || null })}>
-                <option value="">— schema —</option>
+                <option value="">{t("— schema —")}</option>
                 {state.info.namespaces.map((n) => (
                   <option key={n} value={n}>
                     {n}
@@ -258,13 +259,13 @@ export function Workspace(p: Props) {
                 ))}
               </select>
             )}
-            <button className="btn btn-ghost" onClick={() => setHistoryOpen(true)} title="Query history (Ctrl+Shift+H)">
-              <History size={14} /> History
+            <button className="btn btn-ghost" onClick={() => setHistoryOpen(true)} title={t("Query history ({shortcut})", { shortcut: "Ctrl+Shift+H" })}>
+              <History size={14} /> {t("History")}
             </button>
             <div className="grow" />
             {state?.status === "connecting" && (
               <span className="muted small">
-                <LoaderCircle size={12} className="spin" /> connecting…
+                <LoaderCircle size={12} className="spin" /> {t("connecting…")}
               </span>
             )}
             {state?.info && <span className="muted small ellipsis" title={state.info.version}>{state.info.version}</span>}
@@ -307,7 +308,7 @@ function Elapsed({ since }: { since?: number }) {
   }, []);
   if (!since) return null;
   const s = (now - since) / 1000;
-  return <span className="elapsed">{s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
+  return <span className="elapsed">{s < 60 ? `${s.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
 }
 
 function readSplit() {
@@ -325,20 +326,20 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
     <div className="welcome">
       <Database size={44} strokeWidth={1.2} className="welcome-icon" />
       <h1>Rustgrip</h1>
-      <p className="muted">Fast, native database client. SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
+      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
       <div className="welcome-actions">
         <button className="btn btn-primary" onClick={p.onNewConnection}>
-          <Plus size={14} /> New connection
+          <Plus size={14} /> {t("New connection")}
         </button>
         {p.hasConnections && (
           <button className="btn" onClick={p.onNewConsole}>
-            <SquareTerminal size={14} /> New console
+            <SquareTerminal size={14} /> {t("New console")}
           </button>
         )}
       </div>
       <div className="shortcuts">
-        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run statement · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> run all · <kbd>Ctrl</kbd>+<kbd>T</kbd> new console ·{" "}
-        <kbd>Ctrl</kbd>+<kbd>W</kbd> close
+        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> {t("run statement")} · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> {t("run all")} · <kbd>Ctrl</kbd>+<kbd>T</kbd> {t("new console")} ·{" "}
+        <kbd>Ctrl</kbd>+<kbd>W</kbd> {t("close")}
       </div>
     </div>
   );

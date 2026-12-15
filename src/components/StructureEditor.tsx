@@ -13,6 +13,7 @@ import {
   type FkDraft,
   type IndexDraft,
 } from "../ddl";
+import { t, tn } from "../i18n";
 import { schema } from "../schema";
 import { RelationDialog } from "./RelationDialog";
 import { toast } from "./Toasts";
@@ -87,11 +88,15 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
   const apply = async () => {
     if (!statements.length || problems.length) return;
     const drops = drafts!.filter((d) => d.orig && d.dropped).map((d) => d.orig!.name);
-    if (drops.length && !confirm(`Drop column${drops.length > 1 ? "s" : ""} ${drops.join(", ")}? Their data will be permanently deleted.`)) return;
+    if (
+      drops.length &&
+      !confirm(tn(drops.length, "Drop column {names}? Their data will be permanently deleted.", "Drop columns {names}? Their data will be permanently deleted.", { names: drops.join(", ") }))
+    )
+      return;
     setSaving(true);
     try {
       await api.runDdl(connId, statements);
-      toast.success(`Structure updated (${statements.length} statement${statements.length > 1 ? "s" : ""})`);
+      toast.success(tn(statements.length, "Structure updated ({n} statement)", "Structure updated ({n} statements)"));
       await load();
       onChanged();
     } catch (e) {
@@ -110,7 +115,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
   if (!drafts)
     return (
       <div className="results-empty">
-        <LoaderCircle size={18} className="spin" /> Loading structure…
+        <LoaderCircle size={18} className="spin" /> {t("Loading structure…")}
       </div>
     );
 
@@ -119,24 +124,24 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
       <div className="structure-scroll">
         {/* ---------------- columns ---------------- */}
         <div className="section-head">
-          <h3>Columns</h3>
+          <h3>{t("Columns")}</h3>
           <span className="count">{liveColumns.length}</span>
           <div className="grow" />
           <button className="btn btn-ghost" onClick={addColumn}>
-            <Plus size={14} /> Add column
+            <Plus size={14} /> {t("Add column")}
           </button>
         </div>
         <table className="struct-table">
           <thead>
             <tr>
               <th style={{ width: 28 }} />
-              <th>Name</th>
-              <th>Type</th>
-              <th style={{ width: 70 }}>Not null</th>
+              <th>{t("Name")}</th>
+              <th>{t("Type")}</th>
+              <th style={{ width: 70 }}>{t("Not null")}</th>
               <th>
-                Default <span className="hint">(SQL expression)</span>
+                {t("Default")} <span className="hint">{t("(SQL expression)")}</span>
               </th>
-              <th style={{ width: 200 }}>Relation</th>
+              <th style={{ width: 200 }}>{t("Relation")}</th>
               <th style={{ width: 40 }} />
             </tr>
           </thead>
@@ -151,14 +156,14 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                 <tr key={d.key} className={`${d.dropped ? "dropped" : ""} ${!o ? "added" : changed ? "changed" : ""}`}>
                   <td className="center">{o?.primaryKey && <KeyRound size={12} className="ic-key" />}</td>
                   <td>
-                    <input value={d.name} placeholder="column_name" disabled={d.dropped} autoFocus={!o && !d.name} onChange={(e) => update(d.key, { name: e.target.value })} />
+                    <input value={d.name} placeholder={t("column_name")} disabled={d.dropped} autoFocus={!o && !d.name} onChange={(e) => update(d.key, { name: e.target.value })} />
                   </td>
                   <td>
                     <input
                       list={`types-${kind}`}
                       value={d.type}
                       disabled={d.dropped || lockedAttr}
-                      title={lockedAttr ? "SQLite can't change a column's type in place" : undefined}
+                      title={lockedAttr ? t("SQLite can't change a column's type in place") : undefined}
                       onChange={(e) => update(d.key, { type: e.target.value })}
                     />
                   </td>
@@ -166,25 +171,25 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                     <input type="checkbox" checked={!d.nullable} disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { nullable: !e.target.checked })} />
                   </td>
                   <td>
-                    <input className="mono" value={d.default} placeholder="none" disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { default: e.target.value })} />
+                    <input className="mono" value={d.default} placeholder={t("none")} disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { default: e.target.value })} />
                   </td>
                   <td>
                     {fk ? (
-                      <button className="fk-chip" title={`${fk.name} · on delete ${fk.onDelete}`} onClick={() => onOpenTable(fk.refNamespace, fk.refTable, "structure")}>
+                      <button className="fk-chip" title={t("{name} · on delete {action}", { name: fk.name, action: fk.onDelete })} onClick={() => onOpenTable(fk.refNamespace, fk.refTable, "structure")}>
                         <ArrowRight size={11} /> {fk.refTable}.{fk.refColumns[0] || "pk"}
                       </button>
                     ) : (
                       !d.dropped &&
                       d.name && (
                         <button className="link-btn" onClick={() => setRelation({ column: d.name })} disabled={kind === "sqlite" && !!o}
-                          title={kind === "sqlite" && o ? "SQLite: only on a column being added" : "Add a relation from this column"}>
-                          <Link2 size={12} /> link
+                          title={kind === "sqlite" && o ? t("SQLite: only on a column being added") : t("Add a relation from this column")}>
+                          <Link2 size={12} /> {t("link")}
                         </button>
                       )
                     )}
                   </td>
                   <td className="center">
-                    <button className="icon-btn danger" title={!o ? "Remove" : d.dropped ? "Keep column" : "Drop column"} onClick={() => removeOrDrop(d)}>
+                    <button className="icon-btn danger" title={!o ? t("Remove") : d.dropped ? t("Keep column") : t("Drop column")} onClick={() => removeOrDrop(d)}>
                       {d.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
                     </button>
                   </td>
@@ -198,18 +203,22 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
             <option key={t} value={t} />
           ))}
         </datalist>
-        {!alterable && <p className="muted small note">SQLite can add, drop and rename columns; changing type, NOT NULL or DEFAULT of an existing column needs a table rebuild (not supported yet).</p>}
+        {!alterable && (
+          <p className="muted small note">
+            {t("SQLite can add, drop and rename columns; changing type, NOT NULL or DEFAULT of an existing column needs a table rebuild (not supported yet).")}
+          </p>
+        )}
 
         {/* ---------------- relations ---------------- */}
         <div className="section-head">
-          <h3>Relations</h3>
+          <h3>{t("Relations")}</h3>
           <span className="count">{fks.filter((f) => !f.dropped).length}</span>
           <div className="grow" />
           <button className="btn btn-ghost" onClick={() => setRelation({})}>
-            <Link2 size={14} /> Add relation
+            <Link2 size={14} /> {t("Add relation")}
           </button>
         </div>
-        {fks.length === 0 && <p className="muted small note">No foreign keys. Use “Add relation” or the link button on a column.</p>}
+        {fks.length === 0 && <p className="muted small note">{t("No foreign keys. Use “Add relation” or the link button on a column.")}</p>}
         <div className="rel-list">
           {fks.map((f) => (
             <div key={f.key} className={`rel-row ${f.dropped ? "dropped" : ""} ${!f.orig ? "added" : ""}`}>
@@ -222,7 +231,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
               {f.onDelete !== "NO ACTION" && <span className="badge">ON DELETE {f.onDelete}</span>}
               {f.onUpdate !== "NO ACTION" && <span className="badge">ON UPDATE {f.onUpdate}</span>}
               <span className="muted small rel-name">{kind !== "sqlite" && f.name}</span>
-              <button className="icon-btn danger" title={!f.orig ? "Remove" : f.dropped ? "Keep" : "Drop relation"} onClick={() => toggle(setFks, f)}>
+              <button className="icon-btn danger" title={!f.orig ? t("Remove") : f.dropped ? t("Keep") : t("Drop relation")} onClick={() => toggle(setFks, f)}>
                 {f.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
               </button>
             </div>
@@ -233,7 +242,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
         {referencedBy.length > 0 && (
           <>
             <div className="section-head">
-              <h3>Referenced by</h3>
+              <h3>{t("Referenced by")}</h3>
               <span className="count">{referencedBy.length}</span>
             </div>
             <div className="rel-list">
@@ -248,7 +257,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                   {f.onDelete !== "NO ACTION" && <span className="badge">ON DELETE {f.onDelete}</span>}
                   <span className="grow" />
                   <button className="btn btn-ghost" onClick={() => onOpenTable(f.namespace, f.table, "data")}>
-                    Open data
+                    {t("Open data")}
                   </button>
                 </div>
               ))}
@@ -258,11 +267,11 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
 
         {/* ---------------- indexes ---------------- */}
         <div className="section-head">
-          <h3>Indexes</h3>
+          <h3>{t("Indexes")}</h3>
           <span className="count">{indexes.filter((x) => !x.dropped).length}</span>
           <div className="grow" />
           <button className="btn btn-ghost" onClick={() => setIndexForm({ columns: [], unique: false, name: "" })}>
-            <ListTree size={14} /> Add index
+            <ListTree size={14} /> {t("Add index")}
           </button>
         </div>
         <div className="rel-list">
@@ -274,7 +283,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
               {ix.orig?.primary ? <span className="badge">PRIMARY</span> : ix.unique && <span className="badge">UNIQUE</span>}
               <span className="grow" />
               {!ix.orig?.primary && (
-                <button className="icon-btn danger" title={!ix.orig ? "Remove" : ix.dropped ? "Keep" : "Drop index"} onClick={() => toggle(setIndexes, ix)}>
+                <button className="icon-btn danger" title={!ix.orig ? t("Remove") : ix.dropped ? t("Keep") : t("Drop index")} onClick={() => toggle(setIndexes, ix)}>
                   {ix.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
                 </button>
               )}
@@ -283,7 +292,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
         </div>
         {indexForm && (
           <div className="index-form">
-            <span className="small muted">Columns (in order):</span>
+            <span className="small muted">{t("Columns (in order):")}</span>
             <div className="chips">
               {liveColumns
                 .filter((c) => c.name)
@@ -308,17 +317,17 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
             </div>
             <div className="index-form-row">
               <label className="check small">
-                <input type="checkbox" checked={indexForm.unique} onChange={(e) => setIndexForm({ ...indexForm, unique: e.target.checked })} /> Unique
+                <input type="checkbox" checked={indexForm.unique} onChange={(e) => setIndexForm({ ...indexForm, unique: e.target.checked })} /> {t("Unique")}
               </label>
               <input
                 className="text-input"
                 value={indexForm.name}
-                placeholder={indexForm.columns.length ? defaultIndexName(table, indexForm.columns, indexForm.unique) : "index name"}
+                placeholder={indexForm.columns.length ? defaultIndexName(table, indexForm.columns, indexForm.unique) : t("index name")}
                 onChange={(e) => setIndexForm({ ...indexForm, name: e.target.value })}
               />
               <div className="grow" />
               <button className="btn btn-ghost" onClick={() => setIndexForm(null)}>
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 className="btn"
@@ -337,7 +346,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                   setIndexForm(null);
                 }}
               >
-                <Plus size={13} /> Add
+                <Plus size={13} /> {t("Add")}
               </button>
             </div>
           </div>
@@ -347,13 +356,13 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
       {/* ---------------- SQL preview ---------------- */}
       <div className="ddl-preview">
         <div className="ddl-head">
-          <span className="small muted">{statements.length ? `SQL to run (${statements.length})` : "No changes"}</span>
+          <span className="small muted">{statements.length ? t("SQL to run ({n})", { n: statements.length }) : t("No changes")}</span>
           <div className="grow" />
           <button className="btn btn-ghost" onClick={load} disabled={saving || (!statements.length && !problems.length)}>
-            <RotateCcw size={13} /> Reset
+            <RotateCcw size={13} /> {t("Reset")}
           </button>
           <button className="btn btn-primary" onClick={apply} disabled={saving || !statements.length || problems.length > 0}>
-            {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} Apply
+            {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} {t("Apply")}
           </button>
         </div>
         {problems.map((p) => (
@@ -363,7 +372,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
         ))}
         {statements.length > 0 && <pre className="ddl-sql">{statements.map((s) => s + ";").join("\n")}</pre>}
         {(kind === "mysql" || kind === "mariadb") && statements.length > 1 && (
-          <p className="warn small note">MySQL commits each structure change immediately: if one fails, the ones before it stay applied.</p>
+          <p className="warn small note">{t("MySQL commits each structure change immediately: if one fails, the ones before it stay applied.")}</p>
         )}
       </div>
 

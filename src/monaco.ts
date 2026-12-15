@@ -2,6 +2,7 @@ import "./monaco-core";
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker.start?worker";
 import { schema } from "./schema";
+import { t } from "./i18n";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
@@ -96,18 +97,18 @@ for (const lang of ["sql", "mysql", "pgsql"]) {
         );
       }
 
-      for (const t of schema.cachedTables(connId, namespace)) {
+      for (const tbl of schema.cachedTables(connId, namespace)) {
         suggestions.push({
-          label: t.name,
-          kind: t.kind === "view" ? K.Interface : K.Struct,
-          detail: t.kind,
-          insertText: t.name,
+          label: tbl.name,
+          kind: tbl.kind === "view" ? K.Interface : K.Struct,
+          detail: t(tbl.kind),
+          insertText: tbl.name,
           range,
           sortText: "1",
         });
-        for (const c of schema.cachedColumns(connId, namespace, t.name) ?? []) {
-          const rank = referenced.has(t.name) ? "0" : "2";
-          suggestions.push({ label: c.name, kind: K.Field, detail: `${t.name} · ${c.dataType}`, insertText: c.name, range, sortText: rank });
+        for (const c of schema.cachedColumns(connId, namespace, tbl.name) ?? []) {
+          const rank = referenced.has(tbl.name) ? "0" : "2";
+          suggestions.push({ label: c.name, kind: K.Field, detail: `${tbl.name} · ${c.dataType}`, insertText: c.name, range, sortText: rank });
         }
       }
       for (const k of KEYWORDS) {

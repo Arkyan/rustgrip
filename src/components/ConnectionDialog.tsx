@@ -3,6 +3,7 @@ import { Container, FolderOpen, LoaderCircle, ShieldCheck, X, Zap } from "lucide
 import {
   api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type FileFilter, type Secrets, type SslMode,
 } from "../api";
+import { t } from "../i18n";
 import { KindIcon } from "./KindIcon";
 import { toast } from "./Toasts";
 
@@ -21,16 +22,21 @@ const blank = (): ConnectionConfig => ({
   ssh: null,
   color: COLORS[0],
   dockerContainer: null,
+  folder: null,
 });
 
 interface Props {
   editing: ConnectionConfig | null;
+  /** Starting values for a new connection: a folder, or a copy of another connection. */
+  preset?: Partial<ConnectionConfig>;
+  /** Existing folders, offered in the folder field. */
+  folders: string[];
   onClose: () => void;
   onSaved: (c: ConnectionConfig) => void;
 }
 
-export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
-  const [cfg, setCfg] = useState<ConnectionConfig>(() => (editing ? structuredClone(editing) : blank()));
+export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }: Props) {
+  const [cfg, setCfg] = useState<ConnectionConfig>(() => (editing ? structuredClone(editing) : { ...blank(), ...structuredClone(preset ?? {}), id: "" }));
   // undefined = keep the stored secret (only meaningful when editing)
   const [password, setPassword] = useState<string | undefined>(undefined);
   const [sshSecret, setSshSecret] = useState<string | undefined>(undefined);
@@ -53,6 +59,7 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
     ...cfg,
     name: cfg.name.trim() || defaultName(cfg),
     database: cfg.database?.trim() || null,
+    folder: cfg.folder?.trim() || null,
   });
 
   const test = async () => {
@@ -72,7 +79,7 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
     setBusy("save");
     try {
       const saved = await api.saveConnection(finalCfg(), secrets());
-      toast.success(`Saved "${saved.name}"`);
+      toast.success(t("Saved “{name}”", { name: saved.name }));
       onSaved(saved);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -86,7 +93,7 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
     try {
       setDocker(await api.dockerDiscover());
     } catch (e) {
-      toast.error(`Docker not reachable: ${errorMessage(e)}`);
+      toast.error(t("Docker not reachable: {error}", { error: errorMessage(e) }));
       setDocker([]);
     } finally {
       setDockerLoading(false);
@@ -106,11 +113,13 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
     });
     setPassword(d.password ?? "");
     setDocker(null);
-    if (!d.hostPort) toast.info("This container publishes no port to the host: add -p to reach it.");
+    if (!d.hostPort) toast.info(t("This container publishes no port to the host: add -p to reach it."));
   };
 
+  const allFiles = () => ({ name: t("All files"), extensions: ["*"] });
+
   const browseSqlite = async () => {
-    const path = await browse([{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] }, { name: "All files", extensions: ["*"] }]);
+    const path = await browse([{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] }, allFiles()]);
     if (path) set({ filePath: path, name: cfg.name || path.split(/[\\/]/).pop() || "" });
   };
 
@@ -120,21 +129,21 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
   };
 
   const browseCa = async () => {
-    const path = await browse([{ name: "Certificates", extensions: ["pem", "crt", "cer"] }, { name: "All files", extensions: ["*"] }]);
+    const path = await browse([{ name: t("Certificates"), extensions: ["pem", "crt", "cer"] }, allFiles()]);
     if (path) set({ sslCa: path });
   };
 
   const ssh = cfg.ssh;
   const tls = cfg.sslMode ?? "prefer";
   const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
-  const storedHint = editing ? "•••••• (stored, type to change)" : "";
+  const storedHint = editing ? t("•••••• (stored, type to change)") : "";
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
-          <h2>{editing ? "Edit connection" : "New connection"}</h2>
-          <button className="icon-btn" onClick={onClose}>
+          <h2>{editing ? t("Edit connection") : t("New connection")}</h2>
+          <button className="icon-btn" onClick={onClose} title={t("Close")}>
             <X size={16} />
           </button>
         </div>
@@ -148,7 +157,7 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
               </button>
             ))}
             {cfg.kind !== "sqlite" && (
-              <button className="kind kind-docker" onClick={detectDocker} disabled={dockerLoading} title="Detect database containers">
+              <button className="kind kind-docker" onClick={detectDocker} disabled={dockerLoading} title={t("Detect database containers")}>
                 {dockerLoading ? <LoaderCircle size={18} className="spin" /> : <Container size={18} />}
                 Docker
               </button>
@@ -157,14 +166,14 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
 
           {docker && (
             <div className="docker-list">
-              {docker.length === 0 && <div className="muted small">No running MySQL / MariaDB / PostgreSQL container found.</div>}
+              {docker.length === 0 && <div className="muted small">{t("No running MySQL / MariaDB / PostgreSQL container found.")}</div>}
               {docker.map((d) => (
                 <button key={d.containerId} className="docker-item" onClick={() => pickCandidate(d)}>
                   <KindIcon kind={d.kind} />
                   <div className="docker-meta">
                     <strong>{d.name}</strong>
                     <span className="muted small">
-                      {d.image} · {d.hostPort ? `localhost:${d.hostPort}` : "no published port"} · {d.status}
+                      {d.image} · {d.hostPort ? `localhost:${d.hostPort}` : t("no published port")} · {d.status}
                     </span>
                   </div>
                 </button>
@@ -174,7 +183,7 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
 
           <div className="form-grid">
             <label className="span2">
-              Name
+              {t("Name")}
               <div className="name-row">
                 <input value={cfg.name} placeholder={defaultName(cfg)} onChange={(e) => set({ name: e.target.value })} autoFocus />
                 <div className="colors">
@@ -184,62 +193,93 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
                 </div>
               </div>
             </label>
+            <label className="span2">
+              <span>
+                {t("Folder")} <span className="hint">{t("(project, optional)")}</span>
+              </span>
+              <input list="rg-folders" value={cfg.folder ?? ""} placeholder={t("No folder")} onChange={(e) => set({ folder: e.target.value })} />
+              <datalist id="rg-folders">
+                {folders.map((f) => (
+                  <option key={f} value={f} />
+                ))}
+              </datalist>
+            </label>
 
             {cfg.kind === "sqlite" ? (
               <label className="span2">
-                Database file
+                {t("Database file")}
                 <div className="input-btn">
-                  <input value={cfg.filePath ?? ""} placeholder="C:\path\to\database.db (created if missing)" onChange={(e) => set({ filePath: e.target.value })} />
+                  <input
+                    value={cfg.filePath ?? ""}
+                    placeholder={t("C:\\path\\to\\database.db (created if missing)")}
+                    onChange={(e) => set({ filePath: e.target.value })}
+                  />
                   <button className="btn" onClick={browseSqlite}>
-                    <FolderOpen size={14} /> Browse
+                    <FolderOpen size={14} /> {t("Browse")}
                   </button>
                 </div>
               </label>
             ) : (
               <>
                 <label>
-                  <span>Host {ssh && <span className="hint">(as seen from the SSH server)</span>}</span>
+                  <span>
+                    {t("Host")} {ssh && <span className="hint">{t("(as seen from the SSH server)")}</span>}
+                  </span>
                   <input value={cfg.host} onChange={(e) => set({ host: e.target.value })} />
                 </label>
                 <label>
-                  Port
+                  {t("Port")}
                   <input type="number" value={cfg.port || ""} onChange={(e) => set({ port: Number(e.target.value) })} />
                 </label>
                 <label>
-                  User
+                  {t("User")}
                   <input value={cfg.user} onChange={(e) => set({ user: e.target.value })} />
                 </label>
                 <label>
-                  Password
+                  {t("Password")}
                   <input type="password" value={password ?? ""} placeholder={storedHint} onChange={(e) => setPassword(e.target.value)} />
                 </label>
                 <label className="span2">
-                  <span>Database <span className="hint">(optional)</span></span>
-                  <input value={cfg.database ?? ""} placeholder={cfg.kind === "postgres" ? "postgres" : "all databases"} onChange={(e) => set({ database: e.target.value })} />
+                  <span>
+                    {t("Database")} <span className="hint">{t("(optional)")}</span>
+                  </span>
+                  <input
+                    value={cfg.database ?? ""}
+                    placeholder={cfg.kind === "postgres" ? "postgres" : t("all databases")}
+                    onChange={(e) => set({ database: e.target.value })}
+                  />
                 </label>
                 <label>
                   TLS
                   <select className="select" value={tls} onChange={(e) => set({ sslMode: e.target.value as SslMode })}>
-                    <option value="disable">Off</option>
-                    <option value="prefer">If available (certificate not checked)</option>
-                    <option value="require">Required (certificate not checked)</option>
-                    <option value="verify-ca">Required, verify certificate</option>
-                    <option value="verify-full">Required, verify certificate + host name</option>
+                    <option value="disable">{t("Off")}</option>
+                    <option value="prefer">{t("If available (certificate not checked)")}</option>
+                    <option value="require">{t("Required (certificate not checked)")}</option>
+                    <option value="verify-ca">{t("Required, verify certificate")}</option>
+                    <option value="verify-full">{t("Required, verify certificate + host name")}</option>
                   </select>
                 </label>
                 <label>
-                  <span>CA certificate <span className="hint">(optional, PEM)</span></span>
+                  <span>
+                    {t("CA certificate")} <span className="hint">{t("(optional, PEM)")}</span>
+                  </span>
                   <div className="input-btn">
-                    <input value={cfg.sslCa ?? ""} placeholder="system roots" disabled={!tls.startsWith("verify")} onChange={(e) => set({ sslCa: e.target.value })} />
-                    <button className="btn" disabled={!tls.startsWith("verify")} onClick={browseCa}>
+                    <input
+                      value={cfg.sslCa ?? ""}
+                      placeholder={t("system roots")}
+                      disabled={!tls.startsWith("verify")}
+                      onChange={(e) => set({ sslCa: e.target.value })}
+                    />
+                    <button className="btn" disabled={!tls.startsWith("verify")} onClick={browseCa} title={t("Browse")}>
                       <FolderOpen size={14} />
                     </button>
                   </div>
                 </label>
                 {remote && !tls.startsWith("verify") && (
                   <div className="warn-line span2">
-                    The server's certificate isn't checked: someone on the network could intercept the connection (and the
-                    password). Use a verify mode, or an SSH tunnel.
+                    {t(
+                      "The server's certificate isn't checked: someone on the network could intercept the connection (and the password). Use a verify mode, or an SSH tunnel.",
+                    )}
                   </div>
                 )}
               </>
@@ -254,24 +294,24 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
                   checked={!!ssh}
                   onChange={(e) => set({ ssh: e.target.checked ? { host: "", port: 22, user: "", auth: { type: "password" } } : null })}
                 />
-                <ShieldCheck size={15} /> SSH tunnel
+                <ShieldCheck size={15} /> {t("SSH tunnel")}
               </label>
               {ssh && (
                 <div className="form-grid">
                   <label>
-                    SSH host
+                    {t("SSH host")}
                     <input value={ssh.host} placeholder="server.example.com" onChange={(e) => set({ ssh: { ...ssh, host: e.target.value } })} />
                   </label>
                   <label>
-                    Port
+                    {t("Port")}
                     <input type="number" value={ssh.port} onChange={(e) => set({ ssh: { ...ssh, port: Number(e.target.value) } })} />
                   </label>
                   <label>
-                    User
+                    {t("User")}
                     <input value={ssh.user} onChange={(e) => set({ ssh: { ...ssh, user: e.target.value } })} />
                   </label>
                   <label>
-                    Auth
+                    {t("Authentication")}
                     <select
                       className="select"
                       value={ssh.auth.type}
@@ -279,23 +319,25 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
                         set({ ssh: { ...ssh, auth: e.target.value === "key" ? { type: "key", path: "~/.ssh/id_ed25519" } : { type: "password" } } })
                       }
                     >
-                      <option value="password">Password</option>
-                      <option value="key">Private key</option>
+                      <option value="password">{t("Password")}</option>
+                      <option value="key">{t("Private key")}</option>
                     </select>
                   </label>
                   {ssh.auth.type === "key" && (
                     <label className="span2">
-                      Private key
+                      {t("Private key")}
                       <div className="input-btn">
                         <input value={ssh.auth.path} onChange={(e) => set({ ssh: { ...ssh, auth: { type: "key", path: e.target.value } } })} />
-                        <button className="btn" onClick={browseKey}>
+                        <button className="btn" onClick={browseKey} title={t("Browse")}>
                           <FolderOpen size={14} />
                         </button>
                       </div>
                     </label>
                   )}
                   <label className="span2">
-                    <span>{ssh.auth.type === "key" ? "Key passphrase" : "SSH password"} <span className="hint">(stored in the OS keychain)</span></span>
+                    <span>
+                      {ssh.auth.type === "key" ? t("Key passphrase") : t("SSH password")} <span className="hint">{t("(stored in the OS keychain)")}</span>
+                    </span>
                     <input type="password" value={sshSecret ?? ""} placeholder={storedHint} onChange={(e) => setSshSecret(e.target.value)} />
                   </label>
                 </div>
@@ -303,19 +345,23 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
             </div>
           )}
 
-          {testResult && <div className={`test-result ${testResult.ok ? "ok" : "err"}`}>{testResult.ok ? `✓ Connected — ${testResult.text}` : testResult.text}</div>}
+          {testResult && (
+            <div className={`test-result ${testResult.ok ? "ok" : "err"}`}>
+              {testResult.ok ? `✓ ${t("Connected — {version}", { version: testResult.text })}` : testResult.text}
+            </div>
+          )}
         </div>
 
         <div className="modal-foot">
           <button className="btn" onClick={test} disabled={busy !== null}>
-            {busy === "test" ? <LoaderCircle size={14} className="spin" /> : <Zap size={14} />} Test
+            {busy === "test" ? <LoaderCircle size={14} className="spin" /> : <Zap size={14} />} {t("Test")}
           </button>
           <div className="grow" />
           <button className="btn btn-ghost" onClick={onClose}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button className="btn btn-primary" onClick={save} disabled={busy !== null}>
-            {busy === "save" && <LoaderCircle size={14} className="spin" />} Save
+            {busy === "save" && <LoaderCircle size={14} className="spin" />} {t("Save")}
           </button>
         </div>
       </div>
@@ -323,10 +369,12 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
   );
 }
 
+/** Includes the user, so two connections to the same server with different accounts read apart. */
 function defaultName(c: ConnectionConfig) {
   if (c.kind === "sqlite") return c.filePath?.split(/[\\/]/).pop() || "SQLite";
-  const where = c.ssh?.host ? `${c.ssh.host} (ssh)` : `${c.host || "localhost"}:${c.port}`;
-  return `${KIND_LABEL[c.kind]} @ ${where}`;
+  const user = c.user.trim() ? `${c.user.trim()}@` : "";
+  const where = c.ssh?.host ? `${c.host || "localhost"} (ssh ${c.ssh.host})` : `${c.host || "localhost"}:${c.port}`;
+  return `${KIND_LABEL[c.kind]} · ${user}${where}${c.database?.trim() ? `/${c.database.trim()}` : ""}`;
 }
 
 /** Open dialog run by the backend; null if cancelled. */
