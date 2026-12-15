@@ -13,11 +13,13 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
+import type { QbQuery } from "./queryBuilder";
 
 export interface ConsoleTab {
   id: string;
-  /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`; default is a SQL console. */
-  kind?: "console" | "table" | "diagram";
+  /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`,
+   *  "builder" = visual query editor; default is a SQL console. */
+  kind?: "console" | "table" | "diagram" | "builder";
   table?: string;
   view?: "data" | "structure";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
@@ -26,6 +28,8 @@ export interface ConsoleTab {
   namespace: string | null;
   title: string;
   sql: string;
+  /** Visual query editor state ("builder" tabs). */
+  query?: QbQuery;
 }
 
 export interface ConnState {
@@ -106,7 +110,7 @@ export default function App() {
   const openConsole = useCallback(
     (connId: string | null, namespace: string | null = null, sql = "") => {
       const c = connections.find((x) => x.id === connId);
-      const sameConn = tabsRef.current.filter((t) => t.connId === connId && t.kind !== "table").length;
+      const sameConn = tabsRef.current.filter((t) => t.connId === connId && (t.kind ?? "console") === "console").length;
       const tab: ConsoleTab = {
         id: newId(),
         connId,
@@ -164,6 +168,18 @@ export default function App() {
     setTabs((t) => [...t, tab]);
     setActive(tab.id);
   }, []);
+
+  const openBuilder = useCallback(
+    (connId: string, namespace: string | null) => {
+      const ns = namespace ?? connections.find((c) => c.id === connId)?.database ?? conn[connId]?.info?.namespaces[0] ?? "";
+      const n = tabsRef.current.filter((t) => t.kind === "builder" && t.connId === connId && t.namespace === ns).length;
+      const tab: ConsoleTab = { id: newId(), kind: "builder", connId, namespace: ns, title: `Query · ${ns}${n ? ` (${n + 1})` : ""}`, sql: "" };
+      setTabs((t) => [...t, tab]);
+      setActive(tab.id);
+      if (conn[connId]?.status !== "connected") connect(connId);
+    },
+    [connections, conn, connect],
+  );
 
   const duplicateTab = useCallback((id: string) => {
     const src = tabsRef.current.find((t) => t.id === id);
@@ -296,6 +312,7 @@ export default function App() {
           setTabs((ts) => ts.map((t) => (t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === from ? { ...t, table: to, title: to } : t)))
         }
         onOpenDiagram={openDiagram}
+        onOpenBuilder={openBuilder}
         onTableDropped={(connId, ns, table) =>
           closeTabs(tabsRef.current.filter((t) => t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === table).map((t) => t.id))
         }
@@ -332,6 +349,7 @@ export default function App() {
           onConnect={connect}
           onNewConnection={() => setDialog({ editing: null })}
           onHistory={() => commands.emit("history:open")}
+          onOpenBuilder={openBuilder}
           onCloseAll={() => closeTabs(tabsRef.current.map((t) => t.id))}
           quote={(connId, name) => {
             const kind = connections.find((c) => c.id === connId)?.kind;

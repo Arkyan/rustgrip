@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, History, Plug, Plus, Search, SquareTerminal, Table, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, History, Plug, Plus, Search, SquareTerminal, Table, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -31,6 +31,7 @@ interface Props {
   onConnect: (id: string) => void;
   onNewConnection: () => void;
   onHistory: () => void;
+  onOpenBuilder: (connId: string, ns: string | null) => void;
   onCloseAll: () => void;
   quote: (connId: string, name: string) => string;
 }
@@ -125,6 +126,14 @@ export function CommandPalette(p: Props) {
       ["New console", <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
       ["New connection", <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
       ["Query history", <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
+      [
+        "New query builder",
+        <Workflow size={14} />,
+        () => {
+          const c = p.connections.find((x) => p.conn[x.id]?.status === "connected") ?? p.connections[0];
+          if (c) p.onOpenBuilder(c.id, null);
+        },
+      ],
       ["Close all tabs", <XCircle size={14} />, p.onCloseAll],
       ["Check for updates", <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       ["Connect all", <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],

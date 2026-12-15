@@ -45,6 +45,12 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   backend; save console results as CSV / JSON; dump a schema to a `.sql` file (structure + data on MySQL/MariaDB and
   SQLite, data only on Postgres); CSV import with preview, delimiter / header detection and column mapping, in one
   transaction; open a `.sql` file in a new console.
+- **Visual query builder** (schema menu, the icon on a schema in the tree, or the command palette): pick tables
+  (click or drag them onto the canvas), they're joined through their foreign keys; drag a column onto another to join
+  them yourself, click a join to make it LEFT / RIGHT / FULL. Tick the columns to show, then set aggregates (count,
+  sum, average...), names and sort order in a grid; add conditions with plain operators (equal to, contains, between,
+  in the list, empty...), joined with AND / OR. The SQL is written live (with GROUP BY and HAVING when needed),
+  runs in the tab (`Ctrl+Enter`) or opens in a console to finish by hand. Saved with the tab.
 - **Command palette** (`Ctrl+K` / `Ctrl+P`): fuzzy search over tables of every connected database, open tabs,
   connections and actions.
 - **Auto-update**: signed updates from GitHub releases (see [CI/CD](#cicd)).
@@ -66,15 +72,16 @@ npm run tauri build
 
 UI only in a browser (mocked backend, no DB needed): `npm run dev` then http://localhost:1420
 
-Backend tests:
+Tests:
 
 ```bash
-cd src-tauri && cargo test
+npm test                      # frontend (Vitest)
+cd src-tauri && cargo test    # backend
 ```
 
 ## CI/CD
 
-- **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck + build, `npm audit`,
+- **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck, Vitest, build, `npm audit`,
   `cargo fmt`, `clippy -D warnings` and tests on Windows / macOS / Linux, and `cargo-deny`
   (security advisories, licenses, crates.io only).
 - **Releases** (`.github/workflows/release.yml`): [release-please](https://github.com/googleapis/release-please)
@@ -111,9 +118,11 @@ src/
   components/TableView    data editor (pages, filter, cell edits)
   components/StructureEditor, RelationDialog, TableOps   columns, relations, indexes, tables
   components/ErDiagram    ER diagram
+  components/QueryBuilder visual query builder (canvas, columns, conditions)
   components/CommandPalette, HistoryPanel, ImportDialog, UpdateBanner
   ddl.ts                  ALTER / CREATE TABLE generation per dialect
   sql.ts                  statement splitting
+  queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)
   dev/tauriMock.ts        mocked backend for `npm run dev`
   monaco.ts / monaco-core.ts   minimal Monaco (SQL only) + autocompletion
 ```

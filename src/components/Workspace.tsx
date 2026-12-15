@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Database, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo } from "lucide-react";
+import { ArrowRightToLine, Copy, Database, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -9,6 +9,7 @@ import { KindIcon } from "./KindIcon";
 import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
+import { QueryBuilder } from "./QueryBuilder";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 
@@ -61,7 +62,7 @@ export function Workspace(p: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const isConsole = tab && tab.kind !== "table";
+  const isConsole = tab && (tab.kind ?? "console") === "console";
   const insertFromHistory = (e: HistoryEntry) => {
     if (isConsole && tab.connId === e.connId) editor.current?.insert(e.sql);
     else p.onOpenConsole(e.connId, e.namespace, e.sql);
@@ -151,6 +152,8 @@ export function Workspace(p: Props) {
                 <Table size={14} className="ic-table" />
               ) : t.kind === "diagram" ? (
                 <Network size={14} className="accent" />
+              ) : t.kind === "builder" ? (
+                <Workflow size={14} className="accent" />
               ) : c ? (
                 <KindIcon kind={c.kind} size={15} />
               ) : (
@@ -184,6 +187,20 @@ export function Workspace(p: Props) {
           kind={connection.kind}
           namespace={tab.namespace ?? ""}
           onOpenTable={(ns, table, view) => p.onOpenTable(tab.connId!, ns, table, view)}
+        />
+      ) : tab.kind === "builder" && tab.connId && connection ? (
+        <QueryBuilder
+          key={tab.id}
+          tab={tab}
+          kind={connection.kind}
+          connected={state?.status === "connected"}
+          run={run}
+          onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onChange={(query, sql) => p.onUpdate(tab.id, { query, sql })}
+          onRun={(sql) => p.onRun(tab.id, sql)}
+          onCancel={() => p.onCancel(tab.id)}
+          onOpenConsole={(sql) => p.onOpenConsole(tab.connId, tab.namespace, sql)}
+          onOpenTable={(table) => p.onOpenTable(tab.connId!, tab.namespace ?? "", table)}
         />
       ) : tab.kind === "table" && tab.connId && tab.table ? (
         <TableView
