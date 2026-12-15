@@ -260,6 +260,10 @@ macro_rules! my_fk {
     };
 }
 
+// Declared after the FK query macros, which it uses.
+#[path = "snapshot.rs"]
+pub mod snapshot;
+
 pub struct Session {
     backend: Backend,
     console_handle: ConsoleHandle,

@@ -204,6 +204,35 @@ export interface SchemaGraph {
   foreignKeys: ForeignKey[];
 }
 
+export interface SnapshotIndex {
+  name: string;
+  /** "(expression)" for an expression part. */
+  columns: string[];
+  unique: boolean;
+  primary: boolean;
+  /** Backs a constraint (Postgres UNIQUE / PRIMARY KEY, SQLite UNIQUE in the table definition). */
+  constraint: boolean;
+  /** pg_get_indexdef on Postgres, the stored sql on SQLite. */
+  definition: string | null;
+}
+
+export interface SnapshotTable {
+  name: string;
+  kind: "table" | "view";
+  columns: ColumnInfo[];
+  foreignKeys: ForeignKey[];
+  indexes: SnapshotIndex[];
+  /** Definitions are `CHECK (...)`. */
+  checks: { name: string; definition: string }[];
+  /** View: its query (its CREATE VIEW on SQLite). SQLite table: its CREATE TABLE. */
+  definition: string | null;
+}
+
+/** The whole structure of a schema, for the schema comparison. */
+export interface SchemaSnapshot {
+  tables: SnapshotTable[];
+}
+
 export interface CsvPreview {
   delimiter: string;
   rows: string[][];
@@ -265,6 +294,7 @@ export const api = {
   applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
     invoke<number>("apply_changes", { id, namespace, table, changes }),
   schemaGraph: (id: string, namespace: string) => invoke<SchemaGraph>("schema_graph", { id, namespace }),
+  schemaSnapshot: (id: string, namespace: string) => invoke<SchemaSnapshot>("schema_snapshot", { id, namespace }),
   tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
   /** SQLite table rebuild: the script it would run (apply = false), or runs it and returns it. */

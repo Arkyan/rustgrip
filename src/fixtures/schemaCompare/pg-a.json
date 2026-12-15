@@ -1,0 +1,318 @@
+{
+  "tables": [
+    {
+      "name": "audit",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "nextval('rustgrip_cmp_a.audit_id_seq'::regclass)",
+          "extra": null
+        },
+        {
+          "name": "at",
+          "dataType": "timestamp with time zone",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "now()",
+          "extra": null
+        },
+        {
+          "name": "what",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "audit_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX audit_pkey ON rustgrip_cmp_a.audit USING btree (id)"
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "big_orders",
+      "kind": "view",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "qty",
+          "dataType": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "checks": [],
+      "definition": " SELECT id,\n    qty\n   FROM rustgrip_cmp_a.\"order\"\n  WHERE (qty > 10);"
+    },
+    {
+      "name": "customer",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": "identity"
+        },
+        {
+          "name": "email",
+          "dataType": "character varying(200)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "name",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "'anon'::text",
+          "extra": null
+        },
+        {
+          "name": "created_at",
+          "dataType": "timestamp with time zone",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "now()",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "customer_email_key",
+          "columns": [
+            "email"
+          ],
+          "unique": true,
+          "primary": false,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX customer_email_key ON rustgrip_cmp_a.customer USING btree (email)"
+        },
+        {
+          "name": "customer_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX customer_pkey ON rustgrip_cmp_a.customer USING btree (id)"
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "huge_orders",
+      "kind": "view",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "checks": [],
+      "definition": " SELECT id\n   FROM rustgrip_cmp_a.big_orders\n  WHERE (qty > 100);"
+    },
+    {
+      "name": "order",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "nextval('rustgrip_cmp_a.order_id_seq'::regclass)",
+          "extra": null
+        },
+        {
+          "name": "customer_id",
+          "dataType": "bigint",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "product_id",
+          "dataType": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "qty",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "1",
+          "extra": null
+        },
+        {
+          "name": "note",
+          "dataType": "character varying(50)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "order_customer_id_fkey",
+          "namespace": "rustgrip_cmp_a",
+          "table": "order",
+          "columns": [
+            "customer_id"
+          ],
+          "refNamespace": "rustgrip_cmp_a",
+          "refTable": "customer",
+          "refColumns": [
+            "id"
+          ],
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE"
+        },
+        {
+          "name": "order_product_id_fkey",
+          "namespace": "rustgrip_cmp_a",
+          "table": "order",
+          "columns": [
+            "product_id"
+          ],
+          "refNamespace": "rustgrip_cmp_a",
+          "refTable": "product",
+          "refColumns": [
+            "id"
+          ],
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "order_customer_idx",
+          "columns": [
+            "customer_id"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": "CREATE INDEX order_customer_idx ON rustgrip_cmp_a.\"order\" USING btree (customer_id)"
+        },
+        {
+          "name": "order_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX order_pkey ON rustgrip_cmp_a.\"order\" USING btree (id)"
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "product",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "nextval('rustgrip_cmp_a.product_id_seq'::regclass)",
+          "extra": null
+        },
+        {
+          "name": "sku",
+          "dataType": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "price",
+          "dataType": "numeric(12,2)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "product_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX product_pkey ON rustgrip_cmp_a.product USING btree (id)"
+        },
+        {
+          "name": "product_sku_lower",
+          "columns": [
+            "(expression)"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": "CREATE INDEX product_sku_lower ON rustgrip_cmp_a.product USING btree (lower(sku))"
+        }
+      ],
+      "checks": [
+        {
+          "name": "product_price_check",
+          "definition": "CHECK ((price >= (0)::numeric))"
+        }
+      ],
+      "definition": null
+    }
+  ]
+}

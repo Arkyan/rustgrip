@@ -118,6 +118,31 @@ const handlers: Record<string, (a: any) => unknown> = {
     referencedBy: table === "users" ? [fkLogsUsers] : [],
     indexes: [{ name: `pk_${table}`, columns: ["id"], unique: true, primary: true }],
   }),
+  // "Demo SQLite" is the up-to-date schema; the other connections are a slightly older copy of it.
+  schema_snapshot: ({ id }) => {
+    const pk = { name: "PRIMARY", columns: ["id"], unique: true, primary: true, constraint: true, definition: null };
+    const snapshot = Object.entries(tables).map(([name, t]) => ({
+      name,
+      kind: "table",
+      columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey, default: null, extra: null })),
+      foreignKeys: name === "logs" ? [fkLogsUsers] : [],
+      indexes: [pk, ...(name === "logs" ? [{ name: "idx_logs_at", columns: ["at"], unique: false, primary: false, constraint: false, definition: "CREATE INDEX idx_logs_at ON logs (at)" }] : [])],
+      checks: [],
+      definition: (handlers.table_ddl({ table: name }) as string).trim().replace(/;$/, ""),
+    }));
+    if (id === "demo") {
+      snapshot.push({ ...snapshot[0], name: "active_users", kind: "view", columns: [], foreignKeys: [], indexes: [], definition: "CREATE VIEW active_users AS SELECT * FROM users WHERE score > 0" });
+      return { tables: snapshot };
+    }
+    const users = snapshot.find((t) => t.name === "users")!;
+    users.columns = users.columns.filter((c) => c.name !== "vehicle").map((c) => (c.name === "score" ? { ...c, dataType: "TEXT" } : c));
+    users.columns.push({ name: "legacy_code", dataType: "TEXT", nullable: true, primaryKey: false, default: null, extra: null });
+    const logs = snapshot.find((t) => t.name === "logs")!;
+    logs.foreignKeys = [];
+    logs.indexes = [pk];
+    snapshot.push({ ...logs, name: "old_sessions", columns: logs.columns.slice(0, 2), definition: 'CREATE TABLE "old_sessions" (id INTEGER PRIMARY KEY, user_id INTEGER)' });
+    return { tables: snapshot };
+  },
   table_ddl: ({ table }) => {
     const t = tables[table];
     if (!t) throw "No such table or view";

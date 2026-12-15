@@ -91,6 +91,14 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   sum, average...), names and sort order in a grid; add conditions with plain operators (equal to, contains, between,
   in the list, empty...), joined with AND / OR. The SQL is written live (with GROUP BY and HAVING when needed),
   runs in the tab (`Ctrl+Enter`) or opens in a console to finish by hand. Saved with the tab.
+- **Schema compare** (schema menu *Compare schema with…*, or the command palette): pick a source and a target schema
+  of the same kind of database (connections of the same folder first, e.g. dev / staging / prod) to list what differs
+  in the structure, table by table (tables, views, columns with type / NULL / DEFAULT, primary keys, unique constraints,
+  indexes, foreign keys, checks; not the data), and get the SQL that brings the target to the source: drops first,
+  then new tables, columns, constraints and indexes, foreign keys last. Destructive statements (DROP TABLE / COLUMN,
+  narrowing type changes) are marked `-- DESTRUCTIVE` and left out unless *Include destructive changes* is ticked;
+  on SQLite, what ALTER can't do is listed as "needs a table rebuild". Copy it, save it or open it in a console on the
+  target: nothing runs by itself.
 - **Command palette** (`Ctrl+K` / `Ctrl+P`): fuzzy search over tables of every connected database, open tabs,
   connections and actions.
 - **Auto-update**: signed updates from GitHub releases (see [CI/CD](#cicd)).
@@ -119,9 +127,9 @@ npm test                      # frontend (Vitest)
 cd src-tauri && cargo test    # backend
 ```
 
-Postgres tests (DDL, dump and restore, results past the row cap) also run against a real server when
+Postgres tests (DDL, dump and restore, results past the row cap, schema compare round trip) also run against a real server when
 `RUSTGRIP_TEST_PG` names one, e.g. `RUSTGRIP_TEST_PG=127.0.0.1:5432` (user `postgres`, password in
-`RUSTGRIP_TEST_PG_PASSWORD`); they create and drop the schema `rustgrip_test`.
+`RUSTGRIP_TEST_PG_PASSWORD`); they create and drop the schemas `rustgrip_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`.
 
 ## CI/CD
 
@@ -155,6 +163,7 @@ src-tauri/src/
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
   ddl.rs      creation SQL of a table / view (DDL view, Postgres dump structure)
   rebuild.rs  SQLite table rebuild (CREATE TABLE parser, 12-step procedure)
+  snapshot.rs whole-schema structure in a few catalog queries (schema compare)
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
 src/
@@ -167,6 +176,7 @@ src/
   components/StructureEditor, RelationDialog, TableOps   columns, relations, indexes, tables
   components/ErDiagram    ER diagram
   components/QueryBuilder visual query builder (canvas, columns, conditions)
+  schemaDiff.ts           schema compare: diff of two snapshots + migration script (SchemaCompare: picker and tab)
   components/CommandPalette, HistoryPanel, ImportDialog, UpdateBanner
   ddl.ts                  ALTER / CREATE TABLE generation per dialect
   sql.ts                  statement splitting

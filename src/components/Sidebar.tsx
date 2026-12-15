@@ -9,6 +9,8 @@ import { confirmDialog, promptDialog } from "./Dialogs";
 import { commands } from "../history";
 import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
+import { compareSchema } from "./SchemaCompare";
+import { GitCompareArrows } from "lucide-react";
 import { api, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
@@ -510,6 +512,7 @@ function NamespaceNode(props: {
             { label: t("New table…"), icon: <Grid2x2Plus size={13} />, run: create },
             { label: t("ER diagram"), icon: <Network size={13} />, run: () => props.onOpenDiagram(c.id, ns) },
             { label: t("Query builder"), icon: <Workflow size={13} />, run: () => props.onOpenBuilder(c.id, ns) },
+            { label: t("Compare schema with…"), icon: <GitCompareArrows size={13} />, run: () => compareSchema({ connId: c.id, namespace: ns }) },
             { label: t("New console here"), icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
             {
               label: t("Refresh"),
