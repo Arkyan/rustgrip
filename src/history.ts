@@ -50,6 +50,13 @@ function write() {
 }
 
 const normalize = (sql: string) => sql.trim().replace(/\s+/g, " ");
+// Normalized SQL per entry, so adding a query doesn't re-normalize the whole history.
+const normalized = new WeakMap<HistoryEntry, string>();
+const normalizedOf = (e: HistoryEntry) => {
+  let n = normalized.get(e);
+  if (n === undefined) normalized.set(e, (n = normalize(e.sql)));
+  return n;
+};
 
 export const history = {
   all: () => entries,
@@ -58,7 +65,8 @@ export const history = {
   add(e: Omit<HistoryEntry, "id" | "runs">, kind?: DbKind) {
     const sql = redactSecrets(e.sql.trim(), kind);
     if (!sql) return;
-    const same = entries.findIndex((x) => x.connId === e.connId && normalize(x.sql) === normalize(sql));
+    const key = normalize(sql);
+    const same = entries.findIndex((x) => x.connId === e.connId && normalizedOf(x) === key);
     const runs = same >= 0 ? entries[same].runs + 1 : 1;
     if (same >= 0) entries.splice(same, 1);
     entries.unshift({ ...e, sql, runs, id: `${e.at.toString(36)}${Math.random().toString(36).slice(2, 6)}` });

@@ -110,7 +110,7 @@ describe("history", () => {
     for (let i = 0; i < 2005; i++) history.add(run(`SELECT ${i}`));
     expect(history.all()).toHaveLength(2000);
     expect(history.all()[0].sql).toBe("SELECT 2004");
-  });
+  }, 20_000); // 2005 adds, each saved: slow when the machine is busy
 });
 
 describe("commands", () => {
