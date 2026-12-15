@@ -38,6 +38,9 @@ export interface ConnectionConfig {
   sslMode?: SslMode;
   /** CA certificate (PEM) to verify the server with, instead of the system roots. */
   sslCa?: string | null;
+  /** Client certificate and its unencrypted private key (PEM paths, picked in a file dialog), for mutual TLS. */
+  sslCert?: string | null;
+  sslKey?: string | null;
   /** Folder (project) the connection is filed under; null = top level. */
   folder?: string | null;
 }

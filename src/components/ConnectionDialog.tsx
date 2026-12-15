@@ -139,6 +139,12 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
     if (path) set({ sslCa: path });
   };
 
+  const browseClient = async (field: "sslCert" | "sslKey") => {
+    const extensions = field === "sslCert" ? ["pem", "crt", "cer"] : ["pem", "key"];
+    const path = await browse([{ name: field === "sslCert" ? t("Certificates") : t("Private keys"), extensions }, allFiles()]);
+    if (path) set(field === "sslCert" ? { sslCert: path } : { sslKey: path });
+  };
+
   const ssh = cfg.ssh;
   const jump = ssh?.jump ?? null;
   const setJump = (patch: Partial<JumpHost>) => ssh && jump && set({ ssh: { ...ssh, jump: { ...jump, ...patch } } });
@@ -283,6 +289,38 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
                     </button>
                   </div>
                 </label>
+                {(["sslCert", "sslKey"] as const).map((field) => (
+                  <label key={field}>
+                    <span>
+                      {field === "sslCert" ? t("Client certificate") : t("Client key")}{" "}
+                      <span className="hint">{field === "sslCert" ? t("(optional, PEM)") : t("(PEM, no passphrase)")}</span>
+                    </span>
+                    <div className="input-btn">
+                      <input
+                        value={cfg[field] ?? ""}
+                        placeholder={t("not set")}
+                        readOnly
+                        disabled={tls === "disable"}
+                        title={
+                          cfg[field] ||
+                          t("For servers that authenticate clients by certificate (mutual TLS). Keys protected by a passphrase aren't supported.")
+                        }
+                      />
+                      {cfg[field] && (
+                        <button
+                          className="btn"
+                          onClick={() => set(field === "sslCert" ? { sslCert: null } : { sslKey: null })}
+                          title={t("Clear")}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                      <button className="btn" disabled={tls === "disable"} onClick={() => browseClient(field)} title={t("Browse")}>
+                        <FolderOpen size={14} />
+                      </button>
+                    </div>
+                  </label>
+                ))}
                 {remote && !tls.startsWith("verify") && (
                   <div className="warn-line span2">
                     {t(

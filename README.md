@@ -10,7 +10,8 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 ## Features
 
 - **SQLite, MySQL, MariaDB, PostgreSQL** (sqlx, TLS via rustls: off, if available, required, or required with
-  certificate / host name verification, optionally against your own CA certificate)
+  certificate / host name verification, optionally against your own CA certificate; client certificates (mutual TLS)
+  for MySQL / MariaDB / Postgres, with an unencrypted PEM key)
 - **SSH tunnels** (russh, password, private key or SSH agent (OpenSSH agent / Pageant on Windows, `SSH_AUTH_SOCK`
   elsewhere), optional jump host (ProxyJump), host keys *trust-on-first-use* with a mismatch alert, jump host included)
 - **Docker detection**: lists running MySQL/MariaDB/Postgres containers and pre-fills port, user, password and database from their env vars
@@ -171,7 +172,7 @@ src/
 - [x] Postgres dump with structure
 - [x] TLS modes with certificate verification, custom CA
 - [x] SSH agent / ProxyJump
-- [ ] TLS client certificates
+- [x] TLS client certificates
 - [x] Pagination of large results (server-side cursor) instead of the 10k cap
 - [ ] Redis, MongoDB, ClickHouse
 

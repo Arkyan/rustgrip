@@ -54,6 +54,22 @@ describe("i18n", () => {
     );
   });
 
+  it("translates TLS client certificate errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("The server rejected the client certificate (UnknownCA)")).toBe("Le serveur a refusé le certificat client (UnknownCA)");
+    expect(translateBackend("Can't read the client key C:\\certs\\client.key: Access is denied. (os error 5)")).toBe(
+      "Impossible de lire la clé client C:\\certs\\client.key : Access is denied. (os error 5)",
+    );
+    expect(
+      translateBackend(
+        "The client key /certs/c.key is protected by a passphrase, which Rustgrip can't use. Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private.",
+      ),
+    ).toBe(
+      "La clé client /certs/c.key est protégée par une phrase de passe, que Rustgrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe (openssl pkey -in key.pem -out key-plain.pem) et gardez ce fichier privé.",
+    );
+    expect(translateBackend("The client key doesn't match the client certificate")).toBe("La clé client ne correspond pas au certificat client");
+  });
+
   it("French entries keep the English placeholders, and aren't empty", () => {
     const problems: string[] = [];
     for (const [file, dict] of Object.entries(dicts)) {

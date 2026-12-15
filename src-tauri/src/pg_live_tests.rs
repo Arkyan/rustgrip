@@ -22,6 +22,8 @@ async fn open() -> Option<Session> {
         docker_container: None,
         ssl_mode: Default::default(),
         ssl_ca: None,
+        ssl_cert: None,
+        ssl_key: None,
         folder: None,
     };
     let password = std::env::var("RUSTGRIP_TEST_PG_PASSWORD").ok();
@@ -154,4 +156,48 @@ async fn postgres_results_past_the_cap() {
     assert_eq!(rows(&s, "SELECT 42").await[0][0], Value::from(42));
     assert!(s.fetch_rows(cursor, 10).await.is_err());
     s.close().await;
+}
+
+/// Mutual TLS, skipped unless `RUSTGRIP_TEST_PG_MTLS` names a server set up for it (`host:port`,
+/// `hostssl ... cert` in pg_hba.conf) and `RUSTGRIP_TEST_PG_MTLS_CERTS` the folder holding
+/// `ca.crt`, `client.crt` / `client.key` (CN=postgres, signed by the CA), `client-enc.key` (the
+/// same key with a passphrase) and `rogue.crt` / `rogue.key` (self-signed).
+#[tokio::test]
+async fn postgres_client_certificates() {
+    use crate::config::SslMode;
+    let (Ok(addr), Ok(dir)) = (std::env::var("RUSTGRIP_TEST_PG_MTLS"), std::env::var("RUSTGRIP_TEST_PG_MTLS_CERTS"))
+    else {
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let file = |name: &str| Some(format!("{dir}/{name}"));
+    let mut cfg = super::tests::sqlite_cfg(std::path::Path::new("x.db"));
+    cfg.kind = DbKind::Postgres;
+    cfg.host = host.into();
+    cfg.port = port.parse().unwrap();
+    cfg.user = "postgres".into();
+    cfg.ssl_mode = SslMode::VerifyFull;
+    cfg.ssl_ca = file("ca.crt");
+    let err = |r: crate::error::Result<Session>| r.err().expect("should fail").to_string();
+    assert!(!err(Session::open(&cfg, None, None).await).is_empty(), "the server wants a certificate");
+
+    cfg.ssl_cert = file("client.crt");
+    cfg.ssl_key = file("client.key");
+    for mode in [SslMode::VerifyFull, SslMode::VerifyCa, SslMode::Require, SslMode::Prefer] {
+        let mut c = cfg.clone();
+        c.ssl_mode = mode;
+        let s = Session::open(&c, None, None).await.unwrap();
+        assert_eq!(rows(&s, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()").await[0][0], Value::Bool(true));
+        s.close().await;
+    }
+
+    let mut c = cfg.clone();
+    c.ssl_key = file("rogue.key");
+    assert_eq!(err(Session::open(&c, None, None).await), "The client key doesn't match the client certificate");
+    c.ssl_key = file("client-enc.key");
+    assert!(err(Session::open(&c, None, None).await).contains("protected by a passphrase"));
+    c.ssl_cert = file("rogue.crt");
+    c.ssl_key = file("rogue.key");
+    let e = err(Session::open(&c, None, None).await);
+    assert!(e.starts_with("The server rejected the client certificate ("), "{e}");
 }

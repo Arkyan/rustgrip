@@ -286,24 +286,13 @@ impl Session {
                 (Backend::Sqlite { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Sqlite(raw))
             }
             DbKind::Mysql | DbKind::Mariadb => {
-                let mut opts =
-                    MySqlConnectOptions::new().host(&host).port(port).username(&cfg.user).password(password).ssl_mode(
-                        match tls_mode(cfg, tunnel.is_some())? {
-                            SslMode::Disable => MySqlSslMode::Disabled,
-                            SslMode::Prefer => MySqlSslMode::Preferred,
-                            SslMode::Require => MySqlSslMode::Required,
-                            SslMode::VerifyCa => MySqlSslMode::VerifyCa,
-                            SslMode::VerifyFull => MySqlSslMode::VerifyIdentity,
-                        },
-                    );
-                if let Some(ca) = ssl_ca(cfg) {
-                    opts = opts.ssl_ca(ca);
-                }
-                if let Some(db) = database {
-                    opts = opts.database(db);
-                }
-                let pool =
-                    MySqlPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
+                let opts = mysql_options(cfg, &host, port, password, database, tunnel.is_some())?;
+                let pool = MySqlPoolOptions::new()
+                    .max_connections(3)
+                    .acquire_timeout(timeout)
+                    .connect_with(opts)
+                    .await
+                    .map_err(|e| tls_error(cfg, e))?;
                 let mut console = pool.acquire().await?.detach();
                 let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()").fetch_one(&mut console).await?;
                 // A result paused past the row cap leaves the server waiting to send the rest:
@@ -312,24 +301,13 @@ impl Session {
                 (Backend::MySql { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::MySql(id))
             }
             DbKind::Postgres => {
-                let mut opts = PgConnectOptions::new()
-                    .host(&host)
-                    .port(port)
-                    .username(&cfg.user)
-                    .password(password)
-                    .database(database.unwrap_or("postgres"))
-                    .application_name("Rustgrip")
-                    .ssl_mode(match tls_mode(cfg, tunnel.is_some())? {
-                        SslMode::Disable => PgSslMode::Disable,
-                        SslMode::Prefer => PgSslMode::Prefer,
-                        SslMode::Require => PgSslMode::Require,
-                        SslMode::VerifyCa => PgSslMode::VerifyCa,
-                        SslMode::VerifyFull => PgSslMode::VerifyFull,
-                    });
-                if let Some(ca) = ssl_ca(cfg) {
-                    opts = opts.ssl_root_cert(ca);
-                }
-                let pool = PgPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
+                let opts = pg_options(cfg, &host, port, password, database, tunnel.is_some())?;
+                let pool = PgPoolOptions::new()
+                    .max_connections(3)
+                    .acquire_timeout(timeout)
+                    .connect_with(opts)
+                    .await
+                    .map_err(|e| tls_error(cfg, e))?;
                 let mut console = pool.acquire().await?.detach();
                 let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut console).await?;
                 (Backend::Postgres { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Postgres(pid))
@@ -1017,6 +995,155 @@ fn ssl_ca(cfg: &ConnectionConfig) -> Option<&str> {
     cfg.ssl_ca.as_deref().map(str::trim).filter(|p| !p.is_empty())
 }
 
+fn mysql_options(
+    cfg: &ConnectionConfig,
+    host: &str,
+    port: u16,
+    password: &str,
+    database: Option<&str>,
+    tunneled: bool,
+) -> Result<MySqlConnectOptions> {
+    let mut opts = MySqlConnectOptions::new().host(host).port(port).username(&cfg.user).password(password).ssl_mode(
+        match tls_mode(cfg, tunneled)? {
+            SslMode::Disable => MySqlSslMode::Disabled,
+            SslMode::Prefer => MySqlSslMode::Preferred,
+            SslMode::Require => MySqlSslMode::Required,
+            SslMode::VerifyCa => MySqlSslMode::VerifyCa,
+            SslMode::VerifyFull => MySqlSslMode::VerifyIdentity,
+        },
+    );
+    if let Some(ca) = ssl_ca(cfg) {
+        opts = opts.ssl_ca(ca);
+    }
+    if let Some(id) = client_identity(cfg)? {
+        opts = opts.ssl_client_cert_from_pem(id.cert).ssl_client_key_from_pem(id.key);
+    }
+    if let Some(db) = database {
+        opts = opts.database(db);
+    }
+    Ok(opts)
+}
+
+fn pg_options(
+    cfg: &ConnectionConfig,
+    host: &str,
+    port: u16,
+    password: &str,
+    database: Option<&str>,
+    tunneled: bool,
+) -> Result<PgConnectOptions> {
+    let mut opts = PgConnectOptions::new()
+        .host(host)
+        .port(port)
+        .username(&cfg.user)
+        .password(password)
+        .database(database.unwrap_or("postgres"))
+        .application_name("Rustgrip")
+        .ssl_mode(match tls_mode(cfg, tunneled)? {
+            SslMode::Disable => PgSslMode::Disable,
+            SslMode::Prefer => PgSslMode::Prefer,
+            SslMode::Require => PgSslMode::Require,
+            SslMode::VerifyCa => PgSslMode::VerifyCa,
+            SslMode::VerifyFull => PgSslMode::VerifyFull,
+        });
+    if let Some(ca) = ssl_ca(cfg) {
+        opts = opts.ssl_root_cert(ca);
+    }
+    if let Some(id) = client_identity(cfg)? {
+        opts = opts.ssl_client_cert_from_pem(id.cert).ssl_client_key_from_pem(id.key);
+    }
+    Ok(opts)
+}
+
+/// Client certificate and key for mutual TLS, as PEM.
+struct ClientIdentity {
+    cert: Vec<u8>,
+    key: Vec<u8>,
+}
+
+fn path_of(p: &Option<String>) -> Option<&str> {
+    p.as_deref().map(str::trim).filter(|p| !p.is_empty())
+}
+
+/// The client certificate and key, read here rather than by sqlx so a missing file or an
+/// encrypted key gets a clear message. `None` without TLS: there is nothing to send them over.
+fn client_identity(cfg: &ConnectionConfig) -> Result<Option<ClientIdentity>> {
+    if cfg.kind == DbKind::Sqlite || cfg.ssl_mode == SslMode::Disable {
+        return Ok(None);
+    }
+    let (cert, key) = match (path_of(&cfg.ssl_cert), path_of(&cfg.ssl_key)) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => {
+            return Err(Error::msg("A client certificate needs its private key: choose the client key too"));
+        }
+        (None, Some(_)) => {
+            return Err(Error::msg("A client key needs its certificate: choose the client certificate too"));
+        }
+        (Some(cert), Some(key)) => (cert, key),
+    };
+    let read = |what: &str, path: &str| {
+        std::fs::read(path).map_err(|e| Error::msg(format!("Can't read the client {what} {path}: {e}")))
+    };
+    let identity = ClientIdentity { cert: read("certificate", cert)?, key: read("key", key)? };
+    check_identity(&identity, cert, key)?;
+    Ok(Some(identity))
+}
+
+/// What rustls can't use, caught before connecting. rustls (through sqlx) reads only
+/// unencrypted keys: PKCS#8, PKCS#1 (RSA) or SEC1 (EC).
+fn check_identity(id: &ClientIdentity, cert_path: &str, key_path: &str) -> Result<()> {
+    let cert = String::from_utf8_lossy(&id.cert);
+    let key = String::from_utf8_lossy(&id.key);
+    if !cert.contains("-----BEGIN CERTIFICATE-----") {
+        return Err(Error::msg(format!("{cert_path} isn't a PEM certificate (-----BEGIN CERTIFICATE-----)")));
+    }
+    if key.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") || key.contains("Proc-Type: 4,ENCRYPTED") {
+        return Err(Error::msg(format!(
+            "The client key {key_path} is protected by a passphrase, which Rustgrip can't use. \
+             Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private."
+        )));
+    }
+    if !["-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----"]
+        .iter()
+        .any(|h| key.contains(h))
+    {
+        return Err(Error::msg(format!("{key_path} isn't a PEM private key (PKCS#8, RSA or EC)")));
+    }
+    Ok(())
+}
+
+/// Puts the TLS failures a client certificate can cause into words; other errors pass through.
+fn tls_error(cfg: &ConnectionConfig, e: sqlx::Error) -> Error {
+    if path_of(&cfg.ssl_cert).is_none() {
+        return e.into();
+    }
+    let detail = e.to_string();
+    if detail.contains("KeyMismatch") {
+        return Error::msg("The client key doesn't match the client certificate");
+    }
+    if detail.contains("failed to parse private key") {
+        return Error::msg("The client key's type isn't supported (use RSA, ECDSA or Ed25519)");
+    }
+    if let Some(alert) = detail.split("received fatal alert: ").nth(1) {
+        let alert = alert.split_whitespace().next().unwrap_or_default();
+        const REJECTED: [&str; 9] = [
+            "BadCertificate",
+            "UnsupportedCertificate",
+            "CertificateRevoked",
+            "CertificateExpired",
+            "CertificateUnknown",
+            "UnknownCA",
+            "AccessDenied",
+            "CertificateRequired",
+            "DecryptError",
+        ];
+        if REJECTED.contains(&alert) {
+            return Error::msg(format!("The server rejected the client certificate ({alert})"));
+        }
+    }
+    e.into()
+}
+
 // ---- value conversion ------------------------------------------------------
 
 fn text(v: Value) -> Option<String> {
@@ -1205,6 +1332,8 @@ mod tests {
             docker_container: None,
             ssl_mode: Default::default(),
             ssl_ca: None,
+            ssl_cert: None,
+            ssl_key: None,
             folder: None,
         }
     }
@@ -1484,6 +1613,83 @@ mod value_tests {
         let parsed: ConnectionConfig =
             serde_json::from_str(r#"{"name":"p","kind":"postgres","sslMode":"verify-full"}"#).unwrap();
         assert_eq!(parsed.ssl_mode, SslMode::VerifyFull);
+    }
+
+    #[test]
+    fn client_certificates() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-mtls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let cert = file("client.crt", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
+        let key = file("client.key", "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n");
+        let mut cfg = super::tests::sqlite_cfg(std::path::Path::new("x.db"));
+        cfg.kind = DbKind::Postgres;
+        assert!(client_identity(&cfg).unwrap().is_none(), "no client certificate by default");
+
+        cfg.ssl_cert = Some(cert.clone());
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("choose the client key too"));
+        cfg.ssl_cert = Some(" ".into());
+        cfg.ssl_key = Some(key.clone());
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("choose the client certificate too"));
+        cfg.ssl_cert = Some(format!(" {cert} "));
+        let id = client_identity(&cfg).unwrap().unwrap();
+        assert!(id.cert.starts_with(b"-----BEGIN CERTIFICATE-----"));
+        assert!(id.key.starts_with(b"-----BEGIN PRIVATE KEY-----"));
+
+        // Option building, for both server kinds: the PEM goes inline, read once here.
+        let pg = format!("{:?}", pg_options(&cfg, "db", 5432, "", None, false).unwrap());
+        assert!(pg.contains("ssl_client_cert: Some(Inline(") && pg.contains("ssl_client_key: Some(Inline("), "{pg}");
+        cfg.kind = DbKind::Mariadb;
+        cfg.ssl_mode = SslMode::VerifyCa;
+        let my = mysql_options(&cfg, "db", 3306, "", Some("app"), true).unwrap();
+        assert!(matches!(my.get_ssl_mode(), MySqlSslMode::VerifyCa));
+        let my = format!("{my:?}");
+        assert!(my.contains("ssl_client_cert: Some(Inline(") && my.contains("ssl_client_key: Some(Inline("), "{my}");
+        cfg.ssl_mode = SslMode::Disable;
+        assert!(client_identity(&cfg).unwrap().is_none(), "nothing to send without TLS");
+        let my = format!("{:?}", mysql_options(&cfg, "db", 3306, "", None, false).unwrap());
+        assert!(my.contains("ssl_client_cert: None"), "{my}");
+        cfg.ssl_mode = SslMode::Require;
+
+        // Files rustls can't use get a clear message before connecting.
+        cfg.ssl_key = Some(dir.join("missing.key").to_string_lossy().into_owned());
+        assert!(client_identity(&cfg).err().unwrap().to_string().starts_with("Can't read the client key "));
+        cfg.ssl_key =
+            Some(file("enc.key", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIF\n-----END ENCRYPTED PRIVATE KEY-----\n"));
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("protected by a passphrase"));
+        cfg.ssl_key = Some(file(
+            "legacy.key",
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nMIIE\n-----END RSA PRIVATE KEY-----\n",
+        ));
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("protected by a passphrase"));
+        cfg.ssl_key = Some(cert.clone());
+        assert!(
+            client_identity(&cfg).err().unwrap().to_string().ends_with("isn't a PEM private key (PKCS#8, RSA or EC)")
+        );
+        cfg.ssl_key = Some(key.clone());
+        cfg.ssl_cert = Some(key.clone());
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("isn't a PEM certificate"));
+        cfg.ssl_cert = Some(cert);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // TLS failures caused by the certificate are put into words.
+        let mismatch = sqlx::Error::Tls("keys may not be consistent: KeyMismatch".into());
+        assert_eq!(tls_error(&cfg, mismatch).to_string(), "The client key doesn't match the client certificate");
+        let alert =
+            sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, "received fatal alert: UnknownCA"));
+        assert_eq!(tls_error(&cfg, alert).to_string(), "The server rejected the client certificate (UnknownCA)");
+        let other = sqlx::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "received fatal alert: HandshakeFailure",
+        ));
+        assert!(tls_error(&cfg, other).to_string().ends_with("received fatal alert: HandshakeFailure"));
+        cfg.ssl_cert = None;
+        let mismatch = sqlx::Error::Tls("keys may not be consistent: KeyMismatch".into());
+        assert!(tls_error(&cfg, mismatch).to_string().contains("KeyMismatch"), "no client certificate, no rewording");
     }
 
     #[test]

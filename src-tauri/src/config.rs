@@ -91,6 +91,12 @@ pub struct ConnectionConfig {
     /// CA certificate (PEM) to check the server against, instead of the system roots.
     #[serde(default)]
     pub ssl_ca: Option<String>,
+    /// Client certificate (PEM) for mutual TLS. A path: the file is read when connecting.
+    #[serde(default)]
+    pub ssl_cert: Option<String>,
+    /// Private key (PEM, unencrypted) of the client certificate.
+    #[serde(default)]
+    pub ssl_key: Option<String>,
     /// Folder (project) the connection is filed under in the tree; `None` = top level.
     #[serde(default)]
     pub folder: Option<String>,
@@ -163,6 +169,12 @@ impl Store {
 
     pub fn get(&self, id: &str) -> Option<ConnectionConfig> {
         self.data.connections.iter().find(|c| c.id == id).cloned()
+    }
+
+    /// Whether a saved connection already uses `path` as its client certificate or key: the
+    /// user picked it in a file dialog back then, so editing or duplicating it may keep it.
+    pub fn has_client_file(&self, path: &str) -> bool {
+        self.data.connections.iter().any(|c| [&c.ssl_cert, &c.ssl_key].into_iter().flatten().any(|p| p.trim() == path))
     }
 
     pub fn upsert(&mut self, mut cfg: ConnectionConfig, secrets: &Secrets) -> Result<ConnectionConfig> {
@@ -319,6 +331,8 @@ mod tests {
             docker_container: None,
             ssl_mode: Default::default(),
             ssl_ca: None,
+            ssl_cert: None,
+            ssl_key: None,
             folder: None,
         }
     }
@@ -466,6 +480,40 @@ mod tests {
         assert_eq!(ssh.jump.unwrap().host, "bastion");
         let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
         assert!(!raw.to_lowercase().contains("secret"), "no secrets in the file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn client_certificate_paths() {
+        // Files saved before client certificates load without them.
+        let raw = r#"{"connections":[{"id":"a","name":"prod","kind":"mysql","host":"db","port":3306,"user":"app",
+            "sslMode":"verify-ca","sslCa":"/etc/ca.pem"}]}"#;
+        let file: StoreFile = serde_json::from_str(raw).unwrap();
+        let old = &file.connections[0];
+        assert_eq!(old.ssl_ca.as_deref(), Some("/etc/ca.pem"));
+        assert_eq!((old.ssl_cert.as_deref(), old.ssl_key.as_deref()), (None, None));
+
+        // New fields round-trip under their camelCase names, as paths.
+        let mut c = cfg("mtls");
+        c.ssl_cert = Some("C:/certs/client.crt".into());
+        c.ssl_key = Some("C:/certs/client.key".into());
+        let json = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            (json["sslCert"].as_str(), json["sslKey"].as_str()),
+            (Some("C:/certs/client.crt"), Some("C:/certs/client.key"))
+        );
+        let back: ConnectionConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back.ssl_cert, c.ssl_cert);
+        assert_eq!(back.ssl_key, c.ssl_key);
+
+        let dir = std::env::temp_dir().join(format!("rustgrip-mtls-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.clone()).unwrap();
+        assert!(!store.has_client_file("C:/certs/client.key"));
+        store.upsert(c, &Secrets::default()).unwrap();
+        let store = Store::load(dir.clone()).unwrap();
+        assert!(store.has_client_file("C:/certs/client.crt"));
+        assert!(store.has_client_file("C:/certs/client.key"));
+        assert!(!store.has_client_file("C:/certs/other.key"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
