@@ -166,6 +166,12 @@ describe("analyze", () => {
     expect([ctx.replaceStart, ctx.replaceEnd]).toEqual([14, 19]);
   });
 
+  it("replaces the whole word when the cursor is inside it", () => {
+    const ctx = at("SELECT em|ail FROM users");
+    expect(ctx).toMatchObject({ prefix: "em", expect: "column" });
+    expect([ctx.replaceStart, ctx.replaceEnd]).toEqual([7, 12]);
+  });
+
   it("knows the table just joined", () => {
     expect(at("SELECT * FROM users u JOIN logs l ON |").joinTarget?.name).toBe("logs");
     expect(at("SELECT * FROM users u JOIN logs l ON l.id = 1 AND |").joinTarget).toBeNull();

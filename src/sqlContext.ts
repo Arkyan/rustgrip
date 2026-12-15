@@ -270,6 +270,8 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
     if (t.type === "word") {
       ctx.prefix = sql.slice(t.start, offset);
       ctx.replaceStart = t.start;
+      // The whole word: picking `email` with the cursor in `em|ail` gives `email`, not `emailail`.
+      ctx.replaceEnd = t.end;
     } else if (t.type === "ident") {
       ctx.quote = t.text[0];
       ctx.prefix = sql.slice(t.start + 1, Math.min(offset, t.open ? t.end : t.end - 1));
