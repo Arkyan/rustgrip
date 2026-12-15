@@ -215,9 +215,11 @@ export const api = {
   schemaGraph: (id: string, namespace: string) => invoke<SchemaGraph>("schema_graph", { id, namespace }),
   tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
+  /** Creation SQL of a table or view (SHOW CREATE / sqlite_master / rebuilt from the Postgres catalogs). */
+  tableDdl: (id: string, namespace: string, table: string) => invoke<string>("table_ddl", { id, namespace, table }),
   exportTable: (
     id: string,
-    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string },
+    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string; safeCsv?: boolean },
   ) => invoke<number>("export_table", { id, request }),
   dumpSchema: (id: string, namespace: string, path: string, includeData: boolean) =>
     invoke<number>("dump_schema", { id, namespace, path, includeData }),

@@ -352,6 +352,7 @@ export function ResultGrid(p: Props) {
               const r = e.currentTarget.getBoundingClientRect();
               openMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} }, [
                 { label: t("Save as {format}…", { format: "CSV" }), icon: <Rows3 size={13} />, run: () => exportResult(result, "csv") },
+                { label: t("Save as {format}…", { format: t("CSV (safe for Excel)") }), icon: <Rows3 size={13} />, run: () => exportResult(result, "csv", true) },
                 { label: t("Save as {format}…", { format: "JSON" }), icon: <Braces size={13} />, run: () => exportResult(result, "json") },
               ]);
             }}

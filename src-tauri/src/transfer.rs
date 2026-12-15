@@ -6,6 +6,7 @@ use std::path::Path;
 use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
+use super::ddl::PgRelation;
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -24,6 +25,9 @@ pub struct ExportRequest {
     pub filter: Option<String>,
     pub format: ExportFormat,
     pub path: String,
+    /// CSV: prefix text cells a spreadsheet would run as a formula with `'`.
+    #[serde(default)]
+    pub safe_csv: bool,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +149,10 @@ struct Formatter {
     columns: Vec<String>,
     batch: Vec<String>,
     first: bool,
+    /// Postgres: INSERTs give values for `GENERATED ALWAYS` identity columns.
+    overriding: bool,
+    /// See `spreadsheet_safe`.
+    csv_safe: bool,
 }
 
 const SQL_BATCH: usize = 100;
@@ -189,6 +197,14 @@ impl Formatter {
         if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
     }
 
+    /// A CSV cell, made spreadsheet-safe when asked. Only text: numbers (even negative) are data.
+    fn csv_cell(&self, v: Out) -> String {
+        match v {
+            Out::Text(s) if self.csv_safe => Self::csv_field(Out::Text(spreadsheet_safe(s))),
+            v => Self::csv_field(v),
+        }
+    }
+
     fn json_value(v: Out) -> serde_json::Value {
         match v {
             Out::Null => serde_json::Value::Null,
@@ -207,8 +223,7 @@ impl Formatter {
         self.columns = columns;
         match self.format {
             ExportFormat::Csv => {
-                self.columns.iter().map(|c| Self::csv_field(Out::Text(c.clone()))).collect::<Vec<_>>().join(",")
-                    + "\r\n"
+                self.columns.iter().map(|c| self.csv_cell(Out::Text(c.clone()))).collect::<Vec<_>>().join(",") + "\r\n"
             }
             ExportFormat::Json => "[\n".into(),
             ExportFormat::Sql => String::new(),
@@ -217,7 +232,7 @@ impl Formatter {
 
     fn row(&mut self, values: Vec<Out>) -> String {
         match self.format {
-            ExportFormat::Csv => values.into_iter().map(Self::csv_field).collect::<Vec<_>>().join(",") + "\r\n",
+            ExportFormat::Csv => values.into_iter().map(|v| self.csv_cell(v)).collect::<Vec<_>>().join(",") + "\r\n",
             ExportFormat::Json => {
                 let obj: serde_json::Map<String, serde_json::Value> =
                     self.columns.iter().cloned().zip(values.into_iter().map(Self::json_value)).collect();
@@ -239,7 +254,8 @@ impl Formatter {
             return String::new();
         }
         let cols = self.columns.iter().map(|c| self.quote_ident(c)).collect::<Vec<_>>().join(", ");
-        let out = format!("INSERT INTO {} ({cols}) VALUES\n{};\n", self.target, self.batch.join(",\n"));
+        let overriding = if self.overriding { " OVERRIDING SYSTEM VALUE" } else { "" };
+        let out = format!("INSERT INTO {} ({cols}){overriding} VALUES\n{};\n", self.target, self.batch.join(",\n"));
         self.batch.clear();
         out
     }
@@ -253,10 +269,21 @@ impl Formatter {
     }
 }
 
+/// CSV injection: a cell starting with one of these runs as a formula in Excel / LibreOffice
+/// (`=HYPERLINK(...)`, `@SUM(...)`, `-2+3`). A leading `'` makes the spreadsheet show it as text.
+fn spreadsheet_safe(s: String) -> String {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s }
+}
+
 /// Text for a `-- ...` line of a dump. Names and the server's version string come from
 /// the database: a line break in them would end the comment and run as SQL on restore.
 fn comment(s: &str) -> String {
     s.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect()
+}
+
+/// Banner before each table (or part) of a dump; the name goes through `comment`.
+fn section(name: &str) -> String {
+    format!("-- ----------------------------\n-- {}\n-- ----------------------------\n", comment(name))
 }
 
 async fn create(path: &str) -> Result<BufWriter<File>> {
@@ -330,6 +357,8 @@ impl Session {
             columns: vec![],
             batch: vec![],
             first: true,
+            overriding: false,
+            csv_safe: req.safe_csv,
         };
         let mut w = create(&req.path).await?;
         let n = self.stream_rows(sql, columns, &mut f, &mut w).await?;
@@ -337,7 +366,7 @@ impl Session {
         Ok(n)
     }
 
-    /// Writes a SQL dump of a schema: structure (MySQL / SQLite) and data.
+    /// Writes a SQL dump of a schema: structure, and data when `include_data`.
     pub async fn dump_schema(&self, ns: &str, path: &str, include_data: bool) -> Result<u64> {
         let tables: Vec<String> =
             self.tables(ns).await?.into_iter().filter(|t| t.kind == "table").map(|t| t.name).collect();
@@ -351,21 +380,21 @@ impl Session {
             Dialect::Sqlite => w.write_all(b"PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n\n").await?,
             Dialect::Postgres => {
                 w.write_all(
-                    b"-- Data only: Rustgrip doesn't rebuild Postgres DDL (sequences, types, ...).\n\
-                      -- Use pg_dump --schema-only for the structure.\nBEGIN;\n\n",
+                    b"-- Structure rebuilt from the catalogs: tables, columns, constraints, indexes, comments and the\n\
+                      -- sequences the defaults use. Not included: types, functions, triggers, views, grants.\n\
+                      -- Foreign keys and indexes are added after the data.\nBEGIN;\n\n",
                 )
                 .await?
             }
         }
 
         let mut total = 0;
-        for table in &tables {
-            w.write_all(
-                format!("-- ----------------------------\n-- {}\n-- ----------------------------\n", comment(table))
-                    .as_bytes(),
-            )
-            .await?;
-            for ddl in self.table_ddl(ns, table).await? {
+        if dialect == Dialect::Postgres {
+            total = self.dump_postgres(ns, &tables, include_data, &mut w).await?;
+        }
+        for table in tables.iter().filter(|_| dialect != Dialect::Postgres) {
+            w.write_all(section(table).as_bytes()).await?;
+            for ddl in self.dump_ddl(ns, table).await? {
                 w.write_all(format!("{ddl};\n").as_bytes()).await?;
             }
             w.write_all(b"\n").await?;
@@ -377,6 +406,8 @@ impl Session {
                     columns: vec![],
                     batch: vec![],
                     first: true,
+                    overriding: false,
+                    csv_safe: false,
                 };
                 let sql = format!("SELECT * FROM {}", self.qualified(ns, table));
                 total += self.stream_rows(sql, vec![], &mut f, &mut w).await?;
@@ -392,9 +423,80 @@ impl Session {
         Ok(total)
     }
 
-    /// DROP + CREATE statements for one table (empty on Postgres, see dump_schema).
-    async fn table_ddl(&self, ns: &str, table: &str) -> Result<Vec<String>> {
-        let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    /// Postgres dump body: every table created (without foreign keys) and filled, then the
+    /// foreign keys, indexes and comments, so the order of the tables doesn't matter.
+    async fn dump_postgres(
+        &self,
+        ns: &str,
+        tables: &[String],
+        include_data: bool,
+        w: &mut BufWriter<File>,
+    ) -> Result<u64> {
+        let mut rels: Vec<PgRelation> = Vec::with_capacity(tables.len());
+        for t in tables {
+            rels.push(self.pg_relation(ns, t).await?);
+        }
+        w.write_all(format!("CREATE SCHEMA IF NOT EXISTS {};\n", quote_ansi(ns)).as_bytes()).await?;
+        if !rels.is_empty() {
+            // One statement, so foreign keys between these tables don't block it.
+            let names = rels.iter().map(PgRelation::qualified).collect::<Vec<_>>().join(", ");
+            w.write_all(format!("DROP TABLE IF EXISTS {names};\n").as_bytes()).await?;
+        }
+        w.write_all(b"\n").await?;
+
+        let mut total = 0;
+        for rel in &rels {
+            w.write_all(section(&rel.name).as_bytes()).await?;
+            for ddl in rel.create(false) {
+                w.write_all(format!("{ddl};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
+            if !include_data {
+                continue;
+            }
+            // Generated columns can't be inserted into: the server computes them again.
+            let columns: Vec<String> =
+                rel.columns.iter().filter(|c| c.generated.is_empty()).map(|c| quote_ansi(&c.name)).collect();
+            if !columns.is_empty() {
+                let mut f = Formatter {
+                    format: ExportFormat::Sql,
+                    dialect: Dialect::Postgres,
+                    target: rel.qualified(),
+                    columns: vec![],
+                    batch: vec![],
+                    first: true,
+                    overriding: rel.columns.iter().any(|c| c.identity == "a"),
+                    csv_safe: false,
+                };
+                let sql = format!("SELECT {} FROM {}", columns.join(", "), rel.qualified());
+                total += self.stream_rows(sql, vec![], &mut f, w).await?;
+            }
+            for s in rel.sequence_values() {
+                w.write_all(format!("{s};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
+        }
+
+        let parts: [(&str, Vec<String>); 3] = [
+            ("Foreign keys", rels.iter().flat_map(PgRelation::foreign_keys).collect()),
+            ("Indexes", rels.iter().flat_map(|r| r.indexes.clone()).collect()),
+            ("Comments", rels.iter().flat_map(PgRelation::comments).collect()),
+        ];
+        for (title, all) in parts {
+            if all.is_empty() {
+                continue;
+            }
+            w.write_all(section(title).as_bytes()).await?;
+            for s in all {
+                w.write_all(format!("{s};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
+        }
+        Ok(total)
+    }
+
+    /// DROP + CREATE statements for one MySQL / SQLite table.
+    async fn dump_ddl(&self, ns: &str, table: &str) -> Result<Vec<String>> {
         Ok(match self.dialect() {
             Dialect::MySql => {
                 let rows = self.meta_dynamic(format!("SHOW CREATE TABLE {}", self.qualified(ns, table))).await?;
@@ -402,16 +504,11 @@ impl Session {
                 vec![format!("DROP TABLE IF EXISTS {}", self.quote(table)), create]
             }
             Dialect::Sqlite => {
-                let sql = format!(
-                    "SELECT sql FROM {}.sqlite_master WHERE tbl_name = {} AND sql IS NOT NULL \
-                     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END",
-                    quote_ansi(ns),
-                    lit(table)
-                );
                 let mut out = vec![format!("DROP TABLE IF EXISTS {}", self.quote(table))];
-                out.extend(self.meta_dynamic(sql).await?.into_iter().filter_map(|r| r.into_iter().next().flatten()));
+                out.extend(self.sqlite_ddl(ns, table).await?);
                 out
             }
+            // See dump_postgres.
             Dialect::Postgres => vec![],
         })
     }
@@ -583,6 +680,7 @@ newline', 3, 3, NULL);"
             filter: filter.map(Into::into),
             format,
             path,
+            safe_csv: false,
         };
 
         assert_eq!(s.export_table(export(ExportFormat::Csv, p("i.csv"), None)).await.unwrap(), 3);
@@ -638,7 +736,16 @@ mod format_tests {
     use super::*;
 
     fn fmt(format: ExportFormat, dialect: Dialect) -> Formatter {
-        Formatter { format, dialect, target: "\"t\"".into(), columns: vec![], batch: vec![], first: true }
+        Formatter {
+            format,
+            dialect,
+            target: "\"t\"".into(),
+            columns: vec![],
+            batch: vec![],
+            first: true,
+            overriding: false,
+            csv_safe: false,
+        }
     }
 
     #[test]
@@ -723,6 +830,40 @@ mod format_tests {
         let mut f = fmt(ExportFormat::Csv, Dialect::Sqlite);
         assert_eq!(f.begin(vec!["id".into(), "a,b".into()]), "id,\"a,b\"\r\n");
         assert_eq!(f.row(vec![Out::Raw("1".into()), Out::Null]), "1,\r\n");
+    }
+
+    #[test]
+    fn csv_cells_safe_for_spreadsheets() {
+        for formula in ["=1+1", "+1", "-1+2", "@SUM(A1)", "\tx", "\rx", "=HYPERLINK(\"http://x\",\"y\")"] {
+            assert_eq!(spreadsheet_safe(formula.into()), format!("'{formula}"));
+        }
+        assert_eq!(spreadsheet_safe("plain".into()), "plain");
+        assert_eq!(spreadsheet_safe("a=b".into()), "a=b", "only the first character counts");
+        assert_eq!(spreadsheet_safe(String::new()), "");
+
+        let mut safe = fmt(ExportFormat::Csv, Dialect::Sqlite);
+        safe.csv_safe = true;
+        assert_eq!(safe.begin(vec!["id".into(), "=name".into()]), "id,'=name\r\n", "headers are text too");
+        assert_eq!(
+            safe.row(vec![Out::Raw("-5".into()), Out::Text("-5".into()), Out::Text("=a,b".into()), Out::Null]),
+            "-5,'-5,\"'=a,b\",\r\n",
+            "a negative number stays a number; text is prefixed, then quoted as usual"
+        );
+        assert_eq!(safe.row(vec![Out::Bool(true), Out::Bytes(vec![1])]), "true,0x01\r\n");
+        assert_eq!(safe.row(vec![Out::Text("\rx".into())]), "\"'\rx\"\r\n");
+
+        let mut plain = fmt(ExportFormat::Csv, Dialect::Sqlite);
+        plain.begin(vec!["a".into()]);
+        assert_eq!(plain.row(vec![Out::Text("=1+1".into())]), "=1+1\r\n", "opt-in only");
+    }
+
+    #[test]
+    fn postgres_inserts_override_identity() {
+        let mut f = fmt(ExportFormat::Sql, Dialect::Postgres);
+        f.overriding = true;
+        f.begin(vec!["id".into()]);
+        f.row(vec![Out::Raw("1".into())]);
+        assert_eq!(f.end(), "INSERT INTO \"t\" (\"id\") OVERRIDING SYSTEM VALUE VALUES\n(1);\n");
     }
 
     #[test]

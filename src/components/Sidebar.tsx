@@ -511,12 +511,8 @@ function NamespaceNode(props: {
             },
             { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(ns) },
             "-",
-            {
-              label: c.kind === "postgres" ? t("Dump data to SQL file…") : t("Dump to SQL file (structure + data)…"),
-              icon: <DatabaseBackup size={13} />,
-              run: () => dumpSchema(c.id, ns, true),
-            },
-            c.kind !== "postgres" && { label: t("Dump structure only…"), icon: <ArchiveRestore size={13} />, run: () => dumpSchema(c.id, ns, false) },
+            { label: t("Dump to SQL file (structure + data)…"), icon: <DatabaseBackup size={13} />, run: () => dumpSchema(c.id, ns, true) },
+            { label: t("Dump structure only…"), icon: <ArchiveRestore size={13} />, run: () => dumpSchema(c.id, ns, false) },
           ])
         }
       >
@@ -612,6 +608,11 @@ function TableNode({ c, ns, t: tb, onOpenConsole, onOpenTable, onTableRenamed, o
             { label: t("Copy SELECT"), icon: <ClipboardCopy size={13} />, run: () => copyText(`SELECT * FROM ${quoteIdent(c.kind, tb.name)}`) },
             "-",
             { label: t("Export as {format}…", { format: "CSV" }), icon: <FileSpreadsheet size={13} />, run: () => exportTable(c.id, ns, tb.name, "csv") },
+            {
+              label: t("Export as {format}…", { format: t("CSV (safe for Excel)") }),
+              icon: <FileSpreadsheet size={13} />,
+              run: () => exportTable(c.id, ns, tb.name, "csv", null, true),
+            },
             { label: t("Export as {format}…", { format: "SQL INSERTs" }), icon: <FileCode size={13} />, run: () => exportTable(c.id, ns, tb.name, "sql") },
             { label: t("Import CSV…"), icon: <FileUp size={13} />, run: () => importCsv({ connId: c.id, namespace: ns, table: tb.name }) },
             "-",
