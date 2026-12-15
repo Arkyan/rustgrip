@@ -3,6 +3,7 @@ import { monaco, setEditorContext } from "../monaco";
 import { statementAt } from "../sql";
 import type { DbKind } from "../api";
 import type { ConsoleTab } from "../App";
+import { monacoTheme } from "../theme";
 
 export interface SqlEditorHandle {
   runCurrent: () => void;
@@ -92,7 +93,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
 
   useEffect(() => {
     const ed = monaco.editor.create(host.current!, {
-      theme: "rustgrip-dark",
+      theme: monacoTheme(),
       automaticLayout: true,
       minimap: { enabled: false },
       fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",

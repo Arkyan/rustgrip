@@ -4,6 +4,7 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles.css";
 import { getLang } from "./i18n";
+import "./theme";
 
 document.documentElement.lang = getLang();
 
