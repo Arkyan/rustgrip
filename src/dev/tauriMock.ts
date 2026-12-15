@@ -187,7 +187,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     // "many_rows" stands for a large result: 10 000 rows first, then pages up to 25 000.
     if (/many_rows/i.test(sql)) {
       mockCursor = { id: (mockCursor?.id ?? 0) + 1, next: 10_000 };
-      const result = { columns: [{ name: "n", typeName: "INTEGER" }], rows: manyRows(0, 10_000), rowsAffected: 0, truncated: false, elapsedMs: 3.1 };
+      const result = { columns: [{ name: "n", typeName: "INTEGER" }], rows: manyRows(0, 10_000), rowsAffected: 0, truncated: false, elapsedMs: 3.1, readOnly: "computed" };
       return { results: [{ ...result, cursor: mockCursor.id }], error: null, elapsedMs: 3.1 };
     }
     mockCursor = null;
@@ -206,8 +206,18 @@ const handlers: Record<string, (a: any) => unknown> = {
   release_rows: ({ cursor }) => {
     if (mockCursor?.id === cursor) mockCursor = null;
   },
+  // Editable in place: the columns come from "users", with its primary key.
   executeResult: () => ({
-    results: [{ columns: tables.users.columns, rows: tables.users.rows.slice(0, 50), rowsAffected: 0, truncated: false, elapsedMs: 0.8 }],
+    results: [
+      {
+        columns: tables.users.columns,
+        rows: tables.users.rows.slice(0, 50),
+        rowsAffected: 0,
+        truncated: false,
+        elapsedMs: 0.8,
+        source: { namespace: "main", table: "users", columns: tables.users.columns.map((c) => c.name), key: ["id"] },
+      },
+    ],
     error: null,
     elapsedMs: 0.8,
   }),

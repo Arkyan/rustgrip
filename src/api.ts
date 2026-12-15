@@ -118,7 +118,23 @@ export interface StatementResult {
   elapsedMs: number;
   /** The console query paused on this result (row cap reached): more rows can be fetched with it. */
   cursor?: number | null;
+  /** The table the result can be edited in (from the driver's column metadata). */
+  source?: ResultSource | null;
+  /** Why it can't be (results with columns only). */
+  readOnly?: SourceReadOnly | null;
 }
+
+/** The single base table a console result comes from. */
+export interface ResultSource {
+  namespace: string;
+  table: string;
+  /** For each result column, the table column it shows; null for computed columns. */
+  columns: (string | null)[];
+  /** Columns identifying a row: the primary key, or a unique key on NOT NULL columns. */
+  key: string[];
+}
+
+export type SourceReadOnly = "computed" | "severalTables" | "view" | "temporary" | "unknownTable" | "noKey" | "keyMissing";
 
 /** The next rows of a paused console result. */
 export interface ResultPage {
