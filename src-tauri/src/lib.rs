@@ -3,6 +3,7 @@ mod db;
 mod docker;
 mod error;
 mod tunnel;
+mod ui_state;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ struct AppState {
     /// Files the user chose in a dialog opened by `pick_file`, and what for. The file
     /// commands only touch these, so script running in the WebView can't name its own paths.
     files: std::sync::Mutex<HashSet<(PathBuf, Access)>>,
+    /// Consoles, history, favorites, preferences (see ui_state.rs).
+    ui: ui_state::UiState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -124,6 +127,16 @@ async fn delete_connection(state: State<'_, AppState>, id: String) -> Result<()>
         s.close().await;
     }
     state.store.lock().await.remove(&id)
+}
+
+#[tauri::command]
+async fn load_ui_state(state: State<'_, AppState>) -> Result<Option<String>> {
+    state.ui.load().await
+}
+
+#[tauri::command]
+async fn save_ui_state(state: State<'_, AppState>, data: String) -> Result<()> {
+    state.ui.save(&data).await
 }
 
 #[tauri::command]
@@ -408,11 +421,12 @@ pub fn run() {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let dir = app.path().app_config_dir()?;
-            let store = Store::load(dir)?;
+            let store = Store::load(dir.clone())?;
             app.manage(AppState {
                 store: Mutex::new(store),
                 sessions: RwLock::new(HashMap::new()),
                 files: Default::default(),
+                ui: ui_state::UiState::new(dir),
             });
             Ok(())
         })
@@ -451,6 +465,8 @@ pub fn run() {
             save_text_file,
             pick_file,
             docker_discover,
+            load_ui_state,
+            save_ui_state,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RustGrip");

@@ -309,6 +309,9 @@ const handlers: Record<string, (a: any) => unknown> = {
     elapsedMs: 0.8,
   }),
   docker_discover: () => [],
+  // The browser build keeps its state in its own storage only.
+  load_ui_state: () => null,
+  save_ui_state: () => {},
   export_table: ({ request }) => {
     console.info("[mock] export", request);
     return tables[request.table].rows.length;

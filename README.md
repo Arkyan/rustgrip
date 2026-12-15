@@ -54,6 +54,9 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Dark / light theme**: follows the system (live), or pick Dark or Light with the theme button next to the language button, or from the command palette
 - Passwords stored in the **OS keychain** (Windows Credential Manager / macOS Keychain / Secret Service), never in plain text
 - **Consoles** like DataGrip: one dedicated DB connection per session (`USE`, `SET`, transactions and temp tables persist), SQL kept across restarts
+- **Interface state on disk**: open consoles and their SQL, the query history, favorite queries, theme, language and
+  layout are saved in `ui-state.json` in the config folder, next to `connections.json`, so they survive a cleared
+  WebView cache and are the same in every build of the app (dev or installed)
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script (one result tab per statement; if a statement fails, the results before it are kept)
 - **Context-aware autocompletion** for the statement under the cursor: tables, views and schemas after `FROM` / `JOIN` /
   `UPDATE` / `INTO`; in expressions the columns of the tables in scope (aliases, CTEs and subqueries included, ambiguous
@@ -209,6 +212,7 @@ the Rust cache is only written from `master`, and release builds don't use cache
 src-tauri/src/
   lib.rs      Tauri commands + state (sessions, store)
   config.rs   saved connections and folders (JSON) + keychain secrets + known_hosts
+  ui_state.rs consoles, history, favorites and preferences on disk (ui-state.json)
   db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
               data edits, cancellation
   paging.rs   console results past the row cap: the paused row stream and its pages
@@ -237,6 +241,7 @@ src/
   sql.ts                  statement splitting
   sqlContext.ts, sqlCompletion.ts, sqlFunctions.ts   completion: cursor context, suggestions, functions per dialect
   history.ts, favorites.ts, redact.ts   query history, favorite queries, passwords masked before saving
+  uiState.ts              the UI's storage loaded from / saved to disk (merged once with an older storage)
   paging.ts, csv.ts       loading more rows of a console result; CSV writing (formula-safe option)
   theme.ts                dark / light / system theme (CSS variables + Monaco theme)
   rowEdits.ts, resultEdit.ts   pending grid edits -> changes; when a console result is editable (ResultEditing)
