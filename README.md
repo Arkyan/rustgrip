@@ -64,7 +64,8 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   violation rolls everything back); the preview shows the whole script.
 - **DDL view** (DDL tab of a table or view): its creation SQL, read-only, with a Copy button. `SHOW CREATE TABLE / VIEW`
   on MySQL/MariaDB, the stored SQL of the table, its indexes and triggers on SQLite; rebuilt from the catalogs on Postgres
-  (columns, identity / generated columns, collations, constraints, indexes, triggers, comments, view definitions).
+  (columns, identity / generated columns with their sequence options, collations, constraints, indexes, triggers,
+  comments, view definitions, PARTITION BY / PARTITION OF / INHERITS).
 - **Tables**: create a table (columns, primary key, auto-increment, NOT NULL, defaults, live SQL preview), rename it
   (open tabs follow), empty or drop it, both confirmed by typing the table name.
 - **ER diagram** (schema menu or the icon in the tree): auto layout, drag cards, pan, zoom, fit, keys-only mode, find table;
@@ -80,11 +81,15 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Export / import**: export a table (honouring the `WHERE` filter) to CSV, JSON or SQL `INSERT`s, streamed by the
   backend; save console results as CSV / JSON. *CSV (safe for Excel)* puts a `'` before text cells starting with
   `=`, `+`, `-`, `@`, tab or carriage return, so a spreadsheet doesn't run them as formulas (numbers are left alone).
-  Dump a schema to a `.sql` file, structure + data or structure only, in one transaction on restore; on Postgres the
-  structure is rebuilt from the catalogs (tables, sequences used by defaults, constraints, indexes, comments) and foreign
-  keys and indexes are added after the data, so table order doesn't matter (custom types, functions, triggers, views and
-  grants aren't included). CSV import with preview, delimiter / header detection and column mapping, in one
-  transaction; open a `.sql` file in a new console.
+  Dump a schema to a `.sql` file, structure + data or structure only, in one transaction on restore. On Postgres the
+  structure is rebuilt from the catalogs so the dump restores into an empty database: the extensions the schema uses,
+  sequences (with their start / increment / bounds / cycle, identity options too), enums, composite types, domains,
+  range types and functions / procedures in dependency order, then the tables (partitioned tables with their
+  partitions, inheritance) and their rows (each row once, from the partitions), then foreign keys, indexes, views and
+  materialized views in dependency order, triggers (after the data, so restoring doesn't fire them) and comments.
+  The dump first drops what it recreates, so it can be restored again over itself. Not included: grants, owners,
+  row-level security policies, rules, aggregates, operators, foreign tables. CSV import with preview, delimiter / header
+  detection and column mapping, in one transaction; open a `.sql` file in a new console.
 - **Visual query builder** (schema menu, the icon on a schema in the tree, or the command palette): pick tables
   (click or drag them onto the canvas), they're joined through their foreign keys; drag a column onto another to join
   them yourself, click a join to make it LEFT / RIGHT / FULL. Tick the columns to show, then set aggregates (count,
@@ -164,6 +169,7 @@ src-tauri/src/
   ddl.rs      creation SQL of a table / view (DDL view, Postgres dump structure)
   rebuild.rs  SQLite table rebuild (CREATE TABLE parser, 12-step procedure)
   snapshot.rs whole-schema structure in a few catalog queries (schema compare)
+  pgdump.rs   Postgres schema dumps: types, functions, views, triggers, dependency order
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
 src/
@@ -198,7 +204,7 @@ src/
 - [x] Favorite queries
 - [x] DDL view
 - [x] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)
-- [x] Postgres dump with structure
+- [x] Postgres dump with structure: types, domains, functions, views, triggers, partitions, extensions
 - [x] TLS modes with certificate verification, custom CA
 - [x] SSH agent / ProxyJump
 - [x] TLS client certificates
