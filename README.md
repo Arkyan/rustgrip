@@ -57,7 +57,11 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **WHERE filter with autocompletion** (the table's columns first, then functions and SQL keywords).
 - **Structure editor** (Data / Structure tab, or the icon on a table in the tree): add, drop, rename columns, change
   type / NOT NULL / DEFAULT, with a preview of the generated `ALTER TABLE` before applying. Postgres and SQLite apply it in a
-  transaction; on SQLite, changing the type / NULL / DEFAULT of an existing column (table rebuild) isn't supported yet.
+  transaction. On SQLite, what `ALTER TABLE` can't do (type / NOT NULL / DEFAULT of an existing column, adding or
+  dropping a foreign key or a UNIQUE constraint) rebuilds the table, following SQLite's 12-step procedure in one transaction:
+  new table from the stored `CREATE TABLE` (AUTOINCREMENT and its counter, WITHOUT ROWID, STRICT, collations, generated
+  columns, CHECK / UNIQUE kept), data copied, indexes and triggers recreated, `foreign_key_check` before committing (any
+  violation rolls everything back); the preview shows the whole script.
 - **DDL view** (DDL tab of a table or view): its creation SQL, read-only, with a Copy button. `SHOW CREATE TABLE / VIEW`
   on MySQL/MariaDB, the stored SQL of the table, its indexes and triggers on SQLite; rebuilt from the catalogs on Postgres
   (columns, identity / generated columns, collations, constraints, indexes, triggers, comments, view definitions).
@@ -150,6 +154,7 @@ src-tauri/src/
   result_source.rs  which table a console result comes from (to edit it in place)
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
   ddl.rs      creation SQL of a table / view (DDL view, Postgres dump structure)
+  rebuild.rs  SQLite table rebuild (CREATE TABLE parser, 12-step procedure)
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
 src/
@@ -182,7 +187,7 @@ src/
 - [x] Connection folders, English / French UI
 - [x] Favorite queries
 - [x] DDL view
-- [ ] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)
+- [x] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)
 - [x] Postgres dump with structure
 - [x] TLS modes with certificate verification, custom CA
 - [x] SSH agent / ProxyJump

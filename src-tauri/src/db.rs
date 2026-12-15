@@ -34,6 +34,8 @@ pub mod paging;
 #[cfg(test)]
 #[path = "pg_live_tests.rs"]
 mod pg_live_tests;
+#[path = "rebuild.rs"]
+pub mod rebuild;
 #[path = "result_source.rs"]
 pub mod result_source;
 

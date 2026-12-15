@@ -2738,3 +2738,11 @@ kbd {
 .grid-toolbar .pending {
   margin: 0 2px 0 4px;
 }
+
+/* ---------- sqlite rebuild ---------- */
+.rebuild-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}

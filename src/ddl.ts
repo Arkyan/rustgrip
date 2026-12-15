@@ -113,6 +113,68 @@ export interface DdlPlan {
   statements: string[];
   /** Changes the dialect can't do in place; Apply stays disabled while there are any. */
   problems: string[];
+  /** SQLite: the changes need a table rebuild, planned and run by the backend (statements is empty). */
+  rebuild?: RebuildSpec;
+}
+
+/** What a SQLite table rebuild must change (src-tauri/src/rebuild.rs). Existing columns go by their
+ *  current name (`orig`); only the changed fields are set. */
+export interface RebuildSpec {
+  columns: { orig?: string; name: string; type?: string; nullable?: boolean; default?: string }[];
+  dropColumns: string[];
+  dropForeignKeys: { columns: string[]; refTable: string }[];
+  addForeignKeys: { columns: string[]; refTable: string; refColumns: string[]; onDelete: string; onUpdate: string }[];
+  dropIndexes: string[];
+  addIndexes: { name: string; columns: string[]; unique: boolean }[];
+}
+
+const columnChanges = (d: ColumnDraft) => {
+  const o = d.orig!;
+  return {
+    type: d.type.trim() !== o.dataType,
+    nullable: d.nullable !== o.nullable,
+    default: d.default.trim() !== initialDefault("sqlite", o).trim(),
+  };
+};
+
+/** SQLite can't change an existing column, add a relation to one, or drop a relation or a UNIQUE
+ *  constraint in place: those need a table rebuild. */
+function sqliteRebuild(drafts: ColumnDraft[], fks: FkDraft[], indexes: IndexDraft[], table: string): RebuildSpec | undefined {
+  const newCols = new Set(drafts.filter((d) => !d.orig && !d.dropped).map((d) => d.name));
+  const needed =
+    drafts.some((d) => d.orig && !d.dropped && Object.values(columnChanges(d)).some(Boolean)) ||
+    fks.some((f) => (f.orig ? f.dropped : !f.dropped && !(f.columns.length === 1 && newCols.has(f.columns[0])))) ||
+    indexes.some((ix) => ix.orig && ix.dropped && !ix.orig.primary && ix.orig.name.startsWith("sqlite_autoindex"));
+  if (!needed) return undefined;
+  const columns: RebuildSpec["columns"] = [];
+  for (const d of drafts) {
+    if (d.dropped) continue;
+    if (!d.orig) {
+      if (d.name.trim()) columns.push({ name: d.name, type: d.type.trim(), nullable: d.nullable, default: d.default.trim() });
+      continue;
+    }
+    const c = columnChanges(d);
+    if (!c.type && !c.nullable && !c.default && d.name === d.orig.name) continue;
+    columns.push({
+      orig: d.orig.name,
+      name: d.name,
+      ...(c.type && { type: d.type.trim() }),
+      ...(c.nullable && { nullable: d.nullable }),
+      ...(c.default && { default: d.default.trim() }),
+    });
+  }
+  return {
+    columns,
+    dropColumns: drafts.filter((d) => d.orig && d.dropped).map((d) => d.orig!.name),
+    dropForeignKeys: fks.filter((f) => f.orig && f.dropped).map((f) => ({ columns: f.orig!.columns, refTable: f.orig!.refTable })),
+    addForeignKeys: fks
+      .filter((f) => !f.orig && !f.dropped)
+      .map((f) => ({ columns: f.columns, refTable: f.refTable, refColumns: f.refColumns, onDelete: f.onDelete, onUpdate: f.onUpdate })),
+    dropIndexes: indexes.filter((ix) => ix.orig && ix.dropped && !ix.orig.primary).map((ix) => ix.orig!.name),
+    addIndexes: indexes
+      .filter((ix) => !ix.orig && !ix.dropped && ix.columns.length)
+      .map((ix) => ({ name: ix.name.trim() || defaultIndexName(table, ix.columns, ix.unique), columns: ix.columns, unique: ix.unique })),
+  };
 }
 
 export function generateDdl(
@@ -130,6 +192,7 @@ export function generateDdl(
   const out: string[] = [];
   const problems: string[] = [];
   const sqlite = kind === "sqlite";
+  const rebuild = sqlite ? sqliteRebuild(drafts, fks, indexes, table) : undefined;
 
   const refClause = (f: FkDraft) => {
     const cols = f.refColumns.filter(Boolean);
@@ -141,13 +204,14 @@ export function generateDdl(
 
   // 1. Drop relations and indexes first: they may depend on columns dropped below.
   for (const f of fks) {
-    if (!f.orig || !f.dropped) continue;
+    if (!f.orig || !f.dropped || rebuild) continue;
     if (sqlite) problems.push(t("SQLite can't drop the relation {columns} → {table} without rebuilding the table.", { columns: f.orig.columns.join(", "), table: f.orig.refTable }));
     else out.push(isMy(kind) ? `ALTER TABLE ${tbl} DROP FOREIGN KEY ${q(f.orig.name)}` : `ALTER TABLE ${tbl} DROP CONSTRAINT ${q(f.orig.name)}`);
   }
   for (const ix of indexes) {
     if (!ix.orig || !ix.dropped) continue;
     if (ix.orig.primary) problems.push(t("The primary key index can't be dropped from here."));
+    else if (rebuild) continue;
     else if (ix.orig.name.startsWith("sqlite_autoindex")) problems.push(t("{name} belongs to a UNIQUE constraint; SQLite can't drop it without rebuilding the table.", { name: ix.orig.name }));
     else if (isMy(kind)) out.push(`DROP INDEX ${q(ix.orig.name)} ON ${tbl}`);
     else out.push(`DROP INDEX ${qualify(ns, ix.orig.name)}`);
@@ -179,7 +243,7 @@ export function generateDdl(
   const inline = new Map<string, FkDraft>();
   for (const f of fks) {
     if (f.orig || f.dropped) continue;
-    if (sqlite) {
+    if (sqlite && !rebuild) {
       if (f.columns.length === 1 && newCols.has(f.columns[0])) inline.set(f.columns[0], f);
       else problems.push(t("SQLite can't add a relation to the existing column {columns}: create it on a new column instead.", { columns: f.columns.join(", ") }));
     }
@@ -187,6 +251,8 @@ export function generateDdl(
     const setNullOn = drafts.find((d) => f.columns.includes(d.name) && !d.nullable);
     if (setNullOn && (f.onDelete === "SET NULL" || f.onUpdate === "SET NULL")) problems.push(t('ON ... SET NULL needs "{name}" to accept NULL (uncheck Not null).', { name: setNullOn.name }));
   }
+
+  if (rebuild) return { statements: [], problems, rebuild };
 
   for (const d of drafts) {
     if (d.orig || d.dropped || !d.name.trim()) continue;

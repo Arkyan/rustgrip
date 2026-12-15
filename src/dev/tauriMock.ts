@@ -140,6 +140,27 @@ const handlers: Record<string, (a: any) => unknown> = {
       }
     }
   },
+  // The real plan comes from the stored CREATE TABLE; the mock only shows its shape and changes nothing.
+  sqlite_rebuild: ({ table, spec, apply }) => {
+    if (apply) console.info("[mock] rebuild", table, spec);
+    const tmp = `"main"."_rustgrip_new_${table}"`;
+    return {
+      script: [
+        "PRAGMA foreign_keys = OFF",
+        "PRAGMA legacy_alter_table = ON",
+        "BEGIN",
+        `CREATE TABLE ${tmp} (...)`,
+        `INSERT INTO ${tmp} (...) SELECT ... FROM "main"."${table}"`,
+        `DROP TABLE "main"."${table}"`,
+        `ALTER TABLE ${tmp} RENAME TO "${table}"`,
+        `PRAGMA "main".foreign_key_check("${table}")`,
+        "COMMIT",
+        "PRAGMA legacy_alter_table = OFF",
+        "PRAGMA foreign_keys = ON",
+      ],
+      warnings: [],
+    };
+  },
   fetch_table: ({ query }) => {
     const t = tables[query.table];
     const r = applyFilter(t, query.filter);

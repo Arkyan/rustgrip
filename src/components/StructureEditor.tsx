@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, KeyRound, Link2, ListTree, LoaderCircle, Plus, RotateCcw, Save, Trash2, TriangleAlert, Undo2 } from "lucide-react";
 import { api, errorMessage, type DbKind, type ForeignKey } from "../api";
 import {
-  canAlterColumn,
   defaultIndexName,
   draftFrom,
   fkFromMeta,
@@ -14,6 +13,7 @@ import {
   type IndexDraft,
 } from "../ddl";
 import { t, tn } from "../i18n";
+import { applyDdl, shownStatements, useRebuildPreview } from "../rebuild";
 import { schema } from "../schema";
 import { RelationDialog } from "./RelationDialog";
 import { toast } from "./Toasts";
@@ -63,8 +63,9 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
     () => (drafts ? generateDdl(kind, namespace, table, drafts, fks, indexes) : { statements: [], problems: [] }),
     [drafts, fks, indexes, kind, namespace, table],
   );
-  const { statements, problems } = plan;
-  const alterable = canAlterColumn(kind);
+  const rebuild = useRebuildPreview(connId, namespace, table, plan.rebuild);
+  const statements = shownStatements(plan, rebuild);
+  const problems = rebuild?.error ? [...plan.problems, rebuild.error] : plan.problems;
   const liveColumns = drafts?.filter((d) => !d.dropped) ?? [];
 
   const update = (key: string, patch: Partial<ColumnDraft>) => setDrafts((ds) => ds!.map((d) => (d.key === key ? { ...d, ...patch } : d)));
@@ -95,8 +96,8 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
       return;
     setSaving(true);
     try {
-      await api.runDdl(connId, statements);
-      toast.success(tn(statements.length, "Structure updated ({n} statement)", "Structure updated ({n} statements)"));
+      const n = await applyDdl(connId, namespace, table, plan);
+      toast.success(tn(n, "Structure updated ({n} statement)", "Structure updated ({n} statements)"));
       await load();
       onChanged();
     } catch (e) {
@@ -148,7 +149,6 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
           <tbody>
             {drafts.map((d) => {
               const o = d.orig;
-              const lockedAttr = !!o && !alterable;
               const changed =
                 !o || d.name !== o.name || d.type.trim() !== o.dataType || d.nullable !== o.nullable || d.default.trim() !== draftFrom(kind, o, 0).default.trim();
               const fk = fkOf(d.name);
@@ -162,16 +162,15 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                     <input
                       list={`types-${kind}`}
                       value={d.type}
-                      disabled={d.dropped || lockedAttr}
-                      title={lockedAttr ? t("SQLite can't change a column's type in place") : undefined}
+                      disabled={d.dropped}
                       onChange={(e) => update(d.key, { type: e.target.value })}
                     />
                   </td>
                   <td className="center">
-                    <input type="checkbox" checked={!d.nullable} disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { nullable: !e.target.checked })} />
+                    <input type="checkbox" checked={!d.nullable} disabled={d.dropped} onChange={(e) => update(d.key, { nullable: !e.target.checked })} />
                   </td>
                   <td>
-                    <input className="mono" value={d.default} placeholder={t("none")} disabled={d.dropped || lockedAttr} onChange={(e) => update(d.key, { default: e.target.value })} />
+                    <input className="mono" value={d.default} placeholder={t("none")} disabled={d.dropped} onChange={(e) => update(d.key, { default: e.target.value })} />
                   </td>
                   <td>
                     {fk ? (
@@ -181,8 +180,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                     ) : (
                       !d.dropped &&
                       d.name && (
-                        <button className="link-btn" onClick={() => setRelation({ column: d.name })} disabled={kind === "sqlite" && !!o}
-                          title={kind === "sqlite" && o ? t("SQLite: only on a column being added") : t("Add a relation from this column")}>
+                        <button className="link-btn" onClick={() => setRelation({ column: d.name })} title={t("Add a relation from this column")}>
                           <Link2 size={12} /> {t("link")}
                         </button>
                       )
@@ -203,11 +201,6 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
             <option key={t} value={t} />
           ))}
         </datalist>
-        {!alterable && (
-          <p className="muted small note">
-            {t("SQLite can add, drop and rename columns; changing type, NOT NULL or DEFAULT of an existing column needs a table rebuild (not supported yet).")}
-          </p>
-        )}
 
         {/* ---------------- relations ---------------- */}
         <div className="section-head">
@@ -358,10 +351,10 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
         <div className="ddl-head">
           <span className="small muted">{statements.length ? t("SQL to run ({n})", { n: statements.length }) : t("No changes")}</span>
           <div className="grow" />
-          <button className="btn btn-ghost" onClick={load} disabled={saving || (!statements.length && !problems.length)}>
+          <button className="btn btn-ghost" onClick={load} disabled={saving || (!statements.length && !problems.length && !plan.rebuild)}>
             <RotateCcw size={13} /> {t("Reset")}
           </button>
-          <button className="btn btn-primary" onClick={apply} disabled={saving || !statements.length || problems.length > 0}>
+          <button className="btn btn-primary" onClick={apply} disabled={saving || !statements.length || problems.length > 0 || !!rebuild?.loading}>
             {saving ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />} {t("Apply")}
           </button>
         </div>
@@ -370,6 +363,17 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
             <TriangleAlert size={13} /> {p}
           </div>
         ))}
+        {rebuild?.plan?.warnings.map((w) => (
+          <div key={w} className="warn-line">
+            <TriangleAlert size={13} /> {w}
+          </div>
+        ))}
+        {plan.rebuild && (
+          <p className="muted small note rebuild-note">
+            {rebuild?.loading && <LoaderCircle size={12} className="spin" />}
+            {t("SQLite can't make these changes in place: the table is rebuilt in one transaction (new table, data copied, indexes and triggers recreated).")}
+          </p>
+        )}
         {statements.length > 0 && <pre className="ddl-sql">{statements.map((s) => s + ";").join("\n")}</pre>}
         {(kind === "mysql" || kind === "mariadb") && statements.length > 1 && (
           <p className="warn small note">{t("MySQL commits each structure change immediately: if one fails, the ones before it stay applied.")}</p>

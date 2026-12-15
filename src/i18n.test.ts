@@ -30,6 +30,12 @@ describe("i18n", () => {
       "L'instruction 2 a échoué : no such table: x. Rien n'a été modifié.",
     );
     expect(translateBackend("some database error")).toBe("some database error");
+    expect(translateBackend("Foreign key violations: posts rowid 3 → users. Nothing was changed.")).toBe(
+      "Violations de clé étrangère : posts rowid 3 → users. Rien n'a été modifié.",
+    );
+    expect(translateBackend('Index "i" uses the dropped column "a": it won\'t be recreated')).toBe(
+      "L'index « i » utilise la colonne supprimée « a » : il ne sera pas recréé",
+    );
     expect(translateBackend('The SSH key C:\\Users\\me\\.ssh\\id_ed25519 is protected by a passphrase: enter it in "Key passphrase"')).toBe(
       "La clé SSH C:\\Users\\me\\.ssh\\id_ed25519 est protégée par une phrase de passe : saisissez-la dans « Phrase de passe de la clé »",
     );

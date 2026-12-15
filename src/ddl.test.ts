@@ -68,10 +68,33 @@ describe("generateDdl", () => {
     ]);
   });
 
-  it("SQLite ignores in-place type changes (needs a rebuild)", () => {
+  it("SQLite rebuilds the table to change an existing column", () => {
     const d = base.map((c, i) => draftFrom("sqlite", c, i));
     d[1] = { ...d[1], type: "TEXT", nullable: false };
-    expect(generateDdl("sqlite", "main", "t", d).statements).toEqual([]);
+    d[2] = { ...d[2], name: "amount", default: "1" };
+    d.push(newCol("note", "TEXT", { default: "''" }));
+    const ixOrig: IndexInfo = { name: "sqlite_autoindex_t_1", columns: ["qty"], unique: true, primary: false };
+    const ixNew: IndexDraft = { key: "n", name: "", columns: ["amount"], unique: false, dropped: false };
+    const out = generateDdl("sqlite", "main", "t", d, [], [{ key: "i", orig: ixOrig, name: ixOrig.name, columns: ["qty"], unique: true, dropped: true }, ixNew]);
+    expect(out.statements).toEqual([]);
+    expect(out.problems).toEqual([]);
+    expect(out.rebuild).toEqual({
+      columns: [
+        { orig: "name", name: "name", type: "TEXT", nullable: false },
+        { orig: "qty", name: "amount", default: "1" },
+        { name: "note", type: "TEXT", nullable: true, default: "''" },
+      ],
+      dropColumns: [],
+      dropForeignKeys: [],
+      addForeignKeys: [],
+      dropIndexes: ["sqlite_autoindex_t_1"],
+      addIndexes: [{ name: "idx_t_amount", columns: ["amount"], unique: false }],
+    });
+    // Renames, drops and additions alone stay plain ALTER TABLEs.
+    const simple = base.map((c, i) => draftFrom("sqlite", c, i));
+    simple[1] = { ...simple[1], name: "title" };
+    simple[2] = { ...simple[2], dropped: true };
+    expect(generateDdl("sqlite", "main", "t", simple).rebuild).toBeUndefined();
   });
 
   it("adds relations and indexes after the columns they use", () => {
@@ -95,13 +118,17 @@ describe("generateDdl", () => {
     expect(my.statements[0]).toBe("ALTER TABLE `app`.`t` DROP FOREIGN KEY `fk_x`");
   });
 
-  it("SQLite declares a relation inline on a new column only", () => {
+  it("SQLite declares a relation inline on a new column, rebuilds for an existing one", () => {
     const d = [...base.map((c, i) => draftFrom("sqlite", c, i)), newCol("user_id", "INTEGER")];
     expect(generateDdl("sqlite", "main", "t", d, [fk({ refNamespace: "main" })]).statements).toEqual([
       'ALTER TABLE "main"."t" ADD COLUMN "user_id" INTEGER REFERENCES "users" ("id") ON DELETE CASCADE',
     ]);
     const onExisting = generateDdl("sqlite", "main", "t", base.map((c, i) => draftFrom("sqlite", c, i)), [fk({ columns: ["qty"] })]);
-    expect(onExisting.problems).toHaveLength(1);
+    expect(onExisting.problems).toEqual([]);
+    expect(onExisting.rebuild?.addForeignKeys).toEqual([{ columns: ["qty"], refTable: "users", refColumns: ["id"], onDelete: "CASCADE", onUpdate: "NO ACTION" }]);
+    const orig: ForeignKey = { name: "fk_0", namespace: "main", table: "t", columns: ["qty"], refNamespace: "main", refTable: "users", refColumns: ["id"], onDelete: "NO ACTION", onUpdate: "NO ACTION" };
+    const dropping = generateDdl("sqlite", "main", "t", base.map((c, i) => draftFrom("sqlite", c, i)), [fk({ orig, columns: ["qty"], dropped: true })]);
+    expect(dropping.rebuild?.dropForeignKeys).toEqual([{ columns: ["qty"], refTable: "users" }]);
   });
 
   it("reports impossible relations", () => {

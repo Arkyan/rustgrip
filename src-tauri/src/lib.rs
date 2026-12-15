@@ -265,6 +265,18 @@ async fn run_ddl(state: State<'_, AppState>, id: String, statements: Vec<String>
 }
 
 #[tauri::command]
+async fn sqlite_rebuild(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+    table: String,
+    spec: db::rebuild::RebuildSpec,
+    apply: bool,
+) -> Result<db::rebuild::RebuildPlan> {
+    state.session(&id).await?.sqlite_rebuild(&namespace, &table, spec, apply).await
+}
+
+#[tauri::command]
 async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
     state.session(&id).await?.cancel().await
 }
@@ -417,6 +429,7 @@ pub fn run() {
             fetch_table,
             apply_changes,
             run_ddl,
+            sqlite_rebuild,
             table_meta,
             table_ddl,
             schema_graph,
