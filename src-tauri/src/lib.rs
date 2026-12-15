@@ -246,6 +246,15 @@ async fn table_ddl(state: State<'_, AppState>, id: String, namespace: String, ta
 }
 
 #[tauri::command]
+async fn schema_snapshot(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+) -> Result<db::snapshot::SchemaSnapshot> {
+    state.session(&id).await?.schema_snapshot(&namespace).await
+}
+
+#[tauri::command]
 async fn run_ddl(state: State<'_, AppState>, id: String, statements: Vec<String>) -> Result<()> {
     state.session(&id).await?.run_ddl(statements).await
 }
@@ -406,6 +415,7 @@ pub fn run() {
             table_meta,
             table_ddl,
             schema_graph,
+            schema_snapshot,
             export_table,
             dump_schema,
             preview_csv,

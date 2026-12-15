@@ -44,7 +44,7 @@ function mysqlExtra(c?: ColumnInfo): string {
   return parts.length ? " " + parts.join(" ") : "";
 }
 
-function columnDef(kind: DbKind, d: ColumnDraft): string {
+export function columnDef(kind: DbKind, d: ColumnDraft): string {
   let s = `${quoteIdent(kind, d.name)} ${d.type.trim()}`;
   if (!d.nullable) s += " NOT NULL";
   else if (isMy(kind)) s += " NULL";

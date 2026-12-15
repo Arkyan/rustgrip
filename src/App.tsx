@@ -9,6 +9,7 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { ImportHost } from "./components/ImportDialog";
 import { DialogHost } from "./components/Dialogs";
 import { CreateTableHost } from "./components/TableOps";
+import { CompareHost, type CompareRef } from "./components/SchemaCompare";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
@@ -21,8 +22,9 @@ import { appendPage, crossesConfirm, dropCursor, pagedIndex, PAGE_SIZE } from ".
 export interface ConsoleTab {
   id: string;
   /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`,
-   *  "builder" = visual query editor; default is a SQL console. */
-  kind?: "console" | "table" | "diagram" | "builder";
+   *  "builder" = visual query editor, "compare" = schema comparison (source = connId / namespace);
+   *  default is a SQL console. */
+  kind?: "console" | "table" | "diagram" | "builder" | "compare";
   table?: string;
   view?: "data" | "structure" | "ddl";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
@@ -33,6 +35,8 @@ export interface ConsoleTab {
   sql: string;
   /** Visual query editor state ("builder" tabs). */
   query?: QbQuery;
+  /** Target of a "compare" tab. */
+  compare?: { targetConnId: string; targetNamespace: string };
 }
 
 export interface ConnState {
@@ -198,6 +202,20 @@ export default function App() {
     },
     [connections, conn, connect],
   );
+
+  const openCompare = useCallback((source: CompareRef, target: CompareRef) => {
+    const tab: ConsoleTab = {
+      id: newId(),
+      kind: "compare",
+      connId: source.connId,
+      namespace: source.namespace,
+      compare: { targetConnId: target.connId, targetNamespace: target.namespace },
+      title: `${t("Compare")} · ${source.namespace} → ${target.namespace}`,
+      sql: "",
+    };
+    setTabs((t) => [...t, tab]);
+    setActive(tab.id);
+  }, []);
 
   const duplicateTab = useCallback((id: string) => {
     const src = tabsRef.current.find((t) => t.id === id);
@@ -432,6 +450,7 @@ export default function App() {
           connections={connections}
           conn={conn}
           tabs={tabs}
+          activeTab={active}
           onClose={() => setPaletteOpen(false)}
           onOpenTable={openTable}
           onOpenConsole={openConsole}
@@ -451,6 +470,7 @@ export default function App() {
       <ContextMenuHost />
       <ImportHost />
       <CreateTableHost />
+      <CompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openCompare} />
       <DialogHost />
       <UpdateBanner />
     </div>

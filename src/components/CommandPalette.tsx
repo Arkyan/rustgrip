@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -8,6 +8,7 @@ import { commands } from "../history";
 import { favorites } from "../favorites";
 import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
+import { compareSchema } from "./SchemaCompare";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -27,6 +28,8 @@ interface Props {
   connections: ConnectionConfig[];
   conn: Record<string, ConnState>;
   tabs: ConsoleTab[];
+  /** The active tab: its schema is where "Compare schema with…" starts from. */
+  activeTab?: string | null;
   onClose: () => void;
   onOpenTable: (connId: string, ns: string, table: string, view?: "data" | "structure") => void;
   onOpenConsole: (connId: string | null, ns?: string | null, sql?: string) => void;
@@ -152,6 +155,15 @@ export function CommandPalette(p: Props) {
         () => {
           const c = p.connections.find((x) => p.conn[x.id]?.status === "connected") ?? p.connections[0];
           if (c) p.onOpenBuilder(c.id, null);
+        },
+      ],
+      [
+        t("Compare schema with…"),
+        <GitCompareArrows size={14} />,
+        () => {
+          // From the schema of the active tab when it has one.
+          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace);
+          compareSchema(tab ? { connId: tab.connId!, namespace: tab.namespace! } : null);
         },
       ],
       [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
+import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -11,6 +11,7 @@ import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
+import { SchemaCompareView } from "./SchemaCompare";
 import { FavoritesPanel } from "./FavoritesPanel";
 import { favorites, type Favorite } from "../favorites";
 import { confirmDialog, promptDialog } from "./Dialogs";
@@ -206,6 +207,8 @@ export function Workspace(p: Props) {
                 <Network size={14} className="accent" />
               ) : tb.kind === "builder" ? (
                 <Workflow size={14} className="accent" />
+              ) : tb.kind === "compare" ? (
+                <GitCompareArrows size={14} className="accent" />
               ) : c ? (
                 <KindIcon kind={c.kind} size={15} />
               ) : (
@@ -256,6 +259,16 @@ export function Workspace(p: Props) {
           paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
           onOpenConsole={(sql) => p.onOpenConsole(tab.connId, tab.namespace, sql)}
           onOpenTable={(table) => p.onOpenTable(tab.connId!, tab.namespace ?? "", table)}
+        />
+      ) : tab.kind === "compare" && tab.compare ? (
+        <SchemaCompareView
+          key={tab.id}
+          tab={tab}
+          connections={p.connections}
+          conn={p.conn}
+          onConnect={p.onConnect}
+          onUpdate={(patch) => p.onUpdate(tab.id, patch)}
+          onOpenConsole={(connId, ns, sql) => p.onOpenConsole(connId, ns, sql)}
         />
       ) : tab.kind === "table" && tab.connId && tab.table ? (
         <TableView
