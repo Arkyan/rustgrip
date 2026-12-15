@@ -38,6 +38,22 @@ describe("i18n", () => {
     );
   });
 
+  it("translates SSH agent and jump host errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("None of the SSH agent's keys was accepted for deploy@10.0.0.5")).toBe("Aucune clé de l'agent SSH n'a été acceptée pour deploy@10.0.0.5");
+    expect(translateBackend("The SSH agent holds no keys: add one with ssh-add")).toBe("L'agent SSH ne contient aucune clé : ajoutez-en une avec ssh-add");
+    expect(translateBackend("The jump host can't reach the SSH server db-gw:22 (SSH: Channel open failure)")).toBe(
+      "L'hôte de rebond ne peut pas joindre le serveur SSH db-gw:22 (SSH: Channel open failure)",
+    );
+    expect(
+      translateBackend(
+        "SSH host key for 10.0.0.5:22 via bastion:22 has CHANGED (expected SHA256:a, got SHA256:b). Refusing to connect: this could be a man-in-the-middle attack.",
+      ),
+    ).toBe(
+      "La clé d'hôte SSH de 10.0.0.5:22 via bastion:22 a CHANGÉ (attendue SHA256:a, reçue SHA256:b). Connexion refusée : il pourrait s'agir d'une attaque de l'homme du milieu.",
+    );
+  });
+
   it("French entries keep the English placeholders, and aren't empty", () => {
     const problems: string[] = [];
     for (const [file, dict] of Object.entries(dicts)) {

@@ -3,13 +3,23 @@ import { translateBackend } from "./i18n";
 
 export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
 
-export type SshAuth = { type: "password" } | { type: "key"; path: string };
+/** "agent": the keys of the user's SSH agent (OpenSSH agent / Pageant, SSH_AUTH_SOCK). */
+export type SshAuth = { type: "password" } | { type: "key"; path: string } | { type: "agent" };
+
+/** A host the SSH server is reached through (ProxyJump). */
+export interface JumpHost {
+  host: string;
+  port: number;
+  user: string;
+  auth: SshAuth;
+}
 
 export interface SshConfig {
   host: string;
   port: number;
   user: string;
   auth: SshAuth;
+  jump?: JumpHost | null;
 }
 
 export interface ConnectionConfig {
@@ -43,6 +53,8 @@ export interface FileFilter {
 export interface Secrets {
   password?: string;
   sshSecret?: string;
+  /** Password or key passphrase of the jump host. */
+  jumpSecret?: string;
 }
 
 export interface ConnectInfo {

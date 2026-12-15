@@ -18,8 +18,11 @@ Only the latest release receives security fixes.
 - Database passwords and SSH passwords / key passphrases are stored in the OS keychain
   (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in the
   connections file.
+  The jump host's password / passphrase too. With SSH agent authentication, the private keys
+  stay in the agent: Rustgrip only asks it to sign.
 - `connections.json` (in the app config directory) holds only non-secret settings and the
-  SSH host key fingerprints (trust on first use; a changed key blocks the connection).
+  SSH host key fingerprints (trust on first use; a changed key blocks the connection). A jump
+  host's key is checked the same way, and the server behind it is remembered per jump host.
 - The query history (local storage of the WebView) never keeps passwords written in SQL:
   `CREATE USER / ALTER USER ... IDENTIFIED BY`, `SET PASSWORD`, `GRANT ... IDENTIFIED BY`,
   Postgres `CREATE / ALTER ROLE | USER ... PASSWORD`, user mappings and `CREATE SERVER` options,
