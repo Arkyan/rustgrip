@@ -20,6 +20,12 @@ Only the latest release receives security fixes.
   connections file.
 - `connections.json` (in the app config directory) holds only non-secret settings and the
   SSH host key fingerprints (trust on first use; a changed key blocks the connection).
+- The query history (local storage of the WebView) never keeps passwords written in SQL:
+  `CREATE USER / ALTER USER ... IDENTIFIED BY`, `SET PASSWORD`, `GRANT ... IDENTIFIED BY`,
+  Postgres `CREATE / ALTER ROLE | USER ... PASSWORD`, user mappings and `CREATE SERVER` options,
+  replication credentials and `password=` in a subscription's connection string are stored as
+  `'***'`. The console keeps the text you typed; running such a query again from the history
+  needs the password retyped.
 - Cell edits and inserts are sent as bound parameters, never concatenated into SQL.
 - The WHERE filter and the SQL console execute what you type, by design: only connect with
   an account whose privileges match what you intend to do. Values the app writes into SQL
