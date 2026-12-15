@@ -5,7 +5,7 @@
 A fast, modern database client: a lightweight alternative to DataGrip.
 **Tauri 2** (100% Rust backend) + **React** / **Monaco** frontend.
 
-## Features (v0.1)
+## Features
 
 - **SQLite, MySQL, MariaDB, PostgreSQL** (sqlx, TLS via rustls)
 - **SSH tunnels** (russh, password or private key, host key *trust-on-first-use* with a mismatch alert)
@@ -32,6 +32,22 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - **Structure editor** (Data / Structure tab, or the icon on a table in the tree): add, drop, rename columns, change
   type / NOT NULL / DEFAULT, with a preview of the generated `ALTER TABLE` before applying. Postgres and SQLite apply it in a
   transaction; on SQLite, changing the type / NULL / DEFAULT of an existing column (table rebuild) isn't supported yet.
+- **Tables**: create a table (columns, primary key, auto-increment, NOT NULL, defaults, live SQL preview), rename it
+  (open tabs follow), empty or drop it, both confirmed by typing the table name.
+- **ER diagram** (schema menu or the icon in the tree): auto layout, drag cards, pan, zoom, fit, keys-only mode, find table;
+  positions are remembered per schema. Relations are drawn column to column; drag a column's handle onto another
+  column to create a foreign key. Double-click a card to open its data.
+- **Query cancellation**: Stop button with a live timer (`Ctrl+F2`): `KILL QUERY` on MySQL/MariaDB, `pg_cancel_backend`
+  on Postgres, `sqlite3_interrupt` on SQLite. The console stays usable.
+- **Query history** (`Ctrl+Shift+H`): every query with its connection, schema, duration, rows and status; search,
+  filter to the current connection, put back in the console or run again.
+- **Export / import**: export a table (honouring the `WHERE` filter) to CSV, JSON or SQL `INSERT`s, streamed by the
+  backend; save console results as CSV / JSON; dump a schema to a `.sql` file (structure + data on MySQL/MariaDB and
+  SQLite, data only on Postgres); CSV import with preview, delimiter / header detection and column mapping, in one
+  transaction; open a `.sql` file in a new console.
+- **Command palette** (`Ctrl+K` / `Ctrl+P`): fuzzy search over tables of every connected database, open tabs,
+  connections and actions.
+- **Auto-update**: signed updates from GitHub releases (see [CI/CD](#cicd)).
 
 ## Development
 
@@ -75,18 +91,15 @@ Supply-chain hygiene: every action is pinned to a commit SHA, workflows run with
 (only the release job can write), checkouts don't keep credentials, `npm ci --ignore-scripts`,
 the Rust cache is only written from `master`, and release builds don't use caches.
 
-## Features at a glance
-
-Consoles with history (`Ctrl+Shift+H`) and cancellation (`Ctrl+F2`) · data editor · structure editor with
-relations and indexes · ER diagram · export / import / dumps · command palette (`Ctrl+K`).
-
 ## Architecture
 
 ```
 src-tauri/src/
   lib.rs      Tauri commands + state (sessions, store)
   config.rs   saved connections (JSON) + keychain secrets + known_hosts
-  db.rs       sessions per backend, script execution, value → JSON conversion, introspection
+  db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
+              data edits, cancellation
+  transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
 src/
@@ -95,17 +108,27 @@ src/
   components/Workspace    tabs, toolbar, editor/results split
   components/SqlEditor    Monaco (one model per console)
   components/ResultGrid   virtualized grid
+  components/TableView    data editor (pages, filter, cell edits)
+  components/StructureEditor, RelationDialog, TableOps   columns, relations, indexes, tables
+  components/ErDiagram    ER diagram
+  components/CommandPalette, HistoryPanel, ImportDialog, UpdateBanner
+  ddl.ts                  ALTER / CREATE TABLE generation per dialect
+  sql.ts                  statement splitting
+  dev/tauriMock.ts        mocked backend for `npm run dev`
   monaco.ts / monaco-core.ts   minimal Monaco (SQL only) + autocompletion
 ```
 
 ## Roadmap
 
-- [ ] Query cancellation (`KILL QUERY` / `pg_cancel_backend`)
-
-- [ ] Structure: create / drop table, ER diagram, SQLite table rebuild (FK on existing columns, type changes)
-- [ ] CSV / JSON / SQL export to file, import
-- [ ] Query history, favorites
-- [ ] DDL view, indexes, foreign keys, ER diagram
+- [x] Query cancellation (`KILL QUERY` / `pg_cancel_backend` / `sqlite3_interrupt`)
+- [x] Create / rename / empty / drop tables
+- [x] ER diagram, indexes, foreign keys
+- [x] CSV / JSON / SQL export to file, schema dumps, CSV import
+- [x] Query history
+- [ ] Favorite queries
+- [ ] DDL view
+- [ ] SQLite table rebuild (FK on existing columns, type / NULL / DEFAULT changes)
+- [ ] Postgres dump with structure (currently data only)
 - [ ] SSH agent / ProxyJump, SSL certificates
 - [ ] Pagination of large results (server-side cursor) instead of the 10k cap
 - [ ] Redis, MongoDB, ClickHouse
