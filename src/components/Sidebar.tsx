@@ -14,6 +14,7 @@ import { schema } from "../schema";
 import type { ConnState } from "../App";
 import { toast } from "./Toasts";
 import { KindIcon } from "./KindIcon";
+import { Logo } from "./Logo";
 import { LANGS, getLang, setLang, t, tn } from "../i18n";
 
 const copyText = (text: string) =>
@@ -198,7 +199,7 @@ export function Sidebar(p: Props) {
     <aside className="sidebar">
       <div className="sidebar-head">
         <div className="brand">
-          <span className="brand-mark" />
+          <Logo size={18} />
           Rustgrip
         </div>
         <div className="head-actions">

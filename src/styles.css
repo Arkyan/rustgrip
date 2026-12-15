@@ -243,12 +243,9 @@ kbd {
   font-weight: 650;
   letter-spacing: 0.2px;
 }
-.brand-mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  background: linear-gradient(135deg, var(--accent), #c2410c);
-  box-shadow: 0 0 12px #f9731655;
+.logo {
+  flex-shrink: 0;
+  display: block;
 }
 .tree {
   flex: 1;
@@ -768,9 +765,6 @@ kbd {
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.4px;
-}
-.welcome-icon {
-  color: var(--accent);
 }
 .welcome-actions {
   display: flex;

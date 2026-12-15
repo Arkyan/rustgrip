@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Database, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
+import { ArrowRightToLine, Copy, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
 import type { ConnectionConfig } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import { ResultsPanel } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
+import { Logo } from "./Logo";
 import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
@@ -324,7 +325,7 @@ function readSplit() {
 function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewConnection: () => void }) {
   return (
     <div className="welcome">
-      <Database size={44} strokeWidth={1.2} className="welcome-icon" />
+      <Logo size={72} tile />
       <h1>Rustgrip</h1>
       <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
       <div className="welcome-actions">

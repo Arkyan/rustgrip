@@ -1,3 +1,5 @@
+<img src="src-tauri/icons/icon.svg" width="72" alt="Rustgrip logo: a G gripping an R">
+
 # Rustgrip
 
 [![CI](https://github.com/yazouv/rustgrip/actions/workflows/ci.yml/badge.svg)](https://github.com/yazouv/rustgrip/actions/workflows/ci.yml)
