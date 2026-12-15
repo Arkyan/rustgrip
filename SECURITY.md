@@ -22,4 +22,16 @@ Only the latest release receives security fixes.
   SSH host key fingerprints (trust on first use; a changed key blocks the connection).
 - Cell edits and inserts are sent as bound parameters, never concatenated into SQL.
 - The WHERE filter and the SQL console execute what you type, by design: only connect with
-  an account whose privileges match what you intend to do.
+  an account whose privileges match what you intend to do. Values the app writes into SQL
+  itself (foreign key navigation, the query builder) are escaped per dialect.
+- TLS: each connection picks a mode. The default, *if available*, encrypts without checking
+  the server's certificate (like libpq and the MySQL client); it doesn't stop a man in the
+  middle, and the connection dialog says so for remote hosts. Use *verify certificate*
+  (optionally with your own CA file), or an SSH tunnel, for servers reached over a network.
+- File access: the WebView can't name files itself. Open / save dialogs are shown by the
+  backend, and the file commands (export, dumps, CSV import, opening a `.sql` file) only
+  read or write paths the user picked there.
+- The WebView runs under a strict Content Security Policy (no remote scripts, no inline
+  scripts, no plugins or frames) with only the Tauri permissions it uses.
+- Dependencies are checked in CI: `npm audit` and `cargo-deny` (RustSec advisories, licenses,
+  crates.io only).

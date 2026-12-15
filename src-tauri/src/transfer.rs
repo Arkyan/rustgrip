@@ -253,6 +253,12 @@ impl Formatter {
     }
 }
 
+/// Text for a `-- ...` line of a dump. Names and the server's version string come from
+/// the database: a line break in them would end the comment and run as SQL on restore.
+fn comment(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect()
+}
+
 async fn create(path: &str) -> Result<BufWriter<File>> {
     let p = Path::new(path);
     if !p.is_absolute() {
@@ -338,7 +344,8 @@ impl Session {
         let dialect = self.dialect();
         let mut w = create(path).await?;
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-        w.write_all(format!("-- Rustgrip dump of {ns}\n-- {}\n-- {now}\n\n", self.version).as_bytes()).await?;
+        let (ns_c, version_c) = (comment(ns), comment(&self.version));
+        w.write_all(format!("-- Rustgrip dump of {ns_c}\n-- {version_c}\n-- {now}\n\n").as_bytes()).await?;
         match dialect {
             Dialect::MySql => w.write_all(b"SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\n\n").await?,
             Dialect::Sqlite => w.write_all(b"PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n\n").await?,
@@ -354,7 +361,8 @@ impl Session {
         let mut total = 0;
         for table in &tables {
             w.write_all(
-                format!("-- ----------------------------\n-- {table}\n-- ----------------------------\n").as_bytes(),
+                format!("-- ----------------------------\n-- {}\n-- ----------------------------\n", comment(table))
+                    .as_bytes(),
             )
             .await?;
             for ddl in self.table_ddl(ns, table).await? {
@@ -715,6 +723,46 @@ mod format_tests {
         let mut f = fmt(ExportFormat::Csv, Dialect::Sqlite);
         assert_eq!(f.begin(vec!["id".into(), "a,b".into()]), "id,\"a,b\"\r\n");
         assert_eq!(f.row(vec![Out::Raw("1".into()), Out::Null]), "1,\r\n");
+    }
+
+    #[test]
+    fn dump_comments_cannot_break_out() {
+        assert_eq!(comment("users"), "users");
+        assert_eq!(comment("x\nDROP TABLE users;--"), "x DROP TABLE users;--");
+        assert_eq!(comment("a\r\nb\u{2028}c"), "a  b c");
+    }
+
+    #[tokio::test]
+    async fn dump_of_a_hostile_table_name_restores_safely() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-dumpname-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = super::super::tests::sqlite_cfg(&dir.join("a.db"));
+        cfg.id = "h".into();
+        let s = Session::open(&cfg, None, None).await.unwrap();
+        let r = s
+            .execute(
+                "CREATE TABLE keep (id INTEGER); INSERT INTO keep VALUES (1);
+                 CREATE TABLE \"x\nDELETE FROM keep;\" (id INTEGER);"
+                    .into(),
+                None,
+            )
+            .await;
+        assert_eq!(r.error, None);
+        let path = dir.join("d.sql").to_string_lossy().into_owned();
+        s.dump_schema("main", &path, true).await.unwrap();
+        // The name also appears, quoted, in DROP / CREATE TABLE: harmless there. What matters
+        // is that restoring the dump runs no statement hidden in it.
+        let dump = std::fs::read_to_string(&path).unwrap();
+
+        let mut cfg2 = super::super::tests::sqlite_cfg(&dir.join("b.db"));
+        cfg2.id = "h2".into();
+        let s2 = Session::open(&cfg2, None, None).await.unwrap();
+        assert_eq!(s2.execute(dump, None).await.error, None);
+        let n = s2.execute("SELECT COUNT(*) FROM keep".into(), None).await;
+        assert_eq!(n.results[0].rows[0][0], Value::from(1));
+        s.close().await;
+        s2.close().await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -1,20 +1,29 @@
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { api, errorMessage, type Cell, type StatementResult } from "./api";
+import { api, errorMessage, type Cell, type FileFilter, type StatementResult } from "./api";
 import { toast } from "./components/Toasts";
 
 export type ExportFormat = "csv" | "json" | "sql";
 
-const FILTERS: Record<ExportFormat, { name: string; extensions: string[] }> = {
+const FILTERS: Record<ExportFormat, FileFilter> = {
   csv: { name: "CSV", extensions: ["csv"] },
   json: { name: "JSON", extensions: ["json"] },
   sql: { name: "SQL", extensions: ["sql"] },
 };
 
+/** Save dialog; null when cancelled (or if the dialog itself fails, which is reported). */
+async function pickSave(defaultName: string, filter: FileFilter): Promise<string | null> {
+  try {
+    return await api.pickFile({ save: true, defaultName, filters: [filter] });
+  } catch (e) {
+    toast.error(errorMessage(e));
+    return null;
+  }
+}
+
 const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 
 /** Whole table (with the current WHERE filter) to a file, streamed by the backend. */
 export async function exportTable(connId: string, namespace: string, table: string, format: ExportFormat, filter?: string | null) {
-  const path = await save({ defaultPath: `${table}.${format}`, filters: [FILTERS[format]] });
+  const path = await pickSave(`${table}.${format}`, FILTERS[format]);
   if (!path) return;
   toast.info(`Exporting ${table}…`);
   try {
@@ -26,7 +35,7 @@ export async function exportTable(connId: string, namespace: string, table: stri
 }
 
 export async function dumpSchema(connId: string, namespace: string, includeData: boolean) {
-  const path = await save({ defaultPath: `${namespace}-${new Date().toISOString().slice(0, 10)}.sql`, filters: [FILTERS.sql] });
+  const path = await pickSave(`${namespace}-${new Date().toISOString().slice(0, 10)}.sql`, FILTERS.sql);
   if (!path) return;
   toast.info(`Dumping ${namespace}…`);
   try {
@@ -39,9 +48,10 @@ export async function dumpSchema(connId: string, namespace: string, includeData:
 
 /** Opens a .sql file; returns its text or null if cancelled. */
 export async function pickSqlFile(): Promise<{ name: string; text: string } | null> {
-  const path = await open({ multiple: false, filters: [{ name: "SQL", extensions: ["sql", "txt"] }] });
-  if (typeof path !== "string") return null;
+  let path: string | null;
   try {
+    path = await api.pickFile({ save: false, filters: [{ name: "SQL", extensions: ["sql", "txt"] }] });
+    if (!path) return null;
     return { name: path.split(/[\\/]/).pop() ?? "script.sql", text: await api.readTextFile(path) };
   } catch (e) {
     toast.error(errorMessage(e));
@@ -57,7 +67,7 @@ const csvField = (v: Cell) => {
 
 /** A console result (already in memory) to CSV / JSON. */
 export async function exportResult(result: StatementResult, format: "csv" | "json") {
-  const path = await save({ defaultPath: `result.${format}`, filters: [FILTERS[format]] });
+  const path = await pickSave(`result.${format}`, FILTERS[format]);
   if (!path) return;
   const names = result.columns.map((c) => c.name);
   const text =

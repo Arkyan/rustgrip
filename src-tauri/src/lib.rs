@@ -4,10 +4,11 @@ mod docker;
 mod error;
 mod tunnel;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 
@@ -18,11 +19,33 @@ use error::{Error, Result};
 struct AppState {
     store: Mutex<Store>,
     sessions: RwLock<HashMap<String, Arc<Session>>>,
+    /// Files the user chose in a dialog opened by `pick_file`, and what for. The file
+    /// commands only touch these, so script running in the WebView can't name its own paths.
+    files: std::sync::Mutex<HashSet<(PathBuf, Access)>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Access {
+    Read,
+    Write,
 }
 
 impl AppState {
     async fn session(&self, id: &str) -> Result<Arc<Session>> {
         self.sessions.read().await.get(id).cloned().ok_or_else(|| Error::msg("Not connected"))
+    }
+
+    fn grant(&self, path: PathBuf, access: Access) {
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).insert((path, access));
+    }
+
+    fn check(&self, path: &str, access: Access) -> Result<()> {
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        if files.contains(&(Path::new(path).to_path_buf(), access)) {
+            Ok(())
+        } else {
+            Err(Error::msg("Rustgrip only reads and writes files chosen in its file dialogs"))
+        }
     }
 }
 
@@ -181,6 +204,7 @@ async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
 
 #[tauri::command]
 async fn export_table(state: State<'_, AppState>, id: String, request: db::transfer::ExportRequest) -> Result<u64> {
+    state.check(&request.path, Access::Write)?;
     state.session(&id).await?.export_table(request).await
 }
 
@@ -192,11 +216,17 @@ async fn dump_schema(
     path: String,
     include_data: bool,
 ) -> Result<u64> {
+    state.check(&path, Access::Write)?;
     state.session(&id).await?.dump_schema(&namespace, &path, include_data).await
 }
 
 #[tauri::command]
-async fn preview_csv(path: String, delimiter: Option<String>) -> Result<db::transfer::CsvPreview> {
+async fn preview_csv(
+    state: State<'_, AppState>,
+    path: String,
+    delimiter: Option<String>,
+) -> Result<db::transfer::CsvPreview> {
+    state.check(&path, Access::Read)?;
     tokio::task::spawn_blocking(move || db::transfer::preview_csv(&path, delimiter))
         .await
         .map_err(|e| Error::msg(e.to_string()))?
@@ -204,12 +234,14 @@ async fn preview_csv(path: String, delimiter: Option<String>) -> Result<db::tran
 
 #[tauri::command]
 async fn import_csv(state: State<'_, AppState>, id: String, request: db::transfer::CsvImport) -> Result<u64> {
+    state.check(&request.path, Access::Read)?;
     state.session(&id).await?.import_csv(request).await
 }
 
 /// Reads a text file the user picked (e.g. a .sql script to open in a console).
 #[tauri::command]
-async fn read_text_file(path: String) -> Result<String> {
+async fn read_text_file(state: State<'_, AppState>, path: String) -> Result<String> {
+    state.check(&path, Access::Read)?;
     const LIMIT: u64 = 50 * 1024 * 1024;
     if tokio::fs::metadata(&path).await?.len() > LIMIT {
         return Err(Error::msg("File is larger than 50 MB"));
@@ -220,12 +252,58 @@ async fn read_text_file(path: String) -> Result<String> {
 
 /// Writes a file the user picked in a save dialog (exported query results).
 #[tauri::command]
-async fn save_text_file(path: String, contents: String) -> Result<()> {
-    if !std::path::Path::new(&path).is_absolute() {
-        return Err(Error::msg("Path must be absolute"));
-    }
+async fn save_text_file(state: State<'_, AppState>, path: String, contents: String) -> Result<()> {
+    state.check(&path, Access::Write)?;
     tokio::fs::write(&path, contents).await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileFilter {
+    name: String,
+    extensions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PickFile {
+    /// Save dialog (the file will be written) rather than open (read).
+    save: bool,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    default_name: Option<String>,
+    #[serde(default)]
+    filters: Vec<FileFilter>,
+}
+
+/// Native open / save dialog. The chosen path is granted to the file commands.
+#[tauri::command]
+async fn pick_file(app: tauri::AppHandle, state: State<'_, AppState>, request: PickFile) -> Result<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = app.dialog().file();
+    if let Some(title) = &request.title {
+        dialog = dialog.set_title(title);
+    }
+    if let Some(name) = &request.default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    for f in &request.filters {
+        let extensions: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter(&f.name, &extensions);
+    }
+    let save = request.save;
+    let picked =
+        tokio::task::spawn_blocking(
+            move || if save { dialog.blocking_save_file() } else { dialog.blocking_pick_file() },
+        )
+        .await
+        .map_err(|e| Error::msg(e.to_string()))?;
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| Error::msg(e.to_string()))?;
+    state.grant(path.clone(), if save { Access::Write } else { Access::Read });
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -236,7 +314,6 @@ async fn docker_discover() -> Result<Vec<docker::DockerCandidate>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
@@ -244,7 +321,11 @@ pub fn run() {
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let dir = app.path().app_config_dir()?;
             let store = Store::load(dir)?;
-            app.manage(AppState { store: Mutex::new(store), sessions: RwLock::new(HashMap::new()) });
+            app.manage(AppState {
+                store: Mutex::new(store),
+                sessions: RwLock::new(HashMap::new()),
+                files: Default::default(),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -270,6 +351,7 @@ pub fn run() {
             import_csv,
             read_text_file,
             save_text_file,
+            pick_file,
             docker_discover,
         ])
         .run(tauri::generate_context!())

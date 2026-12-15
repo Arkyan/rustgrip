@@ -167,8 +167,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   read_text_file: () => "-- opened from a file\nSELECT 1;",
   save_text_file: ({ path }) => console.info("[mock] save", path),
-  "plugin:dialog|save": () => "C:/Users/demo/export.csv",
-  "plugin:dialog|open": () => "C:/Users/demo/data.csv",
+  pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
 
 (window as any).__TAURI_INTERNALS__ = {

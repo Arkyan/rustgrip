@@ -1,4 +1,4 @@
-import { quoteIdent, type DbKind, type ForeignKey } from "./api";
+import { quoteIdent, sqlString, type DbKind, type ForeignKey } from "./api";
 
 /** Visual query editor model: tables on a canvas, joins between their columns,
  *  a grid of output columns and a list of conditions. Turned into SQL by `buildSql`. */
@@ -150,11 +150,7 @@ export function literal(kind: DbKind, v: string): string {
   return stringLiteral(kind, v);
 }
 
-export function stringLiteral(kind: DbKind, v: string): string {
-  let s = v.replace(/'/g, "''");
-  if (kind === "mysql" || kind === "mariadb") s = s.replace(/\\/g, "\\\\");
-  return `'${s}'`;
-}
+export const stringLiteral = sqlString;
 
 /** LIKE pattern: the user's % and _ are matched literally. */
 function likeLiteral(kind: DbKind, v: string, before: string, after: string): { sql: string; escape: boolean } {

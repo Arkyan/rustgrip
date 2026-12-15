@@ -70,6 +70,26 @@ pub struct ConnectionConfig {
     /// Set when the connection was created from a detected Docker container.
     #[serde(default)]
     pub docker_container: Option<String>,
+    /// TLS to the server (MySQL / MariaDB / Postgres).
+    #[serde(default)]
+    pub ssl_mode: SslMode,
+    /// CA certificate (PEM) to check the server against, instead of the system roots.
+    #[serde(default)]
+    pub ssl_ca: Option<String>,
+}
+
+/// How hard to insist on TLS. `Prefer` (the default, as in libpq and the MySQL client)
+/// encrypts when the server offers it but accepts any certificate: it doesn't stop a
+/// man in the middle. `VerifyCa` checks the certificate chain, `VerifyFull` the host name too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SslMode {
+    Disable,
+    #[default]
+    Prefer,
+    Require,
+    VerifyCa,
+    VerifyFull,
 }
 
 /// Secrets supplied alongside a config. `None` means "keep what is stored".
@@ -191,6 +211,8 @@ mod tests {
             ssh: None,
             color: None,
             docker_container: None,
+            ssl_mode: Default::default(),
+            ssl_ca: None,
         }
     }
 

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { FileUp, LoaderCircle, X } from "lucide-react";
 import { api, errorMessage, type ColumnInfo, type CsvPreview } from "../api";
 import { schema } from "../schema";
@@ -38,8 +37,14 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
   // Pick the file right away; cancelling the picker closes the dialog.
   useEffect(() => {
     (async () => {
-      const picked = await open({ multiple: false, filters: [{ name: "CSV", extensions: ["csv", "tsv", "txt"] }] });
-      if (typeof picked !== "string") return onClose();
+      let picked: string | null;
+      try {
+        picked = await api.pickFile({ save: false, filters: [{ name: "CSV", extensions: ["csv", "tsv", "txt"] }] });
+      } catch (e) {
+        toast.error(errorMessage(e));
+        return onClose();
+      }
+      if (!picked) return onClose();
       setPath(picked);
       try {
         const [p, c] = await Promise.all([api.previewCsv(picked, null), schema.columns(connId, namespace, table)]);

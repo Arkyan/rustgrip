@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Container, FolderOpen, LoaderCircle, ShieldCheck, X, Zap } from "lucide-react";
 import {
-  api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type Secrets,
+  api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type FileFilter, type Secrets, type SslMode,
 } from "../api";
 import { KindIcon } from "./KindIcon";
 import { toast } from "./Toasts";
@@ -111,16 +110,23 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
   };
 
   const browseSqlite = async () => {
-    const path = await openDialog({ multiple: false, filters: [{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] }, { name: "All files", extensions: ["*"] }] });
-    if (typeof path === "string") set({ filePath: path, name: cfg.name || path.split(/[\\/]/).pop() || "" });
+    const path = await browse([{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] }, { name: "All files", extensions: ["*"] }]);
+    if (path) set({ filePath: path, name: cfg.name || path.split(/[\\/]/).pop() || "" });
   };
 
   const browseKey = async () => {
-    const path = await openDialog({ multiple: false });
-    if (typeof path === "string" && cfg.ssh) set({ ssh: { ...cfg.ssh, auth: { type: "key", path } } });
+    const path = await browse();
+    if (path && cfg.ssh) set({ ssh: { ...cfg.ssh, auth: { type: "key", path } } });
+  };
+
+  const browseCa = async () => {
+    const path = await browse([{ name: "Certificates", extensions: ["pem", "crt", "cer"] }, { name: "All files", extensions: ["*"] }]);
+    if (path) set({ sslCa: path });
   };
 
   const ssh = cfg.ssh;
+  const tls = cfg.sslMode ?? "prefer";
+  const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
   const storedHint = editing ? "•••••• (stored, type to change)" : "";
 
   return (
@@ -211,6 +217,31 @@ export function ConnectionDialog({ editing, onClose, onSaved }: Props) {
                   <span>Database <span className="hint">(optional)</span></span>
                   <input value={cfg.database ?? ""} placeholder={cfg.kind === "postgres" ? "postgres" : "all databases"} onChange={(e) => set({ database: e.target.value })} />
                 </label>
+                <label>
+                  TLS
+                  <select className="select" value={tls} onChange={(e) => set({ sslMode: e.target.value as SslMode })}>
+                    <option value="disable">Off</option>
+                    <option value="prefer">If available (certificate not checked)</option>
+                    <option value="require">Required (certificate not checked)</option>
+                    <option value="verify-ca">Required, verify certificate</option>
+                    <option value="verify-full">Required, verify certificate + host name</option>
+                  </select>
+                </label>
+                <label>
+                  <span>CA certificate <span className="hint">(optional, PEM)</span></span>
+                  <div className="input-btn">
+                    <input value={cfg.sslCa ?? ""} placeholder="system roots" disabled={!tls.startsWith("verify")} onChange={(e) => set({ sslCa: e.target.value })} />
+                    <button className="btn" disabled={!tls.startsWith("verify")} onClick={browseCa}>
+                      <FolderOpen size={14} />
+                    </button>
+                  </div>
+                </label>
+                {remote && !tls.startsWith("verify") && (
+                  <div className="warn-line span2">
+                    The server's certificate isn't checked: someone on the network could intercept the connection (and the
+                    password). Use a verify mode, or an SSH tunnel.
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -296,4 +327,14 @@ function defaultName(c: ConnectionConfig) {
   if (c.kind === "sqlite") return c.filePath?.split(/[\\/]/).pop() || "SQLite";
   const where = c.ssh?.host ? `${c.ssh.host} (ssh)` : `${c.host || "localhost"}:${c.port}`;
   return `${KIND_LABEL[c.kind]} @ ${where}`;
+}
+
+/** Open dialog run by the backend; null if cancelled. */
+async function browse(filters?: FileFilter[]): Promise<string | null> {
+  try {
+    return await api.pickFile({ save: false, filters });
+  } catch (e) {
+    toast.error(errorMessage(e));
+    return null;
+  }
 }

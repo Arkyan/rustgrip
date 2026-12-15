@@ -14,11 +14,9 @@ targets = [
 unmaintained = "workspace"
 yanked = "deny"
 ignore = [
-    # Marvin attack (timing side channel on RSA private-key operations) in the `rsa` crate,
-    # pulled in by russh for RSA SSH keys. No fixed version exists. Exploiting it needs many
-    # timed private-key operations observed by the attacker; Rustgrip signs once per SSH login
-    # with the user's own key, so the exposure is negligible. Revisit when `rsa` ships a fix.
-    { id = "RUSTSEC-2023-0071", reason = "no fix available; one RSA signature per SSH login, see comment" },
+    # chrono is flagged unmaintained (no vulnerability). sqlx's date/time support is built on it,
+    # so it can't be dropped while Rustgrip uses sqlx; revisit when sqlx moves to jiff / time.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; required by sqlx" },
 ]
 
 [licenses]

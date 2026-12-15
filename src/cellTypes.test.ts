@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fromPickerValue, nowFor, pickerKind, toPickerValue } from "./cellTypes";
-import { quoteIdent } from "./api";
+import { quoteIdent, sqlString } from "./api";
 
 describe("pickerKind", () => {
   it("maps SQL types to pickers", () => {
@@ -44,6 +44,16 @@ describe("nowFor", () => {
     const local = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     expect(nowFor("time", "time")).toBe(`${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`);
+  });
+});
+
+describe("sqlString", () => {
+  it("a value from the database can't end the string literal", () => {
+    // On MySQL, \' is an escaped quote: without doubling the backslash this would close the string.
+    expect(sqlString("mysql", "x\\' OR 1=1 -- ")).toBe("'x\\\\'' OR 1=1 -- '");
+    expect(sqlString("mariadb", "a\\b")).toBe("'a\\\\b'");
+    expect(sqlString("postgres", "x\\' OR 1=1")).toBe("'x\\'' OR 1=1'");
+    expect(sqlString("sqlite", "it's")).toBe("'it''s'");
   });
 });
 

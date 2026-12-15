@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, Braces, ChevronLeft, ChevronRight, CircleAlert, FileCode, FileSpreadsheet, FileUp, Lock, Minus, Plus, RefreshCw, RotateCcw, Save, LoaderCircle } from "lucide-react";
-import { api, errorMessage, quoteIdent, type Cell, type ColumnInfo, type DbKind, type ForeignKey, type KeyValue, type TableChanges, type TableMeta, type TablePage } from "../api";
+import { api, errorMessage, quoteIdent, sqlString, type Cell, type ColumnInfo, type DbKind, type ForeignKey, type KeyValue, type TableChanges, type TableMeta, type TablePage } from "../api";
 import { schema } from "../schema";
 import { ResultGrid, editKey, type Edits, type FocusRequest, type Sort } from "./ResultGrid";
 import { fmtMs } from "./ResultsPanel";
@@ -202,7 +202,8 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
     }
   };
 
-  const literal = (v: Cell) => (typeof v === "number" ? String(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : `'${String(v).replace(/'/g, "''")}'`);
+  // Cell values come from the database: escaped per dialect, as they end up in a WHERE filter.
+  const literal = (v: Cell) => (typeof v === "number" ? String(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : sqlString(kind ?? "sqlite", String(v)));
   const q = (n: string) => (kind ? quoteIdent(kind, n) : n);
   const outgoing = (col: number): ForeignKey | undefined =>
     loaded ? meta?.foreignKeys.find((f) => f.columns.length === 1 && f.columns[0] === loaded.columns[col].name) : undefined;

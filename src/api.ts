@@ -23,6 +23,17 @@ export interface ConnectionConfig {
   ssh?: SshConfig | null;
   color?: string | null;
   dockerContainer?: string | null;
+  /** TLS to the server; "prefer" (the default) doesn't check the certificate. */
+  sslMode?: SslMode;
+  /** CA certificate (PEM) to verify the server with, instead of the system roots. */
+  sslCa?: string | null;
+}
+
+export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
+
+export interface FileFilter {
+  name: string;
+  extensions: string[];
 }
 
 /** `undefined` keeps the stored secret, `""` clears it. */
@@ -207,6 +218,9 @@ export const api = {
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   saveTextFile: (path: string, contents: string) => invoke<void>("save_text_file", { path, contents }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
+  /** Native open / save dialog, run by the backend: only paths chosen there can be read or written. */
+  pickFile: (request: { save: boolean; title?: string; defaultName?: string; filters?: FileFilter[] }) =>
+    invoke<string | null>("pick_file", { request }),
 };
 
 export const KIND_LABEL: Record<DbKind, string> = {
@@ -226,6 +240,14 @@ export const DEFAULT_PORT: Record<DbKind, number> = {
 export function quoteIdent(kind: DbKind, name: string): string {
   if (kind === "mysql" || kind === "mariadb") return "`" + name.replace(/`/g, "``") + "`";
   return '"' + name.replace(/"/g, '""') + '"';
+}
+
+/** SQL string literal. MySQL / MariaDB also treat backslash as an escape character
+ *  (unless NO_BACKSLASH_ESCAPES), so it's doubled there or a value could end the string. */
+export function sqlString(kind: DbKind, v: string): string {
+  let s = v.replace(/'/g, "''");
+  if (kind === "mysql" || kind === "mariadb") s = s.replace(/\\/g, "\\\\");
+  return `'${s}'`;
 }
 
 export function errorMessage(e: unknown): string {

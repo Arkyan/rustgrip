@@ -9,15 +9,17 @@ use futures_util::TryStreamExt;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow};
+use sqlx::mysql::{
+    MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow, MySqlSslMode,
+};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow, PgSslMode};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow,
 };
 use sqlx::{AssertSqlSafe, Column, Database, Either, Executor, Row, TypeInfo};
 use tokio::sync::Mutex;
 
-use crate::config::{ConnectionConfig, DbKind};
+use crate::config::{ConnectionConfig, DbKind, SslMode};
 use crate::error::{Error, Result};
 use crate::tunnel::Tunnel;
 
@@ -270,7 +272,19 @@ impl Session {
                 (Backend::Sqlite { pool, console: Mutex::new(console) }, ConsoleHandle::Sqlite(raw))
             }
             DbKind::Mysql | DbKind::Mariadb => {
-                let mut opts = MySqlConnectOptions::new().host(&host).port(port).username(&cfg.user).password(password);
+                let mut opts =
+                    MySqlConnectOptions::new().host(&host).port(port).username(&cfg.user).password(password).ssl_mode(
+                        match tls_mode(cfg, tunnel.is_some())? {
+                            SslMode::Disable => MySqlSslMode::Disabled,
+                            SslMode::Prefer => MySqlSslMode::Preferred,
+                            SslMode::Require => MySqlSslMode::Required,
+                            SslMode::VerifyCa => MySqlSslMode::VerifyCa,
+                            SslMode::VerifyFull => MySqlSslMode::VerifyIdentity,
+                        },
+                    );
+                if let Some(ca) = ssl_ca(cfg) {
+                    opts = opts.ssl_ca(ca);
+                }
                 if let Some(db) = database {
                     opts = opts.database(db);
                 }
@@ -281,13 +295,23 @@ impl Session {
                 (Backend::MySql { pool, console: Mutex::new(console) }, ConsoleHandle::MySql(id))
             }
             DbKind::Postgres => {
-                let opts = PgConnectOptions::new()
+                let mut opts = PgConnectOptions::new()
                     .host(&host)
                     .port(port)
                     .username(&cfg.user)
                     .password(password)
                     .database(database.unwrap_or("postgres"))
-                    .application_name("Rustgrip");
+                    .application_name("Rustgrip")
+                    .ssl_mode(match tls_mode(cfg, tunnel.is_some())? {
+                        SslMode::Disable => PgSslMode::Disable,
+                        SslMode::Prefer => PgSslMode::Prefer,
+                        SslMode::Require => PgSslMode::Require,
+                        SslMode::VerifyCa => PgSslMode::VerifyCa,
+                        SslMode::VerifyFull => PgSslMode::VerifyFull,
+                    });
+                if let Some(ca) = ssl_ca(cfg) {
+                    opts = opts.ssl_root_cert(ca);
+                }
                 let pool = PgPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let mut console = pool.acquire().await?.detach();
                 let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut console).await?;
@@ -937,6 +961,24 @@ where
     ScriptResult { results, error, elapsed_ms: start.elapsed().as_secs_f64() * 1000.0 }
 }
 
+// ---- TLS -------------------------------------------------------------------
+
+/// Through an SSH tunnel the server is reached as 127.0.0.1, so its certificate can't
+/// match the host name: full verification would always fail there.
+fn tls_mode(cfg: &ConnectionConfig, tunneled: bool) -> Result<SslMode> {
+    if tunneled && cfg.ssl_mode == SslMode::VerifyFull {
+        return Err(Error::msg(
+            "\"Verify full\" can't check the host name through an SSH tunnel (the server is reached as 127.0.0.1). \
+             Use \"Verify CA\": the tunnel already encrypts the traffic up to the SSH server.",
+        ));
+    }
+    Ok(cfg.ssl_mode)
+}
+
+fn ssl_ca(cfg: &ConnectionConfig) -> Option<&str> {
+    cfg.ssl_ca.as_deref().map(str::trim).filter(|p| !p.is_empty())
+}
+
 // ---- value conversion ------------------------------------------------------
 
 fn text(v: Value) -> Option<String> {
@@ -1059,6 +1101,8 @@ mod tests {
             ssh: None,
             color: None,
             docker_container: None,
+            ssl_mode: Default::default(),
+            ssl_ca: None,
         }
     }
 
@@ -1318,6 +1362,25 @@ mod value_tests {
         assert_eq!(text(Value::from("a")), Some("a".into()));
         assert_eq!(text(Value::from(42)), Some("42".into()));
         assert_eq!(text(Value::from(true)), Some("true".into()));
+    }
+
+    #[test]
+    fn tls_settings() {
+        let mut cfg = super::tests::sqlite_cfg(std::path::Path::new("x.db"));
+        assert_eq!(cfg.ssl_mode, SslMode::Prefer, "connections saved before TLS settings keep the old behaviour");
+        cfg.ssl_mode = SslMode::VerifyFull;
+        assert_eq!(tls_mode(&cfg, false).unwrap(), SslMode::VerifyFull);
+        assert!(tls_mode(&cfg, true).unwrap_err().to_string().contains("Verify CA"));
+        cfg.ssl_mode = SslMode::VerifyCa;
+        assert_eq!(tls_mode(&cfg, true).unwrap(), SslMode::VerifyCa);
+        assert_eq!(ssl_ca(&cfg), None);
+        cfg.ssl_ca = Some("  ".into());
+        assert_eq!(ssl_ca(&cfg), None);
+        cfg.ssl_ca = Some(" /etc/ca.pem ".into());
+        assert_eq!(ssl_ca(&cfg), Some("/etc/ca.pem"));
+        let parsed: ConnectionConfig =
+            serde_json::from_str(r#"{"name":"p","kind":"postgres","sslMode":"verify-full"}"#).unwrap();
+        assert_eq!(parsed.ssl_mode, SslMode::VerifyFull);
     }
 
     #[test]
