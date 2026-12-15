@@ -15,7 +15,7 @@ unmaintained = "workspace"
 yanked = "deny"
 ignore = [
     # chrono is flagged unmaintained (no vulnerability). sqlx's date/time support is built on it,
-    # so it can't be dropped while Rustgrip uses sqlx; revisit when sqlx moves to jiff / time.
+    # so it can't be dropped while RustGrip uses sqlx; revisit when sqlx moves to jiff / time.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; required by sqlx" },
 ]
 

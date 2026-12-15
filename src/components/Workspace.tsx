@@ -415,7 +415,7 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
   return (
     <div className="welcome">
       <Logo size={72} tile />
-      <h1>Rustgrip</h1>
+      <h1>RustGrip</h1>
       <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
       <div className="welcome-actions">
         <button className="btn btn-primary" onClick={p.onNewConnection}>

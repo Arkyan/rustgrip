@@ -1,13 +1,13 @@
-<img src="src-tauri/icons/icon.svg" width="72" alt="Rustgrip logo: a G gripping an R">
+<img src="src-tauri/icons/icon.svg" width="72" alt="RustGrip logo: a G gripping an R">
 
-# Rustgrip
+# RustGrip
 
 [![CI](https://github.com/yazouv/rustgrip/actions/workflows/ci.yml/badge.svg)](https://github.com/yazouv/rustgrip/actions/workflows/ci.yml)
 
 A fast, modern database client: a lightweight alternative to DataGrip.
 **Tauri 2** (100% Rust backend) + **React** / **Monaco** frontend.
 
-![Rustgrip: a console with its results, next to the connection folders and the schema tree](docs/screenshots/console.png)
+![RustGrip: a console with its results, next to the connection folders and the schema tree](docs/screenshots/console.png)
 
 ## Screenshots
 

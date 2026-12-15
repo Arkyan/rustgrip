@@ -386,7 +386,7 @@ impl Session {
         let mut w = create(path).await?;
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
         let (ns_c, version_c) = (comment(ns), comment(&self.version));
-        w.write_all(format!("-- Rustgrip dump of {ns_c}\n-- {version_c}\n-- {now}\n\n").as_bytes()).await?;
+        w.write_all(format!("-- RustGrip dump of {ns_c}\n-- {version_c}\n-- {now}\n\n").as_bytes()).await?;
         match dialect {
             Dialect::MySql => w.write_all(b"SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\n\n").await?,
             Dialect::Sqlite => w.write_all(b"PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n\n").await?,

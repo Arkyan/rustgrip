@@ -1059,7 +1059,7 @@ fn pg_options(
         .username(&cfg.user)
         .password(password)
         .database(database.unwrap_or("postgres"))
-        .application_name("Rustgrip")
+        .application_name("RustGrip")
         .ssl_mode(match tls_mode(cfg, tunneled)? {
             SslMode::Disable => PgSslMode::Disable,
             SslMode::Prefer => PgSslMode::Prefer,
@@ -1120,7 +1120,7 @@ fn check_identity(id: &ClientIdentity, cert_path: &str, key_path: &str) -> Resul
     }
     if key.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") || key.contains("Proc-Type: 4,ENCRYPTED") {
         return Err(Error::msg(format!(
-            "The client key {key_path} is protected by a passphrase, which Rustgrip can't use. \
+            "The client key {key_path} is protected by a passphrase, which RustGrip can't use. \
              Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private."
         )));
     }

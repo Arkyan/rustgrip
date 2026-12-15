@@ -21,7 +21,7 @@ export function UpdateBanner() {
       if (u) {
         setUpdate(u);
         setDismissed(false);
-      } else if (manual) toast.success(t("Rustgrip is up to date"));
+      } else if (manual) toast.success(t("RustGrip is up to date"));
     } catch (e) {
       // Offline, rate-limited or no release yet: only worth mentioning when asked.
       if (manual) toast.error(t("Update check failed: {error}", { error: errorMessage(e) }));
@@ -65,7 +65,7 @@ export function UpdateBanner() {
     <div className="update-banner">
       <ArrowUpCircle size={18} className="accent" />
       <div className="update-text">
-        <b>Rustgrip {update.version}</b> {t("is available")}
+        <b>RustGrip {update.version}</b> {t("is available")}
         {update.body && <div className="update-notes">{update.body.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.replace(/^[*-]\s*/, "")}</div>}
       </div>
       {progress === null ? (

@@ -68,10 +68,10 @@ describe("i18n", () => {
     );
     expect(
       translateBackend(
-        "The client key /certs/c.key is protected by a passphrase, which Rustgrip can't use. Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private.",
+        "The client key /certs/c.key is protected by a passphrase, which RustGrip can't use. Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private.",
       ),
     ).toBe(
-      "La clé client /certs/c.key est protégée par une phrase de passe, que Rustgrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe (openssl pkey -in key.pem -out key-plain.pem) et gardez ce fichier privé.",
+      "La clé client /certs/c.key est protégée par une phrase de passe, que RustGrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe (openssl pkey -in key.pem -out key-plain.pem) et gardez ce fichier privé.",
     );
     expect(translateBackend("The client key doesn't match the client certificate")).toBe("La clé client ne correspond pas au certificat client");
   });

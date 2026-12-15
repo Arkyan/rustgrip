@@ -64,7 +64,7 @@ export default {
   Import: "Importer",
 
   // Update banner
-  "Rustgrip is up to date": "Rustgrip est à jour",
+  "RustGrip is up to date": "RustGrip est à jour",
   "Update check failed: {error}": "Échec de la recherche de mise à jour : {error}",
   "Update failed: {error}": "Échec de la mise à jour : {error}",
   "is available": "est disponible",

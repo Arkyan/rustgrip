@@ -209,7 +209,7 @@ export function Sidebar(p: Props) {
       <div className="sidebar-head">
         <div className="brand">
           <Logo size={18} />
-          Rustgrip
+          RustGrip
         </div>
         <div className="head-actions">
           <button className="icon-btn" title={t("Language")} onClick={langMenu}>

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64">
-  <!-- Rustgrip app icon: the G grips the R (its bar is the R's leg). Source of every
+  <!-- RustGrip app icon: the G grips the R (its bar is the R's leg). Source of every
        generated icon: `npx tauri icon src-tauri/icons/icon.svg`. -->
   <rect x="2" y="2" width="60" height="60" rx="14" fill="#F97316"/>
   <g fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">

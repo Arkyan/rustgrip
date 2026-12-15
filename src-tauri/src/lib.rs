@@ -44,7 +44,7 @@ impl AppState {
         if files.contains(&(Path::new(path).to_path_buf(), access)) {
             Ok(())
         } else {
-            Err(Error::msg("Rustgrip only reads and writes files chosen in its file dialogs"))
+            Err(Error::msg("RustGrip only reads and writes files chosen in its file dialogs"))
         }
     }
 }
@@ -453,5 +453,5 @@ pub fn run() {
             docker_discover,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Rustgrip");
+        .expect("error while running RustGrip");
 }

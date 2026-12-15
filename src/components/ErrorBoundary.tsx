@@ -55,7 +55,7 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <div className={`crash ${app ? "crash-app" : ""}`} role="alert">
         <TriangleAlert size={30} className="crash-icon" />
-        <h2>{app ? t("Rustgrip ran into an error") : t("This tab ran into an error")}</h2>
+        <h2>{app ? t("RustGrip ran into an error") : t("This tab ran into an error")}</h2>
         <pre className="crash-message">{error.message || error.name}</pre>
         <div className="crash-actions">
           <button className="btn btn-primary" onClick={this.reload}>

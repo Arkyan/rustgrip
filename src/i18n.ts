@@ -118,8 +118,8 @@ const BACKEND: [RegExp, string][] = [
   [/^(.+) isn't a PEM certificate \(-----BEGIN CERTIFICATE-----\)$/, "$1 n'est pas un certificat PEM (-----BEGIN CERTIFICATE-----)"],
   [/^(.+) isn't a PEM private key \(PKCS#8, RSA or EC\)$/, "$1 n'est pas une clé privée PEM (PKCS#8, RSA ou EC)"],
   [
-    /^The client key (.+) is protected by a passphrase, which Rustgrip can't use\. Save a copy without it \((.+)\) and keep that file private\.$/,
-    "La clé client $1 est protégée par une phrase de passe, que Rustgrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe ($2) et gardez ce fichier privé.",
+    /^The client key (.+) is protected by a passphrase, which RustGrip can't use\. Save a copy without it \((.+)\) and keep that file private\.$/,
+    "La clé client $1 est protégée par une phrase de passe, que RustGrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe ($2) et gardez ce fichier privé.",
   ],
   [/^The server rejected the client certificate \((\w+)\)$/, "Le serveur a refusé le certificat client ($1)"],
   [/^CSV: ([\s\S]*)$/, "CSV : $1"],
@@ -152,8 +152,8 @@ const BACKEND_EXACT: Record<string, string> = {
   "Table rebuilds are for SQLite": "La reconstruction de table est réservée à SQLite",
   "The primary key index can't be dropped from here.": "L'index de clé primaire ne peut pas être supprimé ici.",
   "Cannot target a row without a primary key": "Impossible de cibler une ligne sans clé primaire",
-  "Rustgrip only reads and writes files chosen in its file dialogs":
-    "Rustgrip ne lit et n'écrit que les fichiers choisis dans ses boîtes de dialogue",
+  "RustGrip only reads and writes files chosen in its file dialogs":
+    "RustGrip ne lit et n'écrit que les fichiers choisis dans ses boîtes de dialogue",
   "File is larger than 50 MB": "Le fichier dépasse 50 Mo",
   "The file isn't UTF-8 text": "Le fichier n'est pas du texte UTF-8",
   "Export path must be absolute": "Le chemin d'export doit être absolu",
