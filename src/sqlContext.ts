@@ -129,6 +129,7 @@ export type Expect =
   | "afterTable" // after a table reference: alias or the next keyword
   | "column" // an expression: columns, functions, keywords
   | "keyword" // a keyword is expected (GROUP |BY, LIMIT 10 |...)
+  | "type" // a data type: CAST(x AS |), x::|
   | "other"; // anything else (DDL...): columns in scope, keywords
 
 export interface SqlContext {
@@ -160,6 +161,8 @@ export interface SqlContext {
   star: Star | null;
   /** Every `*` of the select list of the query the cursor is in. */
   stars: Star[];
+  /** Aliases of the select list, in that query's ORDER BY / GROUP BY. */
+  aliases: string[];
   statement: { start: number; end: number };
 }
 
@@ -244,7 +247,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
   const ctx: SqlContext = {
     dialect, inString: false, inComment: false, expect: "none", clause: "start", prefix: "", quote: "", replaceStart: offset,
     replaceEnd: offset, qualifier: [], scope: [], outer: [], ctes: [], joinTarget: null, needsOn: false, afterOperand: false,
-    star: null, stars: [], statement: region,
+    star: null, stars: [], aliases: [], statement: region,
   };
 
   for (const t of all) {
@@ -301,7 +304,11 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
     const f = stack[stack.length - 1];
     const prev = list[cursorIndex - 1];
     ctx.clause = f.clause;
-    if (f.withState === "name" || f.withState === "as") ctx.expect = "name";
+    const prev2 = list[cursorIndex - 2];
+    const cast = f.kind === "paren" && f.role === "plain" && upper(prev) === "AS"; // CAST(x AS |)
+    const colons = prev?.text === ":" && prev2?.text === ":" && prev2.end === prev.start; // x::|
+    if (cast || colons) ctx.expect = "type";
+    else if (f.withState === "name" || f.withState === "as") ctx.expect = "name";
     else if (f.withState === "afterName" || f.withState === "afterCols") ctx.expect = "keyword";
     else if (f.tableState === "expect") ctx.expect = "table";
     else if (f.tableState === "alias") ctx.expect = "name";
@@ -325,6 +332,8 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
           ctx.expect = "other";
       }
     }
+    // LIMIT |, OFFSET |, LIMIT 5, |: a number comes first.
+    if (f.clause === "limit" && (["LIMIT", "OFFSET", "FIRST", "NEXT"].includes(upper(prev)) || isPunct(prev, ","))) ctx.expect = "none";
     if (ctx.expect === "column" && prev && f.count > 0) {
       const u = upper(prev);
       ctx.afterOperand =
@@ -345,8 +354,24 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
     f.items[f.items.length - 1].push(t);
   };
 
+  // How many of the parentheses open at the cursor never close (`SELECT count(| FROM t`).
+  let depth = 0;
+  let minDepth = 0;
+  for (const t of after) {
+    if (isPunct(t, "(")) depth++;
+    else if (isPunct(t, ")")) minDepth = Math.min(minDepth, --depth);
+  }
+
   for (let i = 0; i < list.length; i++) {
-    if (i === cursorIndex) takeSnapshot();
+    if (i === cursorIndex) {
+      takeSnapshot();
+      // An unclosed function call ends at the cursor: the rest (FROM ...) belongs to the query around it.
+      const unclosed = Math.max(0, stack.length - 1 + minDepth);
+      let n = 0;
+      while (n < unclosed && stack[stack.length - 1 - n].kind === "paren" && stack[stack.length - 1 - n].role === "plain") n++;
+      const close: Token = { type: "punct", text: ")", value: ")", start: offset, end: offset, open: false };
+      list.splice(i, 0, ...Array<Token>(n).fill(close));
+    }
     const t = list[i];
     const f = stack[stack.length - 1];
     const u = upper(t);
@@ -361,6 +386,10 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
       } else if ((f.tableState === "after" || f.tableState === "afterAlias") && (f.clause === "into" || f.clause === "table") && f.last) {
         child = frame("columns", "insertColumns", t.start);
         child.target = f.last;
+      } else if (upper(prev) === "CONFLICT" && f.target) {
+        // INSERT ... ON CONFLICT (|): the target table's columns
+        child = frame("columns", "insertColumns", t.start);
+        child.target = f.target;
       } else if (f.withState === "afterName") {
         child = frame("cteColumns", "other", t.start);
       } else if (f.withState === "as") {
@@ -445,6 +474,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
       f.last = ref;
       f.tableState = "after";
       if (f.clause === "join") f.joinTarget = ref;
+      if (f.clause === "into") f.target = ref;
       continue;
     }
     if ((f.tableState === "after" || f.tableState === "alias") && (t.type === "word" || t.type === "ident")) {
@@ -506,11 +536,15 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
         f.clause = "from";
         f.tableState = "expect";
         break;
-      case "JOIN": case "STRAIGHT_JOIN":
-        f.clause = "join";
+      case "JOIN": case "STRAIGHT_JOIN": {
+        // NATURAL [LEFT | RIGHT | FULL] [OUTER] JOIN takes no ON / USING: the table goes on like in FROM.
+        let j = i - 1;
+        while (["LEFT", "RIGHT", "FULL", "INNER", "OUTER"].includes(upper(list[j]))) j--;
+        f.clause = upper(list[j]) === "NATURAL" ? "from" : "join";
         f.tableState = "expect";
         f.joinTarget = null;
         break;
+      }
       case "ON":
         if (f.clause === "join") {
           f.clause = "on";
@@ -636,6 +670,8 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
   } else {
     ctx.scope = scopeFrame.refs.filter((r) => r.kind !== "subquery" || r.name);
     ctx.stars = scopeFrame.stars;
+    // The query's own ORDER BY / GROUP BY (not a window's).
+    if (k === snapshot.length - 1 && (ctx.clause === "orderBy" || ctx.clause === "groupBy")) ctx.aliases = selectAliases(scopeFrame);
   }
   for (let j = k - 1; j >= 0; j--) if (snapshot[j].kind === "query") ctx.outer.push(...snapshot[j].refs.filter((r) => r.name));
   ctx.ctes = ctes;
@@ -660,18 +696,31 @@ function outputColumns(f: Frame): string[] | undefined {
     if (!item.length) continue;
     const last = item[item.length - 1];
     if (last.type === "op" && last.text === "*") return undefined;
-    if (!isName(last)) continue;
-    const before = item[item.length - 2];
-    if (
-      item.length === 1 ||
-      isPunct(before, ".") ||
-      upper(before) === "AS" ||
-      before.type === "ident" || before.type === "number" || before.type === "string" || isPunct(before, ")") || isPunct(before, "(") ||
-      (before.type === "word" && (!RESERVED.has(upper(before)) || upper(before) === "END"))
-    )
-      cols.push(last.value);
+    const name = itemName(item);
+    if (name !== undefined) cols.push(name);
   }
   return cols;
+}
+
+/** Aliases given in a query's select list (`expr AS a`, `expr a`), not the plain columns. */
+function selectAliases(f: Frame): string[] {
+  return f.items.filter((item) => item.length > 1 && !isPunct(item[item.length - 2], ".")).flatMap((item) => itemName(item) ?? []);
+}
+
+/** Name of a select-list item's output column: `col`, `t.col`, `expr AS a`, `expr a`. */
+function itemName(item: Token[]): string | undefined {
+  const last = item[item.length - 1];
+  if (!isName(last)) return undefined;
+  const before = item[item.length - 2];
+  if (
+    item.length === 1 ||
+    isPunct(before, ".") ||
+    upper(before) === "AS" ||
+    before.type === "ident" || before.type === "number" || before.type === "string" || isPunct(before, ")") || isPunct(before, "(") ||
+    (before.type === "word" && (!RESERVED.has(upper(before)) || upper(before) === "END"))
+  )
+    return last.value;
+  return undefined;
 }
 
 /** Name as it must be written: quoted (backticks on MySQL / MariaDB, double quotes elsewhere) when it
