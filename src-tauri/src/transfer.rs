@@ -6,8 +6,10 @@ use std::path::Path;
 use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
-use super::ddl::PgRelation;
 use super::*;
+
+#[path = "pgdump.rs"]
+mod pgdump;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -374,9 +376,13 @@ impl Session {
 
     /// Writes a SQL dump of a schema: structure, and data when `include_data`.
     pub async fn dump_schema(&self, ns: &str, path: &str, include_data: bool) -> Result<u64> {
-        let tables: Vec<String> =
-            self.tables(ns).await?.into_iter().filter(|t| t.kind == "table").map(|t| t.name).collect();
         let dialect = self.dialect();
+        // Postgres reads its relations from the catalogs (see pgdump).
+        let tables: Vec<String> = if dialect == Dialect::Postgres {
+            vec![]
+        } else {
+            self.tables(ns).await?.into_iter().filter(|t| t.kind == "table").map(|t| t.name).collect()
+        };
         let mut w = create(path).await?;
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
         let (ns_c, version_c) = (comment(ns), comment(&self.version));
@@ -384,19 +390,12 @@ impl Session {
         match dialect {
             Dialect::MySql => w.write_all(b"SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\n\n").await?,
             Dialect::Sqlite => w.write_all(b"PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n\n").await?,
-            Dialect::Postgres => {
-                w.write_all(
-                    b"-- Structure rebuilt from the catalogs: tables, columns, constraints, indexes, comments and the\n\
-                      -- sequences the defaults use. Not included: types, functions, triggers, views, grants.\n\
-                      -- Foreign keys and indexes are added after the data.\nBEGIN;\n\n",
-                )
-                .await?
-            }
+            Dialect::Postgres => w.write_all(format!("{}BEGIN;\n", pgdump::HEADER).as_bytes()).await?,
         }
 
         let mut total = 0;
         if dialect == Dialect::Postgres {
-            total = self.dump_postgres(ns, &tables, include_data, &mut w).await?;
+            total = self.dump_postgres(ns, include_data, &mut w).await?;
         }
         for table in tables.iter().filter(|_| dialect != Dialect::Postgres) {
             w.write_all(section(table).as_bytes()).await?;
@@ -426,78 +425,6 @@ impl Session {
             Dialect::Sqlite | Dialect::Postgres => w.write_all(b"COMMIT;\n").await?,
         }
         w.flush().await?;
-        Ok(total)
-    }
-
-    /// Postgres dump body: every table created (without foreign keys) and filled, then the
-    /// foreign keys, indexes and comments, so the order of the tables doesn't matter.
-    async fn dump_postgres(
-        &self,
-        ns: &str,
-        tables: &[String],
-        include_data: bool,
-        w: &mut BufWriter<File>,
-    ) -> Result<u64> {
-        let mut rels: Vec<PgRelation> = Vec::with_capacity(tables.len());
-        for t in tables {
-            rels.push(self.pg_relation(ns, t).await?);
-        }
-        w.write_all(format!("CREATE SCHEMA IF NOT EXISTS {};\n", quote_ansi(ns)).as_bytes()).await?;
-        if !rels.is_empty() {
-            // One statement, so foreign keys between these tables don't block it.
-            let names = rels.iter().map(PgRelation::qualified).collect::<Vec<_>>().join(", ");
-            w.write_all(format!("DROP TABLE IF EXISTS {names};\n").as_bytes()).await?;
-        }
-        w.write_all(b"\n").await?;
-
-        let mut total = 0;
-        for rel in &rels {
-            w.write_all(section(&rel.name).as_bytes()).await?;
-            for ddl in rel.create(false) {
-                w.write_all(format!("{ddl};\n").as_bytes()).await?;
-            }
-            w.write_all(b"\n").await?;
-            if !include_data {
-                continue;
-            }
-            // Generated columns can't be inserted into: the server computes them again.
-            let columns: Vec<String> =
-                rel.columns.iter().filter(|c| c.generated.is_empty()).map(|c| quote_ansi(&c.name)).collect();
-            if !columns.is_empty() {
-                let mut f = Formatter {
-                    format: ExportFormat::Sql,
-                    dialect: Dialect::Postgres,
-                    target: rel.qualified(),
-                    columns: vec![],
-                    batch: vec![],
-                    first: true,
-                    overriding: rel.columns.iter().any(|c| c.identity == "a"),
-                    csv_safe: false,
-                };
-                let sql = format!("SELECT {} FROM {}", columns.join(", "), rel.qualified());
-                total += self.stream_rows(sql, vec![], &mut f, w).await?;
-            }
-            for s in rel.sequence_values() {
-                w.write_all(format!("{s};\n").as_bytes()).await?;
-            }
-            w.write_all(b"\n").await?;
-        }
-
-        let parts: [(&str, Vec<String>); 3] = [
-            ("Foreign keys", rels.iter().flat_map(PgRelation::foreign_keys).collect()),
-            ("Indexes", rels.iter().flat_map(|r| r.indexes.clone()).collect()),
-            ("Comments", rels.iter().flat_map(PgRelation::comments).collect()),
-        ];
-        for (title, all) in parts {
-            if all.is_empty() {
-                continue;
-            }
-            w.write_all(section(title).as_bytes()).await?;
-            for s in all {
-                w.write_all(format!("{s};\n").as_bytes()).await?;
-            }
-            w.write_all(b"\n").await?;
-        }
         Ok(total)
     }
 
