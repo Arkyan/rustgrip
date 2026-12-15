@@ -19,7 +19,8 @@
     "lucide-react": "^1.57.0",
     "monaco-editor": "^0.57.0",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "simple-icons": "^16.41.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",

@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Container, FolderOpen, LoaderCircle, ShieldCheck, X, Zap } from "lucide-react";
+import { FolderOpen, LoaderCircle, ShieldCheck, X, Zap } from "lucide-react";
 import {
   api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type FileFilter, type Secrets, type SslMode,
 } from "../api";
 import { t } from "../i18n";
-import { KindIcon } from "./KindIcon";
+import { DockerIcon, KindIcon } from "./KindIcon";
 import { toast } from "./Toasts";
 
 const KINDS: DbKind[] = ["sqlite", "mysql", "mariadb", "postgres"];
@@ -158,7 +158,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
             ))}
             {cfg.kind !== "sqlite" && (
               <button className="kind kind-docker" onClick={detectDocker} disabled={dockerLoading} title={t("Detect database containers")}>
-                {dockerLoading ? <LoaderCircle size={18} className="spin" /> : <Container size={18} />}
+                {dockerLoading ? <LoaderCircle size={22} className="spin" /> : <DockerIcon size={22} />}
                 Docker
               </button>
             )}

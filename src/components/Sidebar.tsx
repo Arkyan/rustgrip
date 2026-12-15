@@ -13,7 +13,7 @@ import { api, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type Connec
 import { schema } from "../schema";
 import type { ConnState } from "../App";
 import { toast } from "./Toasts";
-import { KindIcon } from "./KindIcon";
+import { DockerIcon, KindIcon } from "./KindIcon";
 import { Logo } from "./Logo";
 import { LANGS, getLang, setLang, t, tn } from "../i18n";
 
@@ -384,7 +384,11 @@ function ConnectionNode({
           {c.name}
         </span>
         {c.ssh && <span className="badge">SSH</span>}
-        {c.dockerContainer && <span className="badge">Docker</span>}
+        {c.dockerContainer && (
+          <span className="badge-icon" title={`Docker · ${c.dockerContainer}`}>
+            <DockerIcon size={16} />
+          </span>
+        )}
         {status === "connecting" && <LoaderCircle size={13} className="spin muted" />}
         {status === "connected" && <span className="dot-ok" title={state?.info?.version} />}
         {status === "error" && <span className="dot-err" title={state?.error} />}

@@ -65,3 +65,18 @@ describe("quoteIdent", () => {
     expect(quoteIdent("sqlite", "t")).toBe('"t"');
   });
 });
+
+describe("brand icon colors", () => {
+  it("lightens near-black brand colors until they read on the dark UI", async () => {
+    const { readable } = await import("./components/KindIcon");
+    // Docker's blue already reads; MariaDB's and SQLite's are near black.
+    expect(readable("6172FF")).toBe("#6172ff");
+    for (const hex of ["003545", "003B57"]) {
+      const out = readable(hex);
+      expect(out).not.toBe(`#${hex.toLowerCase()}`);
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(out.slice(i, i + 2), 16));
+      // Keeps the hue: blue-green stays the strongest channel.
+      expect(Math.max(r, g, b)).not.toBe(r);
+    }
+  });
+});
