@@ -29,6 +29,8 @@ interface Props {
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
   onCancel: (tabId: string) => void;
+  onLoadMore: (tabId: string, all: boolean) => void;
+  onStopLoading: (tabId: string) => void;
   onOpenConsole: (connId: string | null, namespace?: string | null, sql?: string) => string;
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
@@ -201,6 +203,7 @@ export function Workspace(p: Props) {
           onChange={(query, sql) => p.onUpdate(tab.id, { query, sql })}
           onRun={(sql) => p.onRun(tab.id, sql)}
           onCancel={() => p.onCancel(tab.id)}
+          paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
           onOpenConsole={(sql) => p.onOpenConsole(tab.connId, tab.namespace, sql)}
           onOpenTable={(table) => p.onOpenTable(tab.connId!, tab.namespace ?? "", table)}
         />
@@ -283,7 +286,11 @@ export function Workspace(p: Props) {
             </div>
             <div className="splitter" onPointerDown={startDrag} />
             <div className="results-pane">
-              <ResultsPanel run={run} key={tab.id} />
+              <ResultsPanel
+                run={run}
+                key={tab.id}
+                paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
+              />
             </div>
           </div>
         </>

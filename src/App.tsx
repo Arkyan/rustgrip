@@ -16,6 +16,7 @@ import { disposeModel } from "./components/SqlEditor";
 import type { QbQuery } from "./queryBuilder";
 import { t, useLang } from "./i18n";
 import { confirmDialog } from "./components/Dialogs";
+import { appendPage, crossesConfirm, dropCursor, pagedIndex, PAGE_SIZE } from "./paging";
 
 export interface ConsoleTab {
   id: string;
@@ -46,6 +47,8 @@ export interface RunState {
   startedAt?: number;
   /** The user pressed Stop: the resulting error is a cancellation, not a failure. */
   cancelled?: boolean;
+  /** Fetching more rows of a result that stopped at the row cap ("all": until the end). */
+  loading?: "more" | "all";
 }
 
 const STORAGE_KEY = "rustgrip.consoles.v1";
@@ -75,6 +78,8 @@ export default function App() {
   const [dialog, setDialog] = useState<{ editing: ConnectionConfig | null; preset?: Partial<ConnectionConfig> } | null>(null);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const runsRef = useRef(runs);
+  runsRef.current = runs;
 
   useEffect(() => {
     api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)));
@@ -151,6 +156,13 @@ export default function App() {
     if (!ids.length) return;
     const gone = new Set(ids);
     ids.forEach(disposeModel);
+    // A result left open past the row cap holds its connection: let it go.
+    for (const id of ids) {
+      const tab = tabsRef.current.find((x) => x.id === id);
+      const result = runsRef.current[id]?.result;
+      const at = result ? pagedIndex(result) : -1;
+      if (tab?.connId && result && at >= 0) api.releaseRows(tab.connId, result.results[at].cursor!).catch(() => {});
+    }
     setTabs((t) => {
       const next = t.filter((x) => !gone.has(x.id));
       setActive((a) => {
@@ -210,6 +222,7 @@ export default function App() {
         if (!(await connect(tab.connId))) return;
       }
       const startedAt = Date.now();
+      runGen.current.set(tabId, (runGen.current.get(tabId) ?? 0) + 1);
       cancelledTabs.current.delete(tabId);
       setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt } }));
       try {
@@ -237,6 +250,61 @@ export default function App() {
   );
 
   const cancelledTabs = useRef(new Set<string>());
+  /** Bumped by each run of a tab, so a page loading for the previous result is dropped. */
+  const runGen = useRef(new Map<string, number>());
+  /** Tabs loading more rows; `stop` ends "Load all" after the current page. */
+  const loading = useRef(new Map<string, { stop: boolean }>());
+
+  const loadMore = useCallback(async (tabId: string, all: boolean) => {
+    const connId = tabsRef.current.find((t) => t.id === tabId)?.connId;
+    let result = runsRef.current[tabId]?.result;
+    if (!connId || !result || loading.current.has(tabId)) return;
+    const job = { stop: false };
+    loading.current.set(tabId, job);
+    const gen = runGen.current.get(tabId);
+    const current = () => runGen.current.get(tabId) === gen;
+    const update = (patch: Partial<RunState>) => current() && setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], ...patch } }));
+    update({ loading: all ? "all" : "more" });
+    try {
+      for (;;) {
+        const at = pagedIndex(result);
+        if (at < 0) break;
+        const before = result.results[at].rows.length;
+        let page;
+        try {
+          page = await api.fetchRows(connId, result.results[at].cursor!, PAGE_SIZE);
+        } catch (e) {
+          if (current()) {
+            update({ result: dropCursor(result) });
+            toast.error(errorMessage(e));
+          }
+          break;
+        }
+        if (!current()) break;
+        result = appendPage(result, page);
+        update({ result });
+        if (!all || !page.more || job.stop) break;
+        if (crossesConfirm(before, before + page.rows.length)) {
+          const go = await confirmDialog({
+            title: t("Load all rows"),
+            message: t("{n} rows are loaded and there are more. Keep loading until the end? A very large result uses a lot of memory.", {
+              n: before + page.rows.length,
+            }),
+            confirmLabel: t("Keep loading"),
+          });
+          if (!go || job.stop || !current()) break;
+        }
+      }
+    } finally {
+      loading.current.delete(tabId);
+      update({ loading: undefined });
+    }
+  }, []);
+
+  const stopLoading = useCallback((tabId: string) => {
+    const job = loading.current.get(tabId);
+    if (job) job.stop = true;
+  }, []);
   const cancel = useCallback(async (tabId: string) => {
     const tab = tabsRef.current.find((t) => t.id === tabId);
     if (!tab?.connId) return;
@@ -349,6 +417,8 @@ export default function App() {
         onUpdate={updateTab}
         onRun={run}
         onCancel={cancel}
+        onLoadMore={loadMore}
+        onStopLoading={stopLoading}
         onOpenConsole={openConsole}
         onNewConnection={() => setDialog({ editing: null })}
         onConnect={connect}

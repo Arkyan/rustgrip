@@ -2578,3 +2578,20 @@ kbd {
 .kind-icon img {
   display: block;
 }
+
+/* ---------- result paging ---------- */
+.paging-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.paging-bar > span {
+  margin-right: 4px;
+}

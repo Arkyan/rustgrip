@@ -21,6 +21,11 @@ A fast, modern database client: a lightweight alternative to DataGrip.
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script (one result tab per statement; if a statement fails, the results before it are kept)
 - **Schema-aware autocompletion** (tables, columns, `alias.` → columns)
 - **Virtualized grid**: 10k rows smooth, sorting, filtering, resizable columns, keyboard navigation, TSV/CSV copy
+- **Large results**: a console result shows its first 10 000 rows, then *Load more* (next 10 000) or *Load all*
+  (page by page, asks before going past 200 000 rows; Stop keeps the rest available). The query's row stream stays
+  open on the console's connection, so the pages are the same result in the same order (nothing is re-run). In a
+  script, the statements after that result run once its rows are all read; running another query on the connection
+  skips the remaining rows and finishes the script first. Stop, closing the console or disconnecting releases it.
 - Lazy-loaded schema tree (connections → schemas → tables/views → columns, PK, types)
 - **Data editor**: clicking a table opens its data (500-row pages, server-side sorting, `WHERE` filter).
   Double-click / `Enter` / typing to edit a cell, `Ctrl+Alt+N` = NULL, `Ctrl+S` to submit.
@@ -112,6 +117,7 @@ src-tauri/src/
   config.rs   saved connections and folders (JSON) + keychain secrets + known_hosts
   db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
               data edits, cancellation
+  paging.rs   console results past the row cap: the paused row stream and its pages
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
@@ -148,7 +154,7 @@ src/
 - [ ] Postgres dump with structure (currently data only)
 - [x] TLS modes with certificate verification, custom CA
 - [ ] SSH agent / ProxyJump, TLS client certificates
-- [ ] Pagination of large results (server-side cursor) instead of the 10k cap
+- [x] Pagination of large results (server-side cursor) instead of the 10k cap
 - [ ] Redis, MongoDB, ClickHouse
 
 ## Security

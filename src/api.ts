@@ -101,6 +101,18 @@ export interface StatementResult {
   rowsAffected: number;
   truncated: boolean;
   elapsedMs: number;
+  /** The console query paused on this result (row cap reached): more rows can be fetched with it. */
+  cursor?: number | null;
+}
+
+/** The next rows of a paused console result. */
+export interface ResultPage {
+  rows: Cell[][];
+  /** More rows remain; otherwise the result is complete (and released by the backend). */
+  more: boolean;
+  /** Results of the statements after the paged one, run once its rows were all read. */
+  rest: StatementResult[];
+  error: string | null;
 }
 
 export interface ScriptResult {
@@ -209,6 +221,8 @@ export const api = {
   cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
+  fetchRows: (id: string, cursor: number, max: number) => invoke<ResultPage>("fetch_rows", { id, cursor, max }),
+  releaseRows: (id: string, cursor: number) => invoke<void>("release_rows", { id, cursor }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
   applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
     invoke<number>("apply_changes", { id, namespace, table, changes }),

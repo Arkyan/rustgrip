@@ -128,6 +128,10 @@ const BACKEND_EXACT: Record<string, string> = {
   "Map at least one CSV column to a table column": "Associez au moins une colonne du CSV à une colonne de la table",
   "The delimiter must be a single character": "Le séparateur doit être un seul caractère",
   "Folder name can't be empty": "Le nom du dossier ne peut pas être vide",
+  "This result is no longer open: run the query again to get more rows":
+    "Ce résultat n'est plus ouvert : relancez la requête pour obtenir plus de lignes",
+  "The query stopped unexpectedly": "La requête s'est arrêtée de façon inattendue",
+  "Query cancelled": "Requête annulée",
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "« Vérifier certificat + nom d'hôte » ne peut pas vérifier le nom d'hôte à travers un tunnel SSH (le serveur est joint en 127.0.0.1). Choisissez « vérifier le certificat » : le tunnel chiffre déjà le trafic jusqu'au serveur SSH.",
 };
