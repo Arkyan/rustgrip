@@ -1,59 +1,55 @@
-import { useId } from "react";
-import { siDocker, siMysql, siPostgresql, siSqlite, type SimpleIcon } from "simple-icons";
+import { Container } from "lucide-react";
+import { siSqlite } from "simple-icons";
 import type { DbKind } from "../api";
 import { MARIADB_SYMBOL } from "../brands/mariadb";
+import postgresLogo from "../brands/postgresql-3colors.svg";
 
-interface Brand {
-  title: string;
-  paths: string[];
-  viewBox: string;
-  color: string;
-  /** Keeps only this area of the drawing. */
-  clip?: string;
-}
+/* Database marks follow each project's trademark rules (see README, "Logos"):
+ *  - PostgreSQL: its official three-color file, unmodified (shown as an image).
+ *  - MariaDB: its official symbol, in its own white.
+ *  - SQLite: Simple Icons' feather (CC0); SQLite publishes no logo rules.
+ *  - MySQL: Oracle allows its logo only under a written agreement, so a neutral badge.
+ *  - Docker: its whale needs Docker's authorization, so a generic container icon. */
 
-/** A Simple Icons logo (CC0) in its brand hue, lightened if it's too dark for the UI. */
-const simple = (icon: SimpleIcon, viewBox = "0 0 24 24", clip?: string): Brand => ({
-  title: icon.title,
-  paths: [icon.path],
-  viewBox,
-  color: readable(icon.hex),
-  clip,
-});
-
-let brands: Record<DbKind, Brand> | null = null;
-const BRANDS = () =>
-  (brands ??= {
-    sqlite: simple(siSqlite),
-    // MySQL's mark is the dolphin over the "MySQL" wordmark: the words are unreadable at
-    // icon size, so only the dolphin (top right) is shown, cut off above the letters.
-    mysql: simple(siMysql, "13.8 3.4 10.4 10.4", "M13 3H25V14H21.3V12.75H13Z"),
-    // MariaDB's own file, in its own white (its rules forbid other colors).
-    mariadb: MARIADB_SYMBOL,
-    postgres: simple(siPostgresql),
-  });
-
-/** The database's own logo. */
+/** The database's mark. */
 export function KindIcon({ kind, size = 18 }: { kind: DbKind; size?: number }) {
-  return <BrandIcon brand={BRANDS()[kind]} size={size} />;
+  switch (kind) {
+    case "postgres":
+      return (
+        <span className="kind-icon" title="PostgreSQL" style={{ width: size, height: size }}>
+          <img src={postgresLogo} width={size} height={size} alt="" draggable={false} />
+        </span>
+      );
+    case "mariadb":
+      return <Glyph title={MARIADB_SYMBOL.title} viewBox={MARIADB_SYMBOL.viewBox} color={MARIADB_SYMBOL.color} paths={MARIADB_SYMBOL.paths} size={size} />;
+    case "sqlite":
+      return <Glyph title="SQLite" viewBox="0 0 24 24" color={readable(siSqlite.hex)} paths={[siSqlite.path]} size={size} />;
+    case "mysql":
+      return (
+        <span className="kind-icon kind-badge" title="MySQL" style={{ width: size, height: size, fontSize: size * 0.5, color: MYSQL_BLUE, borderColor: `${MYSQL_BLUE}66` }}>
+          My
+        </span>
+      );
+  }
 }
 
+const MYSQL_BLUE = "#5b8fc0";
+
+/** A neutral container icon: Docker's whale may not be used without its authorization. */
 export function DockerIcon({ size = 14 }: { size?: number }) {
-  return <BrandIcon brand={simple(siDocker)} size={size} />;
+  return (
+    <span className="kind-icon" title="Docker" style={{ width: size, height: size, color: "#8b9cff" }}>
+      <Container size={size} strokeWidth={1.8} />
+    </span>
+  );
 }
 
-function BrandIcon({ brand, size }: { brand: Brand; size: number }) {
-  const id = useId();
+function Glyph(p: { title: string; viewBox: string; color: string; paths: string[]; size: number }) {
   return (
-    <span className="kind-icon" title={brand.title} style={{ width: size, height: size }}>
-      <svg viewBox={brand.viewBox} width={size} height={size} aria-hidden="true">
-        {brand.clip && (
-          <clipPath id={id}>
-            <path d={brand.clip} />
-          </clipPath>
-        )}
-        <g fill={brand.color} clipPath={brand.clip ? `url(#${id})` : undefined}>
-          {brand.paths.map((d, i) => (
+    <span className="kind-icon" title={p.title} style={{ width: p.size, height: p.size }}>
+      <svg viewBox={p.viewBox} width={p.size} height={p.size} aria-hidden="true">
+        <g fill={p.color}>
+          {p.paths.map((d, i) => (
             <path key={i} d={d} />
           ))}
         </g>

@@ -159,6 +159,15 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
 
-Database and Docker logos come from [Simple Icons](https://simpleicons.org) (CC0), except MariaDB's, taken
-from its [official logo files](https://mariadb.com/about-us/logos/). They are trademarks of their owners,
-shown only to identify the database a connection uses.
+### Logos
+
+Database marks are shown only to identify the database a connection uses, following each project's rules:
+
+- **PostgreSQL**: the [official three-color logo](https://wiki.postgresql.org/wiki/Logo), unmodified. Postgres,
+  PostgreSQL and the Slonik Logo are trademarks or registered trademarks of the PostgreSQL Community
+  Association of Canada.
+- **MariaDB**: the symbol of its [official logo](https://mariadb.com/about-us/logos/), in its own white. MariaDB
+  is a trademark of MariaDB plc.
+- **SQLite**: the feather from [Simple Icons](https://simpleicons.org) (CC0).
+- **MySQL** and **Docker**: neutral icons. Oracle reserves the MySQL logo to companies with a written agreement,
+  and Docker's whale needs Docker's authorization; MySQL is a trademark of Oracle, Docker of Docker, Inc.
