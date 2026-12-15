@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCopy, Eye, KeyRound, LayoutGrid, Link2, LoaderCircle, Maximize, RefreshCw, Search, Table, TableProperties, X } from "lucide-react";
 import { api, errorMessage, type DbKind, type ForeignKey, type GraphTable, type SchemaGraph } from "../api";
 import { defaultFkName, FK_ACTIONS, generateDdl, type ColumnDraft, type FkDraft } from "../ddl";
+import { applyDdl, shownStatements, useRebuildPreview } from "../rebuild";
 import { schema } from "../schema";
 import { openMenu } from "./ContextMenu";
 import { toast } from "./Toasts";
@@ -490,6 +491,10 @@ function NewRelationDialog(p: {
     };
     return generateDdl(p.kind, p.namespace, p.table, drafts, [fk]);
   }, [p, child, onDelete, onUpdate]);
+  // SQLite: a relation on an existing column rebuilds the table.
+  const rebuild = useRebuildPreview(p.connId, p.namespace, p.table, plan.rebuild);
+  const statements = shownStatements(plan, rebuild);
+  const problems = rebuild?.error ? [...plan.problems, rebuild.error] : plan.problems;
 
   const norm = (t: string) => t.toLowerCase().replace(/\(\d+\)/, "").trim();
   const warnings = [
@@ -500,7 +505,7 @@ function NewRelationDialog(p: {
   const create = async () => {
     setBusy(true);
     try {
-      await api.runDdl(p.connId, plan.statements);
+      await applyDdl(p.connId, p.namespace, p.table, plan);
       toast.success(t("Relation {from} → {to} created", { from: `${p.table}.${p.col}`, to: `${p.refTable}.${p.refCol}` }));
       p.onCreated();
     } catch (e) {
@@ -544,19 +549,19 @@ function NewRelationDialog(p: {
               </select>
             </label>
           </div>
-          {[...warnings, ...plan.problems].map((w) => (
+          {[...warnings, ...problems, ...(rebuild?.plan?.warnings ?? [])].map((w) => (
             <div key={w} className="warn-line">
               {w}
             </div>
           ))}
-          {plan.statements.length > 0 && <pre className="ddl-sql">{plan.statements.join(";\n")};</pre>}
+          {statements.length > 0 && <pre className="ddl-sql">{statements.join(";\n")};</pre>}
         </div>
         <div className="modal-foot">
           <div className="grow" />
           <button className="btn btn-ghost" onClick={p.onClose}>
             {t("Cancel")}
           </button>
-          <button className="btn btn-primary" disabled={busy || !!plan.problems.length || !plan.statements.length} onClick={create}>
+          <button className="btn btn-primary" disabled={busy || !!problems.length || !statements.length || !!rebuild?.loading} onClick={create}>
             {busy && <LoaderCircle size={13} className="spin" />} {t("Create relation")}
           </button>
         </div>

@@ -115,12 +115,33 @@ const BACKEND: [RegExp, string][] = [
   [/^SSH key: ([\s\S]*)$/, "Clé SSH : $1"],
   [/^CSV: ([\s\S]*)$/, "CSV : $1"],
   [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
+  // SQLite table rebuild
+  [/^Can't rebuild this table: its SQL couldn't be read \(([\s\S]*)\)$/, "Impossible de reconstruire cette table : son SQL n'a pas pu être lu ($1)"],
+  [/^Unknown column "(.+)"$/, "Colonne « $1 » inconnue"],
+  [/^"(.+)" is a generated column: its definition can't be changed here$/, "« $1 » est une colonne générée : sa définition ne peut pas être modifiée ici"],
+  [/^The generated column "(.+?)" uses the dropped column "(.+)"$/, "La colonne générée « $1 » utilise la colonne supprimée « $2 »"],
+  [/^The primary key uses the dropped column "(.+)"$/, "La clé primaire utilise la colonne supprimée « $1 »"],
+  [/^Column "(.+)" appears twice in the rebuilt table$/, "La colonne « $1 » apparaît deux fois dans la table reconstruite"],
+  [/^Couldn't find the relation (.+?) → (.+) in the table's SQL$/, "Relation $1 → $2 introuvable dans le SQL de la table"],
+  [/^Couldn't find the UNIQUE constraint of (.+) in the table's SQL$/, "Contrainte UNIQUE de $1 introuvable dans le SQL de la table"],
+  [/^Unsupported foreign key action: (.+)$/, "Action de clé étrangère non prise en charge : $1"],
+  [/^Invalid default ([\s\S]+?): (unclosed [\s\S]*)$/, "Valeur par défaut invalide $1 : $2"],
+  [/^Foreign key violations: ([\s\S]*)\. Nothing was changed\.$/, "Violations de clé étrangère : $1. Rien n'a été modifié."],
+  [/^The view "(.+?)" would break: ([\s\S]*)\. Nothing was changed\.$/, "La vue « $1 » ne fonctionnerait plus : $2. Rien n'a été modifié."],
+  [/^A CHECK of "(.+?)" uses the dropped column "(.+)": it goes away with it$/, "Un CHECK de « $1 » utilise la colonne supprimée « $2 » : il disparaît avec elle"],
+  [/^The constraint ([\s\S]+) uses the dropped column "(.+)": it goes away with it$/, "La contrainte $1 utilise la colonne supprimée « $2 » : elle disparaît avec elle"],
+  [/^Index "(.+?)" uses the dropped column "(.+)": it won't be recreated$/, "L'index « $1 » utilise la colonne supprimée « $2 » : il ne sera pas recréé"],
+  [/^Trigger "(.+?)" mentions the dropped column "(.+)": it won't be recreated$/, "Le déclencheur « $1 » mentionne la colonne supprimée « $2 » : il ne sera pas recréé"],
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
   "Not connected": "Non connecté",
   "Unknown connection": "Connexion inconnue",
   "No SQLite file selected": "Aucun fichier SQLite choisi",
+  "Virtual tables can't be rebuilt": "Les tables virtuelles ne peuvent pas être reconstruites",
+  "Can't rebuild this table: no column is left to copy": "Impossible de reconstruire cette table : il ne reste aucune colonne à copier",
+  "Table rebuilds are for SQLite": "La reconstruction de table est réservée à SQLite",
+  "The primary key index can't be dropped from here.": "L'index de clé primaire ne peut pas être supprimé ici.",
   "Cannot target a row without a primary key": "Impossible de cibler une ligne sans clé primaire",
   "Rustgrip only reads and writes files chosen in its file dialogs":
     "Rustgrip ne lit et n'écrit que les fichiers choisis dans ses boîtes de dialogue",

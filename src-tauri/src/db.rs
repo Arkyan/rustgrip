@@ -34,6 +34,8 @@ pub mod paging;
 #[cfg(test)]
 #[path = "pg_live_tests.rs"]
 mod pg_live_tests;
+#[path = "rebuild.rs"]
+pub mod rebuild;
 
 /// Rows kept per result set. The rest is drained but not sent to the UI.
 const MAX_ROWS: usize = 10_000;

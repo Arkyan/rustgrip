@@ -2717,3 +2717,11 @@ kbd {
 .paging-bar > span {
   margin-right: 4px;
 }
+
+/* ---------- sqlite rebuild ---------- */
+.rebuild-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}

@@ -25,8 +25,8 @@ const baseType = (type: string) => type.toLowerCase().replace(/\(\d+\)/, "").rep
 
 /** Guided creation of a foreign key: pick (or create) the column, then the table and column it points to. */
 export function RelationDialog({ kind, connId, namespace, table, columns, initialColumn, onAdd, onClose }: Props) {
-  // SQLite can only declare a relation on a column being added.
-  const pickable = kind === "sqlite" ? columns.filter((c) => !c.orig) : columns;
+  // On SQLite, a relation on an existing column rebuilds the table.
+  const pickable = columns;
   const [mode, setMode] = useState<"existing" | "new">(
     pickable.length && (!initialColumn || pickable.some((c) => c.name === initialColumn)) ? "existing" : "new",
   );
@@ -164,7 +164,9 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
                   </label>
                 </>
               )}
-              {kind === "sqlite" && <p className="hint small">{t("SQLite only accepts relations on columns being added.")}</p>}
+              {kind === "sqlite" && mode === "existing" && column && columns.find((c) => c.name === column)?.orig && (
+                <p className="hint small">{t("SQLite: a relation on an existing column rebuilds the table.")}</p>
+              )}
             </div>
 
             <ArrowRight size={20} className="rel-arrow" />

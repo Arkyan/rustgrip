@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RebuildSpec } from "./ddl";
 import { translateBackend } from "./i18n";
 
 export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
@@ -200,6 +201,12 @@ export interface CsvImport {
   emptyAsNull: boolean;
 }
 
+/** A SQLite table rebuild: the whole script (pragmas and transaction included) and what it leaves out. */
+export interface RebuildPlan {
+  script: string[];
+  warnings: string[];
+}
+
 export interface DockerCandidate {
   containerId: string;
   name: string;
@@ -241,6 +248,9 @@ export const api = {
   schemaGraph: (id: string, namespace: string) => invoke<SchemaGraph>("schema_graph", { id, namespace }),
   tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
+  /** SQLite table rebuild: the script it would run (apply = false), or runs it and returns it. */
+  sqliteRebuild: (id: string, namespace: string, table: string, spec: RebuildSpec, apply: boolean) =>
+    invoke<RebuildPlan>("sqlite_rebuild", { id, namespace, table, spec, apply }),
   /** Creation SQL of a table or view (SHOW CREATE / sqlite_master / rebuilt from the Postgres catalogs). */
   tableDdl: (id: string, namespace: string, table: string) => invoke<string>("table_ddl", { id, namespace, table }),
   exportTable: (
