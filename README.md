@@ -124,9 +124,14 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   sequences (with their start / increment / bounds / cycle, identity options too), enums, composite types, domains,
   range types and functions / procedures in dependency order, then the tables (partitioned tables with their
   partitions, inheritance) and their rows (each row once, from the partitions), then foreign keys, indexes, views and
-  materialized views in dependency order, triggers (after the data, so restoring doesn't fire them) and comments.
-  The dump first drops what it recreates, so it can be restored again over itself. Not included: grants, owners,
-  row-level security policies, rules, aggregates, operators, foreign tables. CSV import with preview, delimiter / header
+  materialized views in dependency order, triggers (after the data, so restoring doesn't fire them), comments,
+  owners and grants (table, column, sequence, function, type and schema privileges, revoked defaults such as
+  PUBLIC's EXECUTE included), then row-level security (`ENABLE` / `FORCE ROW LEVEL SECURITY` and the policies, after
+  the data). Each statement naming a role only runs where that role exists (an owner also needs the restoring user
+  to be a member of it), so the dump restores on a server without those roles and skips what it can't give; a
+  policy keeps the roles that exist and is skipped when none do. The dump first drops what it recreates, so it can
+  be restored again over itself. Not included: default privileges (`ALTER DEFAULT PRIVILEGES`), who granted a
+  privilege (the owner does, on restore), rules, aggregates, operators, foreign tables. CSV import with preview, delimiter / header
   detection and column mapping, in one transaction; open a `.sql` file in a new console.
 - **Visual query builder** (schema menu, the icon on a schema in the tree, or the command palette): pick tables
   (click or drag them onto the canvas), they're joined through their foreign keys; drag a column onto another to join

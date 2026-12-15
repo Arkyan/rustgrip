@@ -18,10 +18,15 @@ pub(super) const HEADER: &str = "\
 -- extensions the schema uses, sequences, types (enums, composites, domains, ranges) and functions /
 -- procedures in dependency order, the tables (partitioned tables with their partitions, inheritance)
 -- each followed by its data, then foreign keys, indexes, views and materialized views in dependency
--- order, triggers and comments. Triggers are created after the data, so restoring doesn't fire them.
--- Function bodies aren't checked on restore (check_function_bodies is off): a mistake in one only
--- shows when it's called.
--- Not included: grants and owners, row-level security policies, rules, aggregates, operators,
+-- order, triggers, comments, owners and grants, then row-level security (enabled after the data,
+-- so it doesn't filter the restore's rows). Triggers are created after the data, so restoring
+-- doesn't fire them. Function bodies aren't checked on restore (check_function_bodies is off): a
+-- mistake in one only shows when it's called.
+-- Owners, grants and policies name roles: each such statement only runs where the role exists (an
+-- owner also needs the restoring user to be a member of it), so the dump restores on a server
+-- without them and skips what it can't give. A policy keeps the roles that exist, and is skipped
+-- when none do (it would apply to nobody). Grants are made by the owner, whoever granted them.
+-- Not included: default privileges (ALTER DEFAULT PRIVILEGES), rules, aggregates, operators,
 -- base types written in C, foreign tables, publications, statistics objects, storage parameters.
 -- Dropped first: the schema's views, tables, sequences, functions and types that the dump creates
 -- (extensions are kept). An object outside the dump that depends on them makes the restore fail.
@@ -164,6 +169,82 @@ const PG_DEPENDENCIES: &str = "WITH ns AS (SELECT oid FROM pg_namespace WHERE ns
        JOIN node s ON s.classid = d.classid AND s.objid = d.objid \
        JOIN node r ON r.classid = d.refclassid AND r.objid = d.refobjid \
      WHERE d.deptype IN ('n', 'a', 'i') AND (s.kind <> r.kind OR s.node <> r.node)";
+
+// Owner and ACL state of the schema and its relations, sequences, functions and types (`PgSchema`
+// keeps those the dump creates). kind: n (schema), r (table / view), s (sequence), f, T (type).
+// `owned`: a serial / identity sequence, whose owner follows its table's.
+const PG_ACCESS: &str = "WITH ns AS (SELECT n.oid, n.nspname, n.nspowner, n.nspacl FROM pg_namespace n \
+       WHERE n.nspname = $1) \
+     SELECT 'n', ns.oid::text, ns.nspname::text, pg_get_userbyid(ns.nspowner)::text, \
+       CASE WHEN ns.nspacl IS NULL THEN 'NO' ELSE 'YES' END, 'NO', 'NO', 'NO' FROM ns \
+     UNION ALL SELECT CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END, c.oid::text, c.relname::text, \
+       pg_get_userbyid(c.relowner)::text, CASE WHEN c.relacl IS NULL THEN 'NO' ELSE 'YES' END, \
+       CASE WHEN EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
+         AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')) THEN 'YES' ELSE 'NO' END, \
+       CASE WHEN c.relrowsecurity THEN 'YES' ELSE 'NO' END, CASE WHEN c.relforcerowsecurity THEN 'YES' ELSE 'NO' END \
+       FROM pg_class c JOIN ns ON ns.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S') \
+     UNION ALL SELECT 'f', p.oid::text, p.proname::text, pg_get_userbyid(p.proowner)::text, \
+       CASE WHEN p.proacl IS NULL THEN 'NO' ELSE 'YES' END, 'NO', 'NO', 'NO' \
+       FROM pg_proc p JOIN ns ON ns.oid = p.pronamespace WHERE p.prokind IN ('f', 'p', 'w') \
+     UNION ALL SELECT 'T', t.oid::text, t.typname::text, pg_get_userbyid(t.typowner)::text, \
+       CASE WHEN t.typacl IS NULL THEN 'NO' ELSE 'YES' END, 'NO', 'NO', 'NO' \
+       FROM pg_type t JOIN ns ON ns.oid = t.typnamespace WHERE t.typtype IN ('e', 'c', 'd', 'r') \
+     ORDER BY 1, 3, 2";
+
+// The grants of the ACLs above (and of the columns, kind r with a column name), in ACL order:
+// one row per ACL item and grant option, its privileges joined with ','. `all`: every privilege
+// the object kind has (written ALL, so a dump from a newer server restores on an older one).
+// The grantor isn't kept: a restore's GRANT is recorded as made by the owner.
+const PG_GRANTS: &str = "WITH ns AS (SELECT n.oid, n.nspacl FROM pg_namespace n WHERE n.nspname = $1), \
+     acl(kind, oid, attnum, col, acl, deftype) AS ( \
+       SELECT 'n', ns.oid, 0::int2, NULL::text, ns.nspacl, 'n'::\"char\" FROM ns \
+       UNION ALL SELECT CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END, c.oid, 0::int2, NULL::text, c.relacl, \
+         CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END::\"char\" \
+         FROM pg_class c JOIN ns ON ns.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S') \
+       UNION ALL SELECT 'r', c.oid, a.attnum, a.attname::text, a.attacl, 'c'::\"char\" FROM pg_attribute a \
+         JOIN pg_class c ON c.oid = a.attrelid JOIN ns ON ns.oid = c.relnamespace \
+         WHERE c.relkind IN ('r', 'p', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped \
+       UNION ALL SELECT 'f', p.oid, 0::int2, NULL::text, p.proacl, 'f'::\"char\" \
+         FROM pg_proc p JOIN ns ON ns.oid = p.pronamespace \
+       UNION ALL SELECT 'T', t.oid, 0::int2, NULL::text, t.typacl, 'T'::\"char\" \
+         FROM pg_type t JOIN ns ON ns.oid = t.typnamespace) \
+     SELECT a.kind, a.oid::text, a.col, \
+       CASE WHEN x.grantee = 0 THEN NULL ELSE pg_get_userbyid(x.grantee)::text END, \
+       CASE WHEN x.is_grantable THEN 'YES' ELSE 'NO' END, \
+       string_agg(x.privilege_type, ',' ORDER BY x.privilege_type), \
+       CASE WHEN count(*) = (SELECT count(*) FROM aclexplode(acldefault(a.deftype, 10::oid)) d \
+         WHERE d.grantee = 10) THEN 'YES' ELSE 'NO' END \
+     FROM acl a CROSS JOIN LATERAL unnest(a.acl) WITH ORDINALITY u(item, n) \
+       CROSS JOIN LATERAL aclexplode(ARRAY[u.item]) x \
+     WHERE a.acl IS NOT NULL \
+     GROUP BY a.kind, a.oid, a.attnum, a.col, u.n, x.grantee, x.is_grantable, a.deftype \
+     ORDER BY a.kind, a.oid, a.attnum, u.n, x.is_grantable";
+
+// Row-level security policies; roles as a JSON array, empty for PUBLIC.
+const PG_POLICIES: &str = "SELECT p.polrelid::text, p.polname::text, \
+       CASE WHEN p.polpermissive THEN 'YES' ELSE 'NO' END, p.polcmd::text, \
+       (SELECT json_agg(pg_get_userbyid(r.role) ORDER BY r.n) FROM unnest(p.polroles) WITH ORDINALITY r(role, n) \
+         WHERE r.role <> 0)::text, \
+       pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid) \
+     FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname = $1 ORDER BY c.relname, p.polname";
+
+/// The privileges a GRANT may name: what `aclexplode` gives back is checked against this list.
+const PRIVILEGES: [&str; 13] = [
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+    "MAINTAIN",
+    "EXECUTE",
+    "USAGE",
+    "CREATE",
+    "TEMPORARY",
+    "CONNECT",
+];
 
 type Rows = Vec<Vec<Option<String>>>;
 type Parts = Vec<(&'static str, Vec<String>)>;
@@ -339,6 +420,152 @@ impl PgFunction {
     }
 }
 
+/// One GRANT: privileges of an ACL item (with the same grant option), on the object or a column.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgGrant {
+    pub column: Option<String>,
+    /// None: PUBLIC.
+    pub grantee: Option<String>,
+    /// Empty: ALL.
+    pub privileges: Vec<String>,
+    pub grantable: bool,
+}
+
+/// Owner and privileges of something the dump creates, and the row security of a table.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgAccess {
+    /// n (schema), r (table / view), s (sequence), f (function / procedure), T (type / domain).
+    pub kind: String,
+    pub oid: String,
+    pub name: String,
+    pub owner: String,
+    /// A serial / identity sequence: its owner follows its table's (ALTER SEQUENCE OWNER refuses).
+    pub owned: bool,
+    /// The grants when the ACL isn't the default one (None).
+    pub acl: Option<Vec<PgGrant>>,
+    pub column_grants: Vec<PgGrant>,
+    pub row_security: bool,
+    pub force_row_security: bool,
+}
+
+/// A row-level security policy.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgPolicy {
+    pub name: String,
+    pub permissive: bool,
+    /// `polcmd`: r (SELECT), a (INSERT), w (UPDATE), d (DELETE), * (ALL).
+    pub command: String,
+    /// Empty: PUBLIC.
+    pub roles: Vec<String>,
+    /// `pg_get_expr()` of USING / WITH CHECK.
+    pub using: Option<String>,
+    pub check: Option<String>,
+}
+
+/// `sql` run only where `role` exists (`member`: and the restoring user is a member of it, which
+/// OWNER TO needs), so a dump restores on a server without the dumped roles. The role and the
+/// statement go into the DO block as string literals: no name can end it early.
+fn if_role(role: &str, member: bool, sql: &str) -> String {
+    let member = if member { " AND pg_catalog.pg_has_role(oid, 'MEMBER')" } else { "" };
+    let body = format!(
+        "BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = {}{member}) THEN EXECUTE {}; END IF; END",
+        lit(role),
+        lit(sql)
+    );
+    format!("DO {}", lit(&body))
+}
+
+impl PgGrant {
+    /// `GRANT ... ON {on} TO ...`, behind a role check unless it's for PUBLIC; None when no
+    /// privilege is left (an unknown name from the server isn't written).
+    fn sql(&self, on: &str) -> Option<String> {
+        let privileges: Vec<&str> = if self.privileges.is_empty() {
+            vec!["ALL"]
+        } else {
+            self.privileges.iter().map(String::as_str).filter(|p| PRIVILEGES.contains(p)).collect()
+        };
+        if privileges.is_empty() {
+            return None;
+        }
+        let list = match &self.column {
+            Some(c) => privileges.iter().map(|p| format!("{p} ({})", quote_ansi(c))).collect::<Vec<_>>().join(", "),
+            None => privileges.join(", "),
+        };
+        let option = if self.grantable { " WITH GRANT OPTION" } else { "" };
+        Some(match &self.grantee {
+            None => format!("GRANT {list} ON {on} TO PUBLIC{option}"),
+            Some(r) => if_role(r, false, &format!("GRANT {list} ON {on} TO {}{option}", quote_ansi(r))),
+        })
+    }
+}
+
+impl PgAccess {
+    /// OWNER TO (`what` names the object for ALTER, e.g. `TABLE "s"."t"`).
+    fn owner_sql(&self, what: &str) -> Option<String> {
+        (!self.owned).then(|| if_role(&self.owner, true, &format!("ALTER {what} OWNER TO {}", quote_ansi(&self.owner))))
+    }
+
+    /// The ACL rebuilt on `on` (e.g. `TABLE "s"."t"`): what the defaults give PUBLIC and the
+    /// owner is revoked, then each grant made again in order; then the column grants. The schema
+    /// isn't dropped by the dump: what an earlier restore granted the roles is revoked too, so
+    /// the grants come back in the same order.
+    fn grants_sql(&self, on: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(grants) = &self.acl {
+            out.push(format!("REVOKE ALL ON {on} FROM PUBLIC"));
+            out.push(if_role(&self.owner, false, &format!("REVOKE ALL ON {on} FROM {}", quote_ansi(&self.owner))));
+            if self.kind == "n" {
+                let mut seen = vec![&self.owner];
+                for r in grants.iter().filter_map(|g| g.grantee.as_ref()) {
+                    if !seen.contains(&r) {
+                        seen.push(r);
+                        out.push(if_role(r, false, &format!("REVOKE ALL ON {on} FROM {} CASCADE", quote_ansi(r))));
+                    }
+                }
+            }
+            out.extend(grants.iter().filter_map(|g| g.sql(on)));
+        }
+        out.extend(self.column_grants.iter().filter_map(|g| g.sql(on)));
+        out
+    }
+}
+
+impl PgPolicy {
+    /// CREATE POLICY on `table`. For named roles it keeps those that exist on the server, and
+    /// is skipped when none do: a policy for roles that aren't there applies to nobody.
+    fn sql(&self, table: &str) -> String {
+        let command = match self.command.as_str() {
+            "r" => "SELECT",
+            "a" => "INSERT",
+            "w" => "UPDATE",
+            "d" => "DELETE",
+            _ => "ALL",
+        };
+        let kind = if self.permissive { "PERMISSIVE" } else { "RESTRICTIVE" };
+        let head = format!("CREATE POLICY {} ON {table} AS {kind} FOR {command} TO ", quote_ansi(&self.name));
+        let mut tail = String::new();
+        if let Some(u) = &self.using {
+            tail += &format!(" USING ({u})");
+        }
+        if let Some(c) = &self.check {
+            tail += &format!(" WITH CHECK ({c})");
+        }
+        if self.roles.is_empty() {
+            return format!("{head}PUBLIC{tail}");
+        }
+        let names = self.roles.iter().map(|r| lit(r)).collect::<Vec<_>>().join(", ");
+        let body = format!(
+            "DECLARE r text; BEGIN SELECT string_agg(pg_catalog.quote_ident(u.n), ', ' ORDER BY u.i) INTO r \
+             FROM unnest(ARRAY[{names}]::text[]) WITH ORDINALITY u(n, i) \
+             WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = u.n); \
+             IF r IS NOT NULL THEN EXECUTE {} || r || {}; END IF; END",
+            lit(&head),
+            lit(&tail)
+        );
+        format!("DO {}", lit(&body))
+    }
+}
+
 /// Something the dump creates and orders by dependencies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Obj {
@@ -360,6 +587,9 @@ pub struct PgSchemaRows {
     pub functions: Rows,
     pub sequences: Rows,
     pub dependencies: Rows,
+    pub access: Rows,
+    pub grants: Rows,
+    pub policies: Rows,
 }
 
 /// What a dump of one Postgres schema creates.
@@ -376,6 +606,10 @@ pub struct PgSchema {
     pub sequences: Vec<PgSequence>,
     /// (dependent, referenced), each as (kind, oid): see `PG_DEPENDENCIES`.
     pub dependencies: Vec<((String, String), (String, String))>,
+    /// Owners, grants and row security of the schema and of what the dump creates.
+    pub access: Vec<PgAccess>,
+    /// (table oid, policy).
+    pub policies: Vec<(String, PgPolicy)>,
 }
 
 /// The order to create things in, and so to drop them in reverse.
@@ -460,7 +694,65 @@ impl PgSchema {
             }
         }
         let used: HashSet<(String, String)> = relations.iter().flat_map(|(_, r)| r.default_sequence_names()).collect();
+        let yes = |r: &Vec<Option<String>>, i: usize| cell(r, i).as_deref() == Some("YES");
+        let mut access: Vec<PgAccess> = rows
+            .access
+            .iter()
+            .filter_map(|r| {
+                Some(PgAccess {
+                    kind: cell(r, 0)?,
+                    oid: cell(r, 1)?,
+                    name: cell(r, 2)?,
+                    owner: cell(r, 3)?,
+                    acl: yes(r, 4).then(Vec::new),
+                    owned: yes(r, 5),
+                    row_security: yes(r, 6),
+                    force_row_security: yes(r, 7),
+                    column_grants: vec![],
+                })
+            })
+            .collect();
+        for r in &rows.grants {
+            let (Some(kind), Some(oid)) = (cell(r, 0), cell(r, 1)) else { continue };
+            let Some(a) = access.iter_mut().find(|a| a.kind == kind && a.oid == oid) else { continue };
+            let all = yes(r, 6);
+            let grant = PgGrant {
+                column: cell(r, 2),
+                grantee: cell(r, 3),
+                grantable: yes(r, 4),
+                privileges: if all {
+                    vec![]
+                } else {
+                    cell(r, 5).unwrap_or_default().split(',').filter(|p| !p.is_empty()).map(str::to_owned).collect()
+                },
+            };
+            if grant.column.is_some() {
+                a.column_grants.push(grant);
+            } else if let Some(acl) = &mut a.acl {
+                acl.push(grant);
+            }
+        }
+        let policies = rows
+            .policies
+            .iter()
+            .filter_map(|r| {
+                let roles: Vec<String> = cell(r, 4).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                Some((
+                    cell(r, 0)?,
+                    PgPolicy {
+                        name: cell(r, 1)?,
+                        permissive: yes(r, 2),
+                        command: cell(r, 3).unwrap_or_default(),
+                        roles,
+                        using: cell(r, 5),
+                        check: cell(r, 6),
+                    },
+                ))
+            })
+            .collect();
         PgSchema {
+            access,
+            policies,
             name: name.to_owned(),
             extensions: rows.extensions.iter().filter_map(|r| pair(r, 0)).collect(),
             types,
@@ -632,6 +924,68 @@ impl PgSchema {
         out
     }
 
+    /// How ALTER / GRANT name an access entry's object (e.g. `TABLE "s"."t"`), when the dump
+    /// creates it: (ALTER, GRANT).
+    fn access_target(&self, a: &PgAccess) -> Option<(String, String)> {
+        let same = |s: String| Some((s.clone(), s));
+        match a.kind.as_str() {
+            "n" => same(format!("SCHEMA {}", quote_ansi(&self.name))),
+            "r" => {
+                let r = &self.relations.iter().find(|(oid, _)| *oid == a.oid)?.1;
+                let what = match r.kind.as_str() {
+                    "v" => "VIEW",
+                    "m" => "MATERIALIZED VIEW",
+                    _ => "TABLE",
+                };
+                Some((format!("{what} {}", r.qualified()), format!("TABLE {}", r.qualified())))
+            }
+            "s" => {
+                let n = &a.name;
+                let mine = |s: &PgSequence| s.schema == self.name && s.name == *n;
+                let created =
+                    self.sequences.iter().any(mine) || self.relations.iter().any(|(_, r)| r.sequences.iter().any(mine));
+                created.then(|| format!("SEQUENCE {}", qualify(&self.name, n))).and_then(same)
+            }
+            "f" => {
+                let f = self.functions.iter().find(|f| f.oid == a.oid)?;
+                same(format!("{} {}", f.what(), f.signature()))
+            }
+            "T" => {
+                let t = self.types.iter().find(|t| t.oid == a.oid)?;
+                same(format!("{} {}", t.what(), t.qualified()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Owners first (a table's new owner also takes its serial / identity sequences, and owns
+    /// the ACL entries the grants rebuild), then the grants.
+    fn privileges(&self) -> Vec<String> {
+        let targets: Vec<(&PgAccess, (String, String))> =
+            self.access.iter().filter_map(|a| Some((a, self.access_target(a)?))).collect();
+        let mut out: Vec<String> = targets.iter().filter_map(|(a, (alter, _))| a.owner_sql(alter)).collect();
+        out.extend(targets.iter().flat_map(|(a, (_, on))| a.grants_sql(on)));
+        out
+    }
+
+    /// ENABLE / FORCE ROW LEVEL SECURITY and the policies of the tables.
+    fn row_security(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (oid, r) in self.relations.iter().filter(|(_, r)| !r.is_view()) {
+            let q = r.qualified();
+            if let Some(a) = self.access.iter().find(|a| a.kind == "r" && a.oid == *oid) {
+                if a.row_security {
+                    out.push(format!("ALTER TABLE {q} ENABLE ROW LEVEL SECURITY"));
+                }
+                if a.force_row_security {
+                    out.push(format!("ALTER TABLE {q} FORCE ROW LEVEL SECURITY"));
+                }
+            }
+            out.extend(self.policies.iter().filter(|(t, _)| t == oid).map(|(_, p)| p.sql(&q)));
+        }
+        out
+    }
+
     fn sequence_values(&self) -> Vec<String> {
         self.sequences
             .iter()
@@ -670,6 +1024,8 @@ impl PgSchema {
             ("Views", plan.late.iter().flat_map(|&o| self.create(o)).collect()),
             ("Triggers", self.relations.iter().flat_map(|(_, r)| r.triggers.clone()).collect()),
             ("Comments", self.comments()),
+            ("Owners and privileges", self.privileges()),
+            ("Row-level security", self.row_security()),
         ];
         (before, plan.tables, after)
     }
@@ -737,6 +1093,9 @@ impl Session {
             functions: self.meta_strings(PG_FUNCTIONS, &b).await?,
             sequences: self.meta_strings(PG_FREE_SEQUENCES, &b).await?,
             dependencies: self.meta_strings(PG_DEPENDENCIES, &b).await?,
+            access: self.meta_strings(PG_ACCESS, &b).await?,
+            grants: self.meta_strings(PG_GRANTS, &b).await?,
+            policies: self.meta_strings(PG_POLICIES, &b).await?,
         };
         Ok(PgSchema::new(ns, relations, rows))
     }
@@ -903,6 +1262,57 @@ mod tests {
                     dep("r", "16", "t", "1"),
                     dep("t", "99", "t", "1"),
                 ],
+                // kind, oid, name, owner, has an ACL, owned sequence, row security, forced.
+                access: vec![
+                    row(&[Some("n"), Some("100"), Some("app"), Some("app_owner"), Some("NO"), Some("NO")]),
+                    row(&[Some("T"), Some("2"), Some("mood"), Some("bob"), Some("NO"), Some("NO")]),
+                    row(&[Some("f"), Some("21"), Some("is_even"), Some("bob"), Some("YES"), Some("NO")]),
+                    row(&[Some("r"), Some("15"), Some("happy"), Some("viewer"), Some("NO"), Some("NO")]),
+                    row(&[
+                        Some("r"),
+                        Some("16"),
+                        Some("item"),
+                        Some("o'wner"),
+                        Some("YES"),
+                        Some("NO"),
+                        Some("YES"),
+                        Some("YES"),
+                    ]),
+                    row(&[Some("r"), Some("99"), Some("from_extension"), Some("bob"), Some("YES"), Some("NO")]),
+                    row(&[Some("s"), Some("30"), Some("item_n_seq"), Some("o'wner"), Some("YES"), Some("YES")]),
+                    row(&[Some("s"), Some("31"), Some("ticket"), Some("bob"), Some("NO"), Some("NO")]),
+                    row(&[Some("s"), Some("32"), Some("elsewhere"), Some("bob"), Some("NO"), Some("NO")]),
+                ],
+                // kind, oid, column, grantee, grantable, privileges, all.
+                grants: vec![
+                    row(&[Some("f"), Some("21"), None, Some("bob"), Some("NO"), Some("EXECUTE"), Some("YES")]),
+                    row(&[Some("r"), Some("16"), None, Some("o'wner"), Some("NO"), Some("x"), Some("YES")]),
+                    row(&[Some("r"), Some("16"), None, None, Some("NO"), Some("SELECT"), Some("NO")]),
+                    row(&[
+                        Some("r"),
+                        Some("16"),
+                        None,
+                        Some("rea$$der"),
+                        Some("YES"),
+                        Some("INSERT,UPDATE"),
+                        Some("NO"),
+                    ]),
+                    row(&[Some("r"), Some("16"), Some("n"), Some("rea$$der"), Some("NO"), Some("UPDATE,BOGUS"), None]),
+                    row(&[Some("r"), Some("16"), Some("n"), Some("bob"), Some("NO"), Some("BOGUS"), None]),
+                    row(&[Some("r"), Some("99"), None, Some("bob"), Some("NO"), Some("SELECT"), None]),
+                ],
+                // table oid, name, permissive, command, roles, USING, WITH CHECK.
+                policies: vec![
+                    row(&[
+                        Some("16"),
+                        Some("own rows"),
+                        Some("YES"),
+                        Some("r"),
+                        Some(r#"["rea$$der", "bob"]"#),
+                        Some("(n > 0)"),
+                    ]),
+                    row(&[Some("16"), Some("no_13"), Some("NO"), Some("*"), None, None, Some("(n <> 13)")]),
+                ],
                 ..Default::default()
             },
         )
@@ -1006,6 +1416,79 @@ mod tests {
         let e = PgType { kind: "e".into(), labels: vec!["x'); DROP TABLE t; --".into()], ..t.clone() };
         assert_eq!(e.create(), ["CREATE TYPE \"s\"\"x\".\"r'; DROP\" AS ENUM ('x''); DROP TABLE t; --')"]);
         assert!(PgType { range: None, ..t }.create().is_empty());
+    }
+
+    #[test]
+    fn owners_grants_and_row_security() {
+        let (before, _, after) = schema().parts();
+        assert!(before.iter().all(|(_, s)| s.iter().all(|s| !s.contains("OWNER TO"))));
+        let owner =
+            |role: &str, what: &str| if_role(role, true, &format!("ALTER {what} OWNER TO {}", quote_ansi(role)));
+        let grant = |role: &str, sql: &str| if_role(role, false, sql);
+        let item = "TABLE \"app\".\"item\"";
+        // Owners first, then the ACLs; the serial sequence's owner follows its table, the
+        // relation and sequence the dump doesn't create are left out.
+        assert_eq!(
+            statements(&after, "Owners and privileges"),
+            [
+                owner("app_owner", "SCHEMA \"app\""),
+                owner("bob", "TYPE \"app\".\"mood\""),
+                owner("bob", "FUNCTION \"app\".\"is_even\"(n integer)"),
+                owner("viewer", "VIEW \"app\".\"happy\""),
+                owner("o'wner", item),
+                owner("bob", "SEQUENCE \"app\".\"ticket\""),
+                "REVOKE ALL ON FUNCTION \"app\".\"is_even\"(n integer) FROM PUBLIC".into(),
+                grant("bob", "REVOKE ALL ON FUNCTION \"app\".\"is_even\"(n integer) FROM \"bob\""),
+                grant("bob", "GRANT ALL ON FUNCTION \"app\".\"is_even\"(n integer) TO \"bob\""),
+                format!("REVOKE ALL ON {item} FROM PUBLIC"),
+                grant("o'wner", &format!("REVOKE ALL ON {item} FROM \"o'wner\"")),
+                grant("o'wner", &format!("GRANT ALL ON {item} TO \"o'wner\"")),
+                format!("GRANT SELECT ON {item} TO PUBLIC"),
+                grant("rea$$der", &format!("GRANT INSERT, UPDATE ON {item} TO \"rea$$der\" WITH GRANT OPTION")),
+                grant("rea$$der", &format!("GRANT UPDATE (\"n\") ON {item} TO \"rea$$der\"")),
+                "REVOKE ALL ON SEQUENCE \"app\".\"item_n_seq\" FROM PUBLIC".into(),
+                grant("o'wner", "REVOKE ALL ON SEQUENCE \"app\".\"item_n_seq\" FROM \"o'wner\""),
+            ]
+        );
+        let own_rows = "DECLARE r text; BEGIN SELECT string_agg(pg_catalog.quote_ident(u.n), ', ' ORDER BY u.i) \
+            INTO r FROM unnest(ARRAY['rea$$der', 'bob']::text[]) WITH ORDINALITY u(n, i) \
+            WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = u.n); IF r IS NOT NULL THEN \
+            EXECUTE 'CREATE POLICY \"own rows\" ON \"app\".\"item\" AS PERMISSIVE FOR SELECT TO ' || r || \
+            ' USING ((n > 0))'; END IF; END";
+        assert_eq!(
+            statements(&after, "Row-level security"),
+            [
+                "ALTER TABLE \"app\".\"item\" ENABLE ROW LEVEL SECURITY".to_owned(),
+                "ALTER TABLE \"app\".\"item\" FORCE ROW LEVEL SECURITY".into(),
+                format!("DO {}", lit(own_rows)),
+                "CREATE POLICY \"no_13\" ON \"app\".\"item\" AS RESTRICTIVE FOR ALL TO PUBLIC WITH CHECK ((n <> 13))"
+                    .into(),
+            ]
+        );
+        let titles: Vec<&str> = after.iter().map(|(t, _)| *t).collect();
+        assert!(titles.ends_with(&["Comments", "Owners and privileges", "Row-level security"]));
+    }
+
+    #[test]
+    fn role_names_stay_inside_their_literals() {
+        assert_eq!(
+            if_role("x'; DROP", false, "GRANT SELECT ON TABLE t TO \"x'; DROP\""),
+            "DO 'BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = ''x''''; DROP'') THEN \
+             EXECUTE ''GRANT SELECT ON TABLE t TO \"x''''; DROP\"''; END IF; END'"
+        );
+        assert_eq!(
+            if_role("a\"$$", true, "ALTER SCHEMA s OWNER TO \"a\"\"$$\""),
+            "DO 'BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = ''a\"$$'' \
+             AND pg_catalog.pg_has_role(oid, ''MEMBER'')) THEN EXECUTE ''ALTER SCHEMA s OWNER TO \"a\"\"$$\"''; \
+             END IF; END'"
+        );
+        let g = PgGrant {
+            column: Some("c\"ol".into()),
+            grantee: None,
+            privileges: vec!["SELECT".into(), "INSERT; DROP TABLE t".into()],
+            grantable: true,
+        };
+        assert_eq!(g.sql("TABLE t").unwrap(), "GRANT SELECT (\"c\"\"ol\") ON TABLE t TO PUBLIC WITH GRANT OPTION");
     }
 
     #[test]
