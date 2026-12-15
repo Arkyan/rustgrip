@@ -199,6 +199,21 @@ async fn execute(
     Ok(state.session(&id).await?.execute(sql, namespace).await)
 }
 
+/// The next rows of a console result that stopped at the row cap.
+#[tauri::command]
+async fn fetch_rows(state: State<'_, AppState>, id: String, cursor: u64, max: usize) -> Result<db::paging::ResultPage> {
+    state.session(&id).await?.fetch_rows(cursor, max).await
+}
+
+/// Lets go of a console result's remaining rows (its console was closed).
+#[tauri::command]
+async fn release_rows(state: State<'_, AppState>, id: String, cursor: u64) -> Result<()> {
+    if let Some(s) = state.sessions.read().await.get(&id) {
+        s.release_rows(cursor);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn fetch_table(state: State<'_, AppState>, id: String, query: TableQuery) -> Result<TablePage> {
     state.session(&id).await?.fetch_table(query).await
@@ -383,6 +398,8 @@ pub fn run() {
             list_columns,
             execute,
             cancel_query,
+            fetch_rows,
+            release_rows,
             fetch_table,
             apply_changes,
             run_ddl,

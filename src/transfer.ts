@@ -76,7 +76,7 @@ export async function exportResult(result: StatementResult, format: "csv" | "jso
     await api.saveTextFile(path, text);
     const n = result.rows.length;
     toast.success(
-      result.truncated ? tn(n, "Saved {n} row (result was truncated)", "Saved {n} rows (result was truncated)") : tn(n, "Saved {n} row", "Saved {n} rows"),
+      result.truncated || result.cursor != null ? tn(n, "Saved {n} row (result was truncated)", "Saved {n} rows (result was truncated)") : tn(n, "Saved {n} row", "Saved {n} rows"),
     );
   } catch (e) {
     toast.error(errorMessage(e));

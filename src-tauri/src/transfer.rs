@@ -74,7 +74,10 @@ macro_rules! export_cascade {
                 return v.map($conv).unwrap_or(Out::Null);
             }
         )+
-        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i) {
+        // Raw bytes read as text: only if they are text, else they are kept as bytes.
+        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i)
+            && v.as_deref().is_none_or(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace()))
+        {
             return v.map(Out::Text).unwrap_or(Out::Null);
         }
         if let Ok(v) = row.try_get_unchecked::<Option<Vec<u8>>, _>(i) {
@@ -110,6 +113,9 @@ fn mysql_out(row: &MySqlRow, i: usize) -> Out {
 }
 
 fn pg_out(row: &PgRow, i: usize) -> Out {
+    if let Some(array) = super::pg_array(row, i) {
+        return array.map(Out::Text).unwrap_or(Out::Null);
+    }
     export_cascade!(row, i;
         bool => Out::Bool,
         i16 => |v| Out::Raw(v.to_string()),

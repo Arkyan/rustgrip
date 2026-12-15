@@ -47,6 +47,7 @@ import {
   type SortDir,
 } from "../queryBuilder";
 import { ResultsPanel } from "./ResultsPanel";
+import type { Paging } from "../paging";
 import { openMenu } from "./ContextMenu";
 import { toast } from "./Toasts";
 import { t } from "../i18n";
@@ -65,6 +66,7 @@ interface Props {
   onChange: (query: QbQuery, sql: string) => void;
   onRun: (sql: string) => void;
   onCancel: () => void;
+  paging?: Paging;
   onOpenConsole: (sql: string) => void;
   onOpenTable: (table: string) => void;
 }
@@ -550,7 +552,7 @@ export function QueryBuilder(p: Props) {
           </div>
           {panel === "results" ? (
             <div className="qb-results">
-              <ResultsPanel run={p.run} />
+              <ResultsPanel run={p.run} paging={p.paging} />
             </div>
           ) : panel === "columns" ? (
             <div className="qb-grid">

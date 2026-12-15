@@ -2,6 +2,7 @@
 //! connection per session for the console, so `USE`, `SET`, transactions and
 //! temp tables behave like in a real terminal session.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -28,6 +29,11 @@ pub mod transfer;
 
 #[path = "ddl.rs"]
 pub mod ddl;
+#[path = "paging.rs"]
+pub mod paging;
+#[cfg(test)]
+#[path = "pg_live_tests.rs"]
+mod pg_live_tests;
 
 /// Rows kept per result set. The rest is drained but not sent to the UI.
 const MAX_ROWS: usize = 10_000;
@@ -47,6 +53,9 @@ pub struct StatementResult {
     pub rows_affected: u64,
     pub truncated: bool,
     pub elapsed_ms: f64,
+    /// Set when the console query paused on this result: more rows can be fetched with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -187,9 +196,9 @@ pub struct TableChanges {
 }
 
 enum Backend {
-    Sqlite { pool: SqlitePool, console: Mutex<SqliteConnection> },
-    MySql { pool: MySqlPool, console: Mutex<MySqlConnection> },
-    Postgres { pool: PgPool, console: Mutex<PgConnection> },
+    Sqlite { pool: SqlitePool, console: Arc<Mutex<SqliteConnection>> },
+    MySql { pool: MySqlPool, console: Arc<Mutex<MySqlConnection>> },
+    Postgres { pool: PgPool, console: Arc<Mutex<PgConnection>> },
 }
 
 /// How to interrupt the console connection from elsewhere.
@@ -243,6 +252,8 @@ pub struct Session {
     console_handle: ConsoleHandle,
     pub version: String,
     current_ns: Mutex<Option<String>>,
+    /// The console result left open past `MAX_ROWS`, if any.
+    cursors: paging::Cursors,
     // Kept alive for as long as the session; dropping it closes the tunnel.
     _tunnel: Option<Tunnel>,
 }
@@ -272,7 +283,7 @@ impl Session {
                     SqlitePoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let mut console = pool.acquire().await?.detach();
                 let raw = console.lock_handle().await?.as_raw_handle().as_ptr() as usize;
-                (Backend::Sqlite { pool, console: Mutex::new(console) }, ConsoleHandle::Sqlite(raw))
+                (Backend::Sqlite { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Sqlite(raw))
             }
             DbKind::Mysql | DbKind::Mariadb => {
                 let mut opts =
@@ -295,7 +306,10 @@ impl Session {
                     MySqlPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let mut console = pool.acquire().await?.detach();
                 let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()").fetch_one(&mut console).await?;
-                (Backend::MySql { pool, console: Mutex::new(console) }, ConsoleHandle::MySql(id))
+                // A result paused past the row cap leaves the server waiting to send the rest:
+                // don't let it drop the connection after the default 60 s.
+                console.execute(sqlx::raw_sql("SET SESSION net_write_timeout = 86400")).await?;
+                (Backend::MySql { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::MySql(id))
             }
             DbKind::Postgres => {
                 let mut opts = PgConnectOptions::new()
@@ -318,12 +332,18 @@ impl Session {
                 let pool = PgPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let mut console = pool.acquire().await?.detach();
                 let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut console).await?;
-                (Backend::Postgres { pool, console: Mutex::new(console) }, ConsoleHandle::Postgres(pid))
+                (Backend::Postgres { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Postgres(pid))
             }
         };
 
-        let mut session =
-            Session { backend, console_handle, version: String::new(), current_ns: Mutex::new(None), _tunnel: tunnel };
+        let mut session = Session {
+            backend,
+            console_handle,
+            version: String::new(),
+            current_ns: Mutex::new(None),
+            cursors: Default::default(),
+            _tunnel: tunnel,
+        };
         let version_sql = match cfg.kind {
             DbKind::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbKind::Mysql | DbKind::Mariadb => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
@@ -342,6 +362,8 @@ impl Session {
     /// Interrupts whatever runs on the console connection. Goes through another
     /// connection (or `sqlite3_interrupt`), since the console one is busy.
     pub async fn cancel(&self) -> Result<()> {
+        // A paused result is released too (its rows stop where they are).
+        self.cursors.cancel();
         match (&self.backend, &self.console_handle) {
             (Backend::Sqlite { .. }, ConsoleHandle::Sqlite(raw)) => {
                 // SAFETY: the pointer belongs to the console connection, which lives as long as
@@ -361,6 +383,11 @@ impl Session {
 
     /// Runs a (possibly multi-statement) script on the console connection.
     pub async fn execute(&self, sql: String, namespace: Option<String>) -> ScriptResult {
+        // A result left open holds the console connection: finish it first.
+        let waiting = self.cursors.wait();
+        if let Err(e) = self.cursors.release_for_query().await {
+            return ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 };
+        }
         if let Some(ns) = namespace.filter(|n| !n.is_empty()) {
             let mut current = self.current_ns.lock().await;
             if current.as_deref() != Some(ns.as_str()) {
@@ -372,16 +399,13 @@ impl Session {
         }
         match &self.backend {
             Backend::Sqlite { console, .. } => {
-                let mut c = console.lock().await;
-                run_script(&mut *c, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
+                paging::run(&self.cursors, waiting, console, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
             }
             Backend::MySql { console, .. } => {
-                let mut c = console.lock().await;
-                run_script(&mut *c, sql, mysql_cell, MySqlQueryResult::rows_affected).await
+                paging::run(&self.cursors, waiting, console, sql, mysql_cell, MySqlQueryResult::rows_affected).await
             }
             Backend::Postgres { console, .. } => {
-                let mut c = console.lock().await;
-                run_script(&mut *c, sql, pg_cell, PgQueryResult::rows_affected).await
+                paging::run(&self.cursors, waiting, console, sql, pg_cell, PgQueryResult::rows_affected).await
             }
         }
     }
@@ -862,7 +886,18 @@ impl Session {
         })
     }
 
+    /// The next rows of a console result left open past `MAX_ROWS`.
+    pub async fn fetch_rows(&self, cursor: u64, max: usize) -> Result<paging::ResultPage> {
+        self.cursors.fetch(cursor, max).await
+    }
+
+    /// Lets go of a console result left open (its console was closed).
+    pub fn release_rows(&self, cursor: u64) {
+        self.cursors.release(Some(cursor));
+    }
+
     pub async fn close(&self) {
+        self.cursors.release(None);
         match &self.backend {
             Backend::Sqlite { pool, .. } => pool.close().await,
             Backend::MySql { pool, .. } => pool.close().await,
@@ -1024,7 +1059,11 @@ macro_rules! cascade {
                 return v.map($conv).unwrap_or(Value::Null);
             }
         )+
-        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i) {
+        // Raw bytes read as text: only if they are text (a binary value, e.g. an array of a type
+        // listed nowhere, is valid UTF-8 full of NULs).
+        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i)
+            && v.as_deref().is_none_or(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace()))
+        {
             return v.map(Value::String).unwrap_or(Value::Null);
         }
         if let Ok(v) = row.try_get_unchecked::<Option<Vec<u8>>, _>(i) {
@@ -1060,6 +1099,9 @@ fn mysql_cell(row: &MySqlRow, i: usize) -> Value {
 }
 
 fn pg_cell(row: &PgRow, i: usize) -> Value {
+    if let Some(array) = pg_array(row, i) {
+        return array.map(Value::String).unwrap_or(Value::Null);
+    }
     cascade!(row, i;
         bool => Value::Bool,
         i16 => |v| int(v as i128),
@@ -1079,6 +1121,55 @@ fn pg_cell(row: &PgRow, i: usize) -> Value {
     )
 }
 
+/// A one-dimensional array column, as Postgres writes it in text (`{a,"b c",NULL}`, valid input
+/// for the same array type): `None` if the column isn't one, `Some(None)` for a NULL array.
+/// sqlx reads arrays in the binary format, which the generic fallbacks can't make sense of.
+pub(crate) fn pg_array(row: &PgRow, i: usize) -> Option<Option<String>> {
+    macro_rules! arrays {
+        ($($t:ty => $text:expr),+ $(,)?) => {
+            $(
+                if let Ok(v) = row.try_get::<Option<Vec<Option<$t>>>, _>(i) {
+                    return Some(v.map(|items| pg_array_literal(items, $text)));
+                }
+            )+
+        };
+    }
+    arrays!(
+        String => |s| s,
+        i64 => |n| n.to_string(),
+        i32 => |n| n.to_string(),
+        i16 => |n| n.to_string(),
+        f64 => |n| n.to_string(),
+        f32 => |n| n.to_string(),
+        bool => |b| if b { "t".into() } else { "f".into() },
+        Decimal => |d| d.to_string(),
+        uuid::Uuid => |u| u.to_string(),
+        NaiveDate => |d| d.to_string(),
+        NaiveDateTime => |d| d.to_string(),
+        DateTime<Utc> => |d| d.to_rfc3339(),
+        NaiveTime => |d| d.to_string(),
+        serde_json::Value => |j| j.to_string(),
+    );
+    None
+}
+
+fn pg_array_literal<T>(items: Vec<Option<T>>, text: impl Fn(T) -> String) -> String {
+    let items: Vec<String> = items
+        .into_iter()
+        .map(|item| match item {
+            None => "NULL".into(),
+            Some(v) => {
+                let s = text(v);
+                let plain = !s.is_empty()
+                    && !s.eq_ignore_ascii_case("null")
+                    && !s.chars().any(|c| c.is_whitespace() || matches!(c, '{' | '}' | ',' | '"' | '\\'));
+                if plain { s } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
+            }
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
 fn quote_mysql(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
@@ -1090,6 +1181,14 @@ fn quote_ansi(ident: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_array_literals() {
+        let items = ["a", "", "b c", r#"q"\{"#, "NULL"].map(|s| Some(s.to_owned()));
+        let v = pg_array_literal([vec![items[0].clone(), None], items[1..].to_vec()].concat(), |s| s);
+        assert_eq!(v, r#"{a,NULL,"","b c","q\"\\{","NULL"}"#);
+        assert_eq!(pg_array_literal::<i32>(vec![], |n| n.to_string()), "{}");
+    }
 
     pub(super) fn sqlite_cfg(path: &std::path::Path) -> ConnectionConfig {
         ConnectionConfig {

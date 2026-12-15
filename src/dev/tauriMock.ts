@@ -184,7 +184,27 @@ const handlers: Record<string, (a: any) => unknown> = {
       });
       if (cancelled) return { results: [], error: "Query execution was interrupted", elapsedMs: 0 };
     }
+    // "many_rows" stands for a large result: 10 000 rows first, then pages up to 25 000.
+    if (/many_rows/i.test(sql)) {
+      mockCursor = { id: (mockCursor?.id ?? 0) + 1, next: 10_000 };
+      const result = { columns: [{ name: "n", typeName: "INTEGER" }], rows: manyRows(0, 10_000), rowsAffected: 0, truncated: false, elapsedMs: 3.1 };
+      return { results: [{ ...result, cursor: mockCursor.id }], error: null, elapsedMs: 3.1 };
+    }
+    mockCursor = null;
     return handlers.executeResult(null);
+  },
+  fetch_rows: ({ cursor, max }) => {
+    const open = mockCursor;
+    if (!open || open.id !== cursor) throw "This result is no longer open: run the query again to get more rows";
+    const end = Math.min(MANY_ROWS, open.next + max);
+    const rows = manyRows(open.next, end);
+    open.next = end;
+    const more = end < MANY_ROWS;
+    if (!more) mockCursor = null;
+    return { rows, more, rest: [], error: null };
+  },
+  release_rows: ({ cursor }) => {
+    if (mockCursor?.id === cursor) mockCursor = null;
   },
   executeResult: () => ({
     results: [{ columns: tables.users.columns, rows: tables.users.rows.slice(0, 50), rowsAffected: 0, truncated: false, elapsedMs: 0.8 }],
@@ -213,6 +233,12 @@ const handlers: Record<string, (a: any) => unknown> = {
   save_text_file: ({ path }) => console.info("[mock] save", path),
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
+
+const MANY_ROWS = 25_000;
+let mockCursor: { id: number; next: number } | null = null;
+function manyRows(from: number, to: number) {
+  return Array.from({ length: to - from }, (_, i) => [from + i + 1]);
+}
 
 (window as any).__TAURI_INTERNALS__ = {
   invoke: async (cmd: string, args: unknown) => {

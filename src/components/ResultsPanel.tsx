@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { CircleAlert, CircleCheck, CircleStop, LoaderCircle, Table } from "lucide-react";
+import { ChevronsDown, CircleAlert, CircleCheck, CircleStop, ListEnd, LoaderCircle, Table } from "lucide-react";
 import type { RunState } from "../App";
+import type { StatementResult } from "../api";
+import type { Paging } from "../paging";
 import { ResultGrid } from "./ResultGrid";
 import { locale, t, tn } from "../i18n";
 
-export function ResultsPanel({ run }: { run?: RunState }) {
+export function ResultsPanel({ run, paging }: { run?: RunState; paging?: Paging }) {
   const [selected, setSelected] = useState(0);
   const result = run?.result;
 
@@ -52,6 +54,7 @@ export function ResultsPanel({ run }: { run?: RunState }) {
         )
       )}
       {current && current.columns.length > 0 && <ResultGrid key={idx} result={current} running={run?.running ?? false} />}
+      {current && current.cursor != null && paging && !run?.running && <PagingBar result={current} loading={run?.loading} paging={paging} />}
       {current && current.columns.length === 0 && !result.error && (
         <div className="results-empty">
           <CircleCheck size={18} className="ok" />
@@ -64,6 +67,36 @@ export function ResultsPanel({ run }: { run?: RunState }) {
         <div className="results-empty">
           <CircleCheck size={18} className="ok" /> {t("Done")} · {fmtMs(result.elapsedMs)}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Under a result that stopped at the row cap: load the next page, or all the rest. */
+function PagingBar({ result, loading, paging }: { result: StatementResult; loading?: "more" | "all"; paging: Paging }) {
+  const n = result.rows.length;
+  return (
+    <div className="paging-bar">
+      {loading ? (
+        <>
+          <LoaderCircle size={13} className="spin" />
+          <span>{tn(n, "{n} row loaded, loading more…", "{n} rows loaded, loading more…")}</span>
+          {loading === "all" && (
+            <button className="btn btn-ghost" onClick={paging.onStop} title={t("Stop after the page being read; the rest stays available")}>
+              <CircleStop size={13} /> {t("Stop")}
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <span>{tn(n, "{n} row loaded, more available", "{n} rows loaded, more available")}</span>
+          <button className="btn btn-ghost" onClick={() => paging.onLoadMore(false)} title={t("Fetch the next rows of this result")}>
+            <ChevronsDown size={13} /> {t("Load more")}
+          </button>
+          <button className="btn btn-ghost" onClick={() => paging.onLoadMore(true)} title={t("Fetch every remaining row, page by page")}>
+            <ListEnd size={13} /> {t("Load all")}
+          </button>
+        </>
       )}
     </div>
   );
