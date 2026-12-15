@@ -2578,3 +2578,49 @@ kbd {
 .kind-icon img {
   display: block;
 }
+
+/* ---------- theme / error boundary ---------- */
+.crash {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  background: var(--bg-1);
+}
+.crash-app {
+  height: 100%;
+}
+.crash h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.crash-icon {
+  color: var(--err);
+}
+.crash-message {
+  max-width: min(720px, 90%);
+  max-height: 40%;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--err);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+  user-select: text;
+}
+.crash-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}

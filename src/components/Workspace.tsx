@@ -11,6 +11,7 @@ import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 import { locale, t } from "../i18n";
@@ -180,6 +181,8 @@ export function Workspace(p: Props) {
         </button>
       </div>
 
+      {/* Not re-indented, to keep the tab content's history readable. */}
+      <ErrorBoundary scope="tab" key={tab?.id ?? ""}>
       {!tab ? (
         <Welcome hasConnections={p.connections.length > 0} onNewConsole={p.onNewConsole} onNewConnection={p.onNewConnection} />
       ) : tab.kind === "diagram" && tab.connId && connection ? (
@@ -288,6 +291,7 @@ export function Workspace(p: Props) {
           </div>
         </>
       )}
+      </ErrorBoundary>
       {historyOpen && (
         <HistoryPanel
           currentConnId={tab?.connId ?? null}
