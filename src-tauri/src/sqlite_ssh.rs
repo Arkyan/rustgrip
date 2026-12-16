@@ -499,11 +499,27 @@ impl Shadow {
                 ffi::sqlite3_close(db);
                 return None;
             }
+            // The schema comes from the server: a crafted file (PRAGMA writable_schema puts any
+            // text in sqlite_master.sql) or a hostile server must not reach this machine's files.
+            // No database can be attached, whatever runs here...
+            ffi::sqlite3_limit(db, ffi::SQLITE_LIMIT_ATTACHED, 0);
+            ffi::sqlite3_set_authorizer(db, Some(deny_attach), std::ptr::null_mut());
             for sql in schema {
-                if let Ok(c) = std::ffi::CString::new(sql.as_str()) {
-                    // Tables of modules this build lacks fail: their columns stay computed.
-                    ffi::sqlite3_exec(db, c.as_ptr(), None, std::ptr::null_mut(), std::ptr::null_mut());
+                // ...and each entry runs only when it is one CREATE statement of a schema object.
+                if !is_schema_create(sql) {
+                    continue;
                 }
+                let Ok(c) = std::ffi::CString::new(sql.as_str()) else { continue };
+                let mut st = std::ptr::null_mut();
+                let mut tail = std::ptr::null();
+                if ffi::sqlite3_prepare_v2(db, c.as_ptr(), -1, &mut st, &mut tail) == ffi::SQLITE_OK
+                    && !st.is_null()
+                    && only_blanks(tail)
+                {
+                    // Tables of modules this build lacks fail: their columns stay computed.
+                    ffi::sqlite3_step(st);
+                }
+                ffi::sqlite3_finalize(st);
             }
         }
         Some(Shadow { db, version })
@@ -549,6 +565,45 @@ impl Shadow {
             Some(out)
         }
     }
+}
+
+/// Whether a schema entry is the CREATE statement of a table, index, view or trigger, as SQLite
+/// writes it into sqlite_master (keywords upper case, one space).
+fn is_schema_create(sql: &str) -> bool {
+    let up = sql.trim_start().get(..24).unwrap_or(sql.trim_start()).to_ascii_uppercase();
+    [
+        "CREATE TABLE ",
+        "CREATE INDEX ",
+        "CREATE UNIQUE INDEX ",
+        "CREATE VIEW ",
+        "CREATE TRIGGER ",
+        "CREATE VIRTUAL TABLE ",
+    ]
+    .iter()
+    .any(|p| up.starts_with(p))
+}
+
+/// Whether what's left after the first statement is only white space: a second statement is
+/// refused, not run.
+///
+/// # Safety
+/// `tail` is null or points into a NUL-terminated string.
+unsafe fn only_blanks(tail: *const std::ffi::c_char) -> bool {
+    // SAFETY: as the caller promises.
+    tail.is_null() || unsafe { std::ffi::CStr::from_ptr(tail) }.to_bytes().iter().all(u8::is_ascii_whitespace)
+}
+
+/// The shadow database's authorizer: refuses ATTACH and DETACH, allows the rest.
+extern "C" fn deny_attach(
+    _: *mut std::ffi::c_void,
+    action: std::ffi::c_int,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+) -> std::ffi::c_int {
+    use libsqlite3_sys as ffi;
+    if action == ffi::SQLITE_ATTACH || action == ffi::SQLITE_DETACH { ffi::SQLITE_DENY } else { ffi::SQLITE_OK }
 }
 
 impl Drop for Shadow {
@@ -1184,5 +1239,66 @@ impl Drop for RemoteSource<'_> {
             let p = self.slot.take().expect("checked");
             self.remote.discard(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use super::*;
+
+    fn named(table: &str, column: &str) -> Origin {
+        Origin::Named { table: table.into(), column: column.into() }
+    }
+
+    #[test]
+    fn replays_the_schema() {
+        let schema = [
+            "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)",
+            "CREATE UNIQUE INDEX users_name ON users(name)",
+            "CREATE VIEW names AS SELECT name FROM users",
+            "CREATE TRIGGER t AFTER INSERT ON users BEGIN UPDATE users SET name = name; END",
+            "CREATE TABLE sqlite_sequence(name,seq)",
+        ]
+        .map(String::from);
+        let shadow = Shadow::new(1, &schema).unwrap();
+        assert_eq!(shadow.origins("SELECT name, 1 FROM users").unwrap(), [named("users", "name"), Origin::Computed]);
+        assert_eq!(shadow.origins("SELECT name FROM names").unwrap(), [named("users", "name")]);
+    }
+
+    #[test]
+    fn a_hostile_schema_writes_no_file() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-shadow-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |n: &str| dir.join(n).to_string_lossy().replace('\\', "/");
+        let (a, b, c) = (file("attached.db"), file("vacuum.db"), file("second.db"));
+        let schema = [
+            format!("CREATE TABLE t(a); ATTACH '{a}' AS x; CREATE TABLE x.t(a)"),
+            format!("ATTACH '{c}' AS y"),
+            format!("VACUUM INTO '{b}'"),
+            format!("CREATE TABLE u(a)  ;  VACUUM INTO '{b}'"),
+            "CREATE TABLE ok(a)".to_string(),
+        ];
+        let shadow = Shadow::new(1, &schema).unwrap();
+        for f in [&a, &b, &c] {
+            assert!(!std::path::Path::new(f).exists(), "{f} was written");
+        }
+        // The entries with a second statement didn't run at all; the plain one did.
+        assert!(shadow.origins("SELECT a FROM t").is_none());
+        assert!(shadow.origins("SELECT a FROM u").is_none());
+        assert_eq!(shadow.origins("SELECT a FROM ok").unwrap(), [named("ok", "a")]);
+        // Nor can a statement attach once the schema is in.
+        assert!(shadow.origins(&format!("ATTACH '{a}' AS z")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recognizes_schema_entries() {
+        assert!(is_schema_create("CREATE TABLE t(a)"));
+        assert!(is_schema_create("create virtual table f using fts5(x)"));
+        assert!(is_schema_create("  CREATE UNIQUE INDEX i ON t(a)"));
+        assert!(!is_schema_create("ATTACH 'x' AS y"));
+        assert!(!is_schema_create("VACUUM INTO 'x'"));
+        assert!(!is_schema_create("CREATE TABLEx"));
+        assert!(!is_schema_create(""));
     }
 }
