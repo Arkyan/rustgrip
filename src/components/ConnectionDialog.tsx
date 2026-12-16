@@ -185,7 +185,10 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   const redis = cfg.kind === "redis";
   const mongo = cfg.kind === "mongo";
   const uriMode = mongo && byUri;
-  const tls = cfg.sslMode ?? (redis || mongo ? "disable" : "prefer");
+  // Redis and MongoDB have no "if available" here: a connection still set to it (picked from a
+  // Docker container while another kind was selected, an older config) connects in clear, so it
+  // shows "Off".
+  const tls = (redis || mongo) && (cfg.sslMode ?? "prefer") === "prefer" ? "disable" : (cfg.sslMode ?? "prefer");
   const local = (h: string) => ["", "localhost", "127.0.0.1", "::1", "[::1]"].includes(h.trim().toLowerCase());
   const uriHosts = /^\s*mongodb(?:\+srv)?:\/\/(?:[^@/?]*@)?([^/?]*)/i.exec(cfg.uri ?? "")?.[1] ?? "";
   const remote = !ssh && (uriMode ? uriHosts.split(",").some((h) => !local(h.replace(/:\d+$/, ""))) : !local(cfg.host));
