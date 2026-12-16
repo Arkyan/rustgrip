@@ -52,7 +52,7 @@ impl Drop for Tunnel {
     }
 }
 
-struct HostKeyCheck {
+pub(crate) struct HostKeyCheck {
     expected: Option<String>,
     seen: Arc<Mutex<Option<String>>>,
 }
@@ -87,15 +87,26 @@ pub async fn open(
     open_with(ssh, secrets, known, remote_host, remote_port, system_agents).await
 }
 
-/// [`open`], with the way to reach the SSH agent given (tests use an in-process agent).
-async fn open_with<A, F>(
+/// An authenticated SSH session to the server, reached through its jump host if it has one.
+pub(crate) struct SshSession {
+    pub handle: client::Handle<HostKeyCheck>,
+    // The server session runs over a channel of the jump host's: kept open as long as it.
+    _jump: Option<client::Handle<HostKeyCheck>>,
+}
+
+/// Connects and authenticates to the SSH server (through its jump host). Returns the session
+/// with the host key fingerprints seen, for the caller to remember (trust on first use).
+pub(crate) async fn connect(ssh: &SshConfig, secrets: &Secrets, known: HostKeys) -> Result<(SshSession, HostKeys)> {
+    connect_with(ssh, secrets, known, system_agents).await
+}
+
+/// [`connect`], with the way to reach the SSH agent given (tests use an in-process agent).
+pub(crate) async fn connect_with<A, F>(
     ssh: &SshConfig,
     secrets: &Secrets,
     known: HostKeys,
-    remote_host: &str,
-    remote_port: u16,
     agents: A,
-) -> Result<(Tunnel, HostKeys)>
+) -> Result<(SshSession, HostKeys)>
 where
     A: Fn() -> F,
     F: Future<Output = Result<Vec<Agent>>>,
@@ -121,20 +132,35 @@ where
     let (mut session, fp) = handshake(config, jump.as_ref(), &ssh.host, ssh.port, &server_id, known.server).await?;
     seen.server = fp;
     authenticate(&mut session, &ssh.user, &ssh.host, &ssh.auth, secrets.ssh_secret.as_deref(), &agents).await?;
+    Ok((SshSession { handle: session, _jump: jump }, seen))
+}
 
+/// [`open`], with the way to reach the SSH agent given (tests use an in-process agent).
+async fn open_with<A, F>(
+    ssh: &SshConfig,
+    secrets: &Secrets,
+    known: HostKeys,
+    remote_host: &str,
+    remote_port: u16,
+    agents: A,
+) -> Result<(Tunnel, HostKeys)>
+where
+    A: Fn() -> F,
+    F: Future<Output = Result<Vec<Agent>>>,
+{
+    let (ssh_session, seen) = connect_with(ssh, secrets, known, agents).await?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let local_port = listener.local_addr()?.port();
-    let session = Arc::new(session);
+    let session = Arc::new(ssh_session);
     let remote_host = if remote_host.is_empty() { "127.0.0.1".to_owned() } else { remote_host.to_owned() };
 
     let task = tokio::spawn(async move {
-        // The server session runs over a channel of the jump host's: keep that one open too.
-        let _jump = jump;
         while let Ok((mut socket, peer)) = listener.accept().await {
             let session = session.clone();
             let remote_host = remote_host.clone();
             tokio::spawn(async move {
                 let channel = match session
+                    .handle
                     .channel_open_direct_tcpip(
                         remote_host,
                         remote_port as u32,

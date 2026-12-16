@@ -130,6 +130,63 @@ impl Cursors {
 type Rows<'c, DB> =
     BoxStream<'c, std::result::Result<Either<<DB as Database>::QueryResult, <DB as Database>::Row>, sqlx::Error>>;
 
+/// What a script's results are read as: column descriptions, rows, and the end of each result set.
+pub enum Item {
+    /// The columns of the current result set (comes before its first row; a source that knows
+    /// them may send them for a result without rows too).
+    Columns(Vec<ColumnMeta>, Vec<super::result_source::Origin>),
+    Row(Vec<Value>),
+    /// The result set ended (rows affected).
+    Done(u64),
+}
+
+/// Where the items of a running script come from: a sqlx stream, or a remote sqlite3 shell.
+pub trait Source: Send {
+    /// The next item; `None` once the script ended, `Some(Err)` when it failed.
+    fn next(&mut self) -> impl std::future::Future<Output = Option<std::result::Result<Item, String>>> + Send;
+}
+
+/// A sqlx row stream as a [`Source`].
+struct SqlxSource<'c, DB: Database> {
+    stream: Rows<'c, DB>,
+    cell: fn(&DB::Row, usize) -> Value,
+    affected: fn(&DB::QueryResult) -> u64,
+    /// A row whose columns were just sent.
+    pending: Option<Vec<Value>>,
+    described: bool,
+}
+
+impl<DB: Database> Source for SqlxSource<'_, DB> {
+    async fn next(&mut self) -> Option<std::result::Result<Item, String>> {
+        if let Some(row) = self.pending.take() {
+            return Some(Ok(Item::Row(row)));
+        }
+        match self.stream.try_next().await {
+            Ok(Some(Either::Right(row))) => {
+                let values: Vec<Value> = (0..row.len()).map(|i| (self.cell)(&row, i)).collect();
+                if self.described {
+                    return Some(Ok(Item::Row(values)));
+                }
+                self.described = true;
+                self.pending = Some(values);
+                let columns = row
+                    .columns()
+                    .iter()
+                    .map(|c| ColumnMeta { name: c.name().to_owned(), type_name: c.type_info().name().to_owned() })
+                    .collect();
+                let origins = row.columns().iter().map(super::result_source::origin).collect();
+                Some(Ok(Item::Columns(columns, origins)))
+            }
+            Ok(Some(Either::Left(done))) => {
+                self.described = false;
+                Some(Ok(Item::Done((self.affected)(&done))))
+            }
+            Ok(None) => None,
+            Err(e) => Some(Err(e.to_string())),
+        }
+    }
+}
+
 /// How reading a result set stopped.
 enum Step {
     /// `limit` rows are in and there is at least one more: here it is.
@@ -141,90 +198,74 @@ enum Step {
     Failed(String),
 }
 
-struct Reader<DB: Database> {
-    cell: fn(&DB::Row, usize) -> Value,
-    affected: fn(&DB::QueryResult) -> u64,
+/// Reads rows of the current result set into `set` up to `limit` rows. Past it, `pause`
+/// stops on the next row; otherwise the remaining rows are skipped and `set` marked truncated.
+async fn rows<S: Source>(src: &mut S, set: &mut StatementResult, limit: usize, pause: bool) -> Step {
+    loop {
+        match src.next().await {
+            Some(Ok(Item::Columns(columns, origins))) => {
+                if set.columns.is_empty() {
+                    set.columns = columns;
+                    set.origins = origins;
+                }
+            }
+            Some(Ok(Item::Row(row))) => {
+                if set.rows.len() < limit {
+                    set.rows.push(row);
+                } else if pause {
+                    return Step::More(row);
+                } else {
+                    set.truncated = true;
+                }
+            }
+            Some(Ok(Item::Done(affected))) => return Step::Done(affected),
+            None => return Step::End,
+            Some(Err(e)) => return Step::Failed(e),
+        }
+    }
 }
 
-impl<DB: Database> Reader<DB> {
-    /// Reads rows of the current result set into `set` up to `limit` rows. Past it, `pause`
-    /// stops on the next row; otherwise the remaining rows are skipped and `set` marked truncated.
-    async fn rows(&self, stream: &mut Rows<'_, DB>, set: &mut StatementResult, limit: usize, pause: bool) -> Step {
-        loop {
-            match stream.try_next().await {
-                Ok(Some(Either::Right(row))) => {
-                    if set.columns.is_empty() {
-                        set.columns = row
-                            .columns()
-                            .iter()
-                            .map(|c| ColumnMeta {
-                                name: c.name().to_owned(),
-                                type_name: c.type_info().name().to_owned(),
-                            })
-                            .collect();
-                        set.origins = row.columns().iter().map(super::result_source::origin).collect();
-                    }
-                    if set.rows.len() < limit {
-                        set.rows.push(self.row(&row));
-                    } else if pause {
-                        return Step::More(self.row(&row));
-                    } else {
-                        set.truncated = true;
-                    }
-                }
-                Ok(Some(Either::Left(done))) => return Step::Done((self.affected)(&done)),
-                Ok(None) => return Step::End,
-                Err(e) => return Step::Failed(e.to_string()),
+/// Reads the script's next result sets into `out`. With `pause`, stops on a set with more
+/// than `MAX_ROWS` rows (the last of `out.results`) and returns its next row.
+async fn script<S: Source>(src: &mut S, out: &mut ScriptResult, pause: bool) -> Option<Vec<Value>> {
+    loop {
+        let lap = Instant::now();
+        let mut set = StatementResult::default();
+        let step = rows(src, &mut set, MAX_ROWS, pause).await;
+        set.elapsed_ms = lap.elapsed().as_secs_f64() * 1000.0;
+        match step {
+            Step::More(next) => {
+                out.results.push(set);
+                return Some(next);
             }
-        }
-    }
-
-    fn row(&self, row: &DB::Row) -> Vec<Value> {
-        (0..row.len()).map(|i| (self.cell)(row, i)).collect()
-    }
-
-    /// Reads the script's next result sets into `out`. With `pause`, stops on a set with more
-    /// than `MAX_ROWS` rows (the last of `out.results`) and returns its next row.
-    async fn script(&self, stream: &mut Rows<'_, DB>, out: &mut ScriptResult, pause: bool) -> Option<Vec<Value>> {
-        loop {
-            let lap = Instant::now();
-            let mut set = StatementResult::default();
-            let step = self.rows(stream, &mut set, MAX_ROWS, pause).await;
-            set.elapsed_ms = lap.elapsed().as_secs_f64() * 1000.0;
-            match step {
-                Step::More(next) => {
-                    out.results.push(set);
-                    return Some(next);
-                }
-                Step::Done(affected) => {
-                    set.rows_affected = affected;
-                    out.results.push(set);
-                }
-                Step::End | Step::Failed(_) => {
-                    if !set.columns.is_empty() {
-                        out.results.push(set);
-                    }
-                    if let Step::Failed(e) = step {
-                        out.error = Some(e);
-                    }
-                    return None;
-                }
-            }
-        }
-    }
-
-    /// Skips the rest of the current result set (marking `set` truncated), then runs the rest of the script.
-    async fn finish(&self, stream: &mut Rows<'_, DB>, set: Option<&mut StatementResult>, out: &mut ScriptResult) {
-        let mut scratch = StatementResult::default();
-        let set = set.unwrap_or(&mut scratch);
-        match self.rows(stream, set, 0, false).await {
             Step::Done(affected) => {
                 set.rows_affected = affected;
-                self.script(stream, out, false).await;
+                out.results.push(set);
             }
-            Step::Failed(e) => out.error = Some(e),
-            Step::End | Step::More(_) => {}
+            Step::End | Step::Failed(_) => {
+                if !set.columns.is_empty() {
+                    out.results.push(set);
+                }
+                if let Step::Failed(e) = step {
+                    out.error = Some(e);
+                }
+                return None;
+            }
         }
+    }
+}
+
+/// Skips the rest of the current result set (marking `set` truncated), then runs the rest of the script.
+async fn finish<S: Source>(src: &mut S, set: Option<&mut StatementResult>, out: &mut ScriptResult) {
+    let mut scratch = StatementResult::default();
+    let set = set.unwrap_or(&mut scratch);
+    match rows(src, set, 0, false).await {
+        Step::Done(affected) => {
+            set.rows_affected = affected;
+            script(src, out, false).await;
+        }
+        Step::Failed(e) => out.error = Some(e),
+        Step::End | Step::More(_) => {}
     }
 }
 
@@ -247,86 +288,107 @@ where
     let mut guard = conn.clone().lock_owned().await;
     drop(waiting);
     let start = Instant::now();
-    let id = cursors.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let cursors = cursors.clone();
+    let (id, cursors) = (cursors.next(), cursors.clone());
     let (first_tx, first_rx) = oneshot::channel();
-
     tokio::spawn(async move {
-        let reader = Reader::<DB> { cell, affected };
-        let mut stream: Rows<'_, DB> = sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard);
-        let mut out = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
-        let paused = reader.script(&mut stream, &mut out, true).await;
-        let finish = |mut out: ScriptResult| {
-            out.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-            let _ = first_tx.send(out);
-        };
-        let Some(mut next) = paused else { return finish(out) };
-
-        let (tx, mut rx) = mpsc::channel(1);
-        let keep = {
-            let mut slot = cursors.lock();
-            let keep = slot.waiting == 0;
-            if keep {
-                slot.open = Some(Open { id, tx });
-            }
-            keep
-        };
-        if !keep {
-            // Another query waits for the connection: cap this result as before.
-            let mut rest = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
-            reader.finish(&mut stream, out.results.last_mut(), &mut rest).await;
-            out.results.append(&mut rest.results);
-            out.error = rest.error;
-            return finish(out);
-        }
-        if let Some(last) = out.results.last_mut() {
-            last.cursor = Some(id);
-        }
-        finish(out);
-
-        while let Some(command) = rx.recv().await {
-            match command {
-                Command::Fetch(max, reply) => {
-                    let mut set = StatementResult { rows: vec![std::mem::take(&mut next)], ..Default::default() };
-                    let mut page = ResultPage::default();
-                    match reader.rows(&mut stream, &mut set, max, true).await {
-                        Step::More(row) => {
-                            next = row;
-                            page.more = true;
-                        }
-                        Step::Done(_) => {
-                            let mut rest = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
-                            reader.script(&mut stream, &mut rest, false).await;
-                            page.rest = rest.results;
-                            page.error = rest.error;
-                        }
-                        Step::End => {}
-                        Step::Failed(e) => page.error = Some(e),
-                    }
-                    page.rows = set.rows;
-                    let more = page.more;
-                    let _ = reply.send(page);
-                    if !more {
-                        break;
-                    }
-                }
-                Command::Drain(reply) => {
-                    let mut rest = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
-                    reader.finish(&mut stream, None, &mut rest).await;
-                    let _ = reply.send(rest.error);
-                    break;
-                }
-            }
-        }
-        // Done with it: the stream and the connection's lock go with the task.
-        cursors.release(Some(id));
+        let stream: Rows<'_, DB> = sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard);
+        let mut src = SqlxSource::<DB> { stream, cell, affected, pending: None, described: false };
+        drive(&mut src, &cursors, id, start, first_tx).await;
     });
+    first(first_rx, start).await
+}
 
-    first_rx.await.unwrap_or_else(|_| ScriptResult {
+impl Cursors {
+    /// A new result id.
+    pub(crate) fn next(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::SeqCst) + 1
+    }
+}
+
+/// The first reply of a script's task.
+pub(crate) async fn first(rx: oneshot::Receiver<ScriptResult>, start: Instant) -> ScriptResult {
+    rx.await.unwrap_or_else(|_| ScriptResult {
         results: vec![],
         error: Some("The query stopped unexpectedly".to_owned()),
         elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
     })
+}
+
+/// Reads a script from `src` (inside the task that owns the console connection): sends what
+/// comes before a pause (or everything) on `first_tx`, then serves `Cursors::fetch` while paused.
+pub(crate) async fn drive<S: Source>(
+    src: &mut S,
+    cursors: &Cursors,
+    id: u64,
+    start: Instant,
+    first_tx: oneshot::Sender<ScriptResult>,
+) {
+    let mut out = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
+    let paused = script(src, &mut out, true).await;
+    let finish_with = |mut out: ScriptResult| {
+        out.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let _ = first_tx.send(out);
+    };
+    let Some(mut next) = paused else { return finish_with(out) };
+
+    let (tx, mut rx) = mpsc::channel(1);
+    let keep = {
+        let mut slot = cursors.lock();
+        let keep = slot.waiting == 0;
+        if keep {
+            slot.open = Some(Open { id, tx });
+        }
+        keep
+    };
+    if !keep {
+        // Another query waits for the connection: cap this result as before.
+        let mut rest = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
+        finish(src, out.results.last_mut(), &mut rest).await;
+        out.results.append(&mut rest.results);
+        out.error = rest.error;
+        return finish_with(out);
+    }
+    if let Some(last) = out.results.last_mut() {
+        last.cursor = Some(id);
+    }
+    finish_with(out);
+
+    while let Some(command) = rx.recv().await {
+        match command {
+            Command::Fetch(max, reply) => {
+                let mut set = StatementResult { rows: vec![std::mem::take(&mut next)], ..Default::default() };
+                let mut page = ResultPage::default();
+                match rows(src, &mut set, max, true).await {
+                    Step::More(row) => {
+                        next = row;
+                        page.more = true;
+                    }
+                    Step::Done(_) => {
+                        let mut rest = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
+                        script(src, &mut rest, false).await;
+                        page.rest = rest.results;
+                        page.error = rest.error;
+                    }
+                    Step::End => {}
+                    Step::Failed(e) => page.error = Some(e),
+                }
+                page.rows = set.rows;
+                let more = page.more;
+                let _ = reply.send(page);
+                if !more {
+                    break;
+                }
+            }
+            Command::Drain(reply) => {
+                let mut rest = ScriptResult { results: vec![], error: None, elapsed_ms: 0.0 };
+                finish(src, None, &mut rest).await;
+                let _ = reply.send(rest.error);
+                break;
+            }
+        }
+    }
+    // Done with it: the source (and the connection's lock) go with the task.
+    cursors.release(Some(id));
 }
 
 #[cfg(test)]

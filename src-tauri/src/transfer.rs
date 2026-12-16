@@ -104,6 +104,18 @@ fn sqlite_out(row: &SqliteRow, i: usize) -> Out {
     )
 }
 
+/// A value read from a remote sqlite3 shell, as `sqlite_out` makes it.
+fn cli_out(v: super::sqlite_cli::CliValue) -> Out {
+    use super::sqlite_cli::CliValue;
+    match v {
+        CliValue::Null => Out::Null,
+        CliValue::Int(n) => Out::Raw(n.to_string()),
+        CliValue::Real(r) => float_out(r),
+        CliValue::Text(s) => Out::Text(s),
+        CliValue::Blob(b) => Out::Bytes(b),
+    }
+}
+
 fn mysql_out(row: &MySqlRow, i: usize) -> Out {
     export_cascade!(row, i;
         i64 => |v| Out::Raw(v.to_string()),
@@ -320,7 +332,7 @@ async fn create(path: &str) -> Result<BufWriter<File>> {
 impl Session {
     fn dialect(&self) -> Dialect {
         match self.backend {
-            Backend::Sqlite { .. } => Dialect::Sqlite,
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => Dialect::Sqlite,
             Backend::MySql { .. } => Dialect::MySql,
             Backend::Postgres { .. } => Dialect::Postgres,
         }
@@ -356,6 +368,19 @@ impl Session {
             Backend::Sqlite { pool, .. } => stream!(pool, sqlite_out),
             Backend::MySql { pool, .. } => stream!(pool, mysql_out),
             Backend::Postgres { pool, .. } => stream!(pool, pg_out),
+            Backend::SqliteSsh(remote) => {
+                let mut rows = remote.stream(&sql).await?;
+                let (mut n, mut began) = (0u64, false);
+                while let Some(values) = rows.next().await? {
+                    if !began {
+                        w.write_all(f.begin(rows.names().to_vec()).as_bytes()).await?;
+                        began = true;
+                    }
+                    w.write_all(f.row(values.into_iter().map(cli_out).collect()).as_bytes()).await?;
+                    n += 1;
+                }
+                (n, began)
+            }
         };
         if !began {
             w.write_all(f.begin(fallback_columns).as_bytes()).await?;
@@ -586,6 +611,7 @@ impl Session {
             Backend::Sqlite { pool, .. } => run!(pool, sqlite_cell),
             Backend::MySql { pool, .. } => run!(pool, mysql_cell),
             Backend::Postgres { pool, .. } => run!(pool, pg_cell),
+            Backend::SqliteSsh(remote) => remote.query_text(&sql, &[]).await?,
         })
     }
 
@@ -679,6 +705,21 @@ impl Session {
             Backend::Sqlite { pool, .. } => apply!(pool),
             Backend::MySql { pool, .. } => apply!(pool),
             Backend::Postgres { pool, .. } => apply!(pool),
+            Backend::SqliteSsh(remote) => {
+                // No bind parameters in the shell: the values go in as quoted literals.
+                let mut sqls = Vec::with_capacity(batches.len());
+                for (_, sql, binds) in &batches {
+                    sqls.push(super::sqlite_cli::inline_binds(sql, binds).map_err(Error::msg)?);
+                }
+                remote.transaction(&sqls, |_, _| Ok(())).await.map_err(|(i, e)| match i {
+                    Some(i) => {
+                        let (line, _, binds) = &batches[i];
+                        let count = binds.len() / targets.len();
+                        Error::msg(format!("Lines {line}–{}: {e}. Nothing was imported.", line + count - 1))
+                    }
+                    None => Error::msg(format!("{e}. Nothing was imported.")),
+                })?
+            }
         })
     }
 }

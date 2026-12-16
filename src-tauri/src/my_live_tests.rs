@@ -41,6 +41,7 @@ pub(super) fn config(var: &str, kind: DbKind) -> Option<ConnectionConfig> {
         ssl_cert: None,
         ssl_key: None,
         folder: None,
+        sqlite_ssh: None,
     })
 }
 

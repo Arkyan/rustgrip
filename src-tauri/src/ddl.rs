@@ -572,7 +572,7 @@ impl Session {
     /// Creation SQL of a table or view, for the DDL view.
     pub async fn table_ddl(&self, ns: &str, table: &str) -> Result<String> {
         let statements = match &self.backend {
-            Backend::Sqlite { .. } => self.sqlite_ddl(ns, table).await?,
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => self.sqlite_ddl(ns, table).await?,
             Backend::MySql { .. } => self.mysql_ddl(ns, table).await?,
             Backend::Postgres { .. } => return Ok(self.pg_relation(ns, table).await?.ddl()),
         };
@@ -584,14 +584,24 @@ impl Session {
 
     /// The stored `sql` of a SQLite table or view, then its indexes and triggers.
     pub(super) async fn sqlite_ddl(&self, ns: &str, table: &str) -> Result<Vec<String>> {
-        let Backend::Sqlite { pool, .. } = &self.backend else { return Ok(vec![]) };
         // Schema names can't be bound, so quote them as identifiers; the table name is bound.
         let sql = format!(
             "SELECT sql FROM {}.sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL \
              ORDER BY CASE type WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 ELSE 0 END, rowid",
             quote_ansi(ns)
         );
-        Ok(sqlx::query_scalar(AssertSqlSafe(sql)).bind(table).fetch_all(pool).await?)
+        match &self.backend {
+            Backend::Sqlite { pool, .. } => {
+                Ok(sqlx::query_scalar(AssertSqlSafe(sql)).bind(table).fetch_all(pool).await?)
+            }
+            Backend::SqliteSsh(remote) => Ok(remote
+                .query_text(&sql, &[table])
+                .await?
+                .into_iter()
+                .filter_map(|r| r.into_iter().next().flatten())
+                .collect()),
+            _ => Ok(vec![]),
+        }
     }
 
     /// `SHOW CREATE TABLE` / `SHOW CREATE VIEW`.
