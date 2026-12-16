@@ -153,11 +153,14 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   materialized views in dependency order, triggers (after the data, so restoring doesn't fire them), comments,
   owners and grants (table, column, sequence, function, type and schema privileges, revoked defaults such as
   PUBLIC's EXECUTE included), then row-level security (`ENABLE` / `FORCE ROW LEVEL SECURITY` and the policies, after
-  the data). Each statement naming a role only runs where that role exists (an owner also needs the restoring user
+  the data), the schema's default privileges (`ALTER DEFAULT PRIVILEGES ... IN SCHEMA`) and, on Postgres 15+, the
+  publications whose tables are all in the schema (created, or set to the dumped tables, row filters, column lists
+  and options when one of that name exists; a user without the right to gets a warning). Each statement naming a role only runs where that role exists (an owner also needs the restoring user
   to be a member of it), so the dump restores on a server without those roles and skips what it can't give; a
   policy keeps the roles that exist and is skipped when none do. The dump first drops what it recreates, so it can
-  be restored again over itself. Not included: default privileges (`ALTER DEFAULT PRIVILEGES`), who granted a
-  privilege (the owner does, on restore), rules, aggregates, operators, foreign tables. CSV import with preview, delimiter / header
+  be restored again over itself. Not included: database-wide default privileges, publications `FOR ALL TABLES` or
+  naming other schemas, who granted a privilege (the owner does, on restore), rules, aggregates, operators, foreign
+  tables. CSV import with preview, delimiter / header
   detection and column mapping, in one transaction; open a `.sql` file in a new console.
 - **Visual query builder** (schema menu, the icon on a schema in the tree, or the command palette): pick tables
   (click or drag them onto the canvas), they're joined through their foreign keys; drag a column onto another to join
@@ -247,8 +250,9 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
   Merging it publishes the GitHub release and builds the signed Windows / macOS (universal) / Linux installers.
 - **Auto-update**: the app checks `latest.json` on the latest GitHub release at startup and every 6 hours, verifies the
   minisign signature against the public key in `tauri.conf.json`, then offers *Install & restart*
-  (also `Ctrl+K` → *Check for updates*). Needs the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; downloads only work once the repository is public.
+  (also `Ctrl+K` → *Check for updates*). The installers are signed with `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, secrets of the `release` environment: only `master` can use it, and each
+  release build waits for a maintainer's approval.
 - **Dependabot** keeps Cargo, npm and the GitHub Actions up to date (weekly, grouped).
 
 Supply-chain hygiene: every action is pinned to a commit SHA, workflows run with read-only tokens
@@ -322,6 +326,10 @@ src/
 - [x] Pagination of large results (server-side cursor) instead of the 10k cap
 - [x] SQLite over SSH (the server's `sqlite3`, no copy)
 - [ ] Redis, MongoDB, ClickHouse
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Security
 

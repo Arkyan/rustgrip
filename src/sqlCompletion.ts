@@ -256,7 +256,7 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
     }
   }
   if (ctx.joinTarget) items.push(...joinConditions(ctx, lookup, missing));
-  if (ctx.clause !== "values") {
+  if (ctx.clause !== "values" && !ctx.outputOnly) {
     const refs = ctx.scope.length ? ctx.scope : ctx.outer;
     if (refs.length) {
       const perRef = refs.map((r) => ({ ref: r, cols: refColumns(r, lookup, missing) ?? [] }));
@@ -265,6 +265,8 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
       for (const { ref, cols } of perRef) {
         for (const c of cols) {
           const qualify = !ctx.quote && refs.length > 1 && (count.get(c.name.toLowerCase()) ?? 0) > 1 && ref.label;
+          // Already offered as a select-list alias of the same name.
+          if (!qualify && ctx.aliases.some((a) => eq(a, c.name))) continue;
           items.push({
             label: qualify ? `${ref.label}.${c.name}` : c.name,
             kind: "column",
@@ -290,7 +292,8 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
     }
   }
   if (ctx.clause === "insertColumns" || ctx.quote) return { items, missing };
-  functionItems();
+  // A set operation's ORDER BY takes output column names, not expressions.
+  if (!ctx.outputOnly) functionItems();
   keywordItems();
   return { items, missing };
 }

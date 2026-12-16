@@ -135,6 +135,8 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
       database: d.database ?? "",
       dockerContainer: d.name,
       ssh: null,
+      // Picked while SQLite was selected: the file is no longer part of the connection.
+      filePath: null,
     });
     setPassword(d.password ?? "");
     setDocker(null);
@@ -186,12 +188,11 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
                 {KIND_LABEL[k]}
               </button>
             ))}
-            {cfg.kind !== "sqlite" && (
-              <button className="kind kind-docker" onClick={detectDocker} disabled={dockerLoading} title={t("Detect database containers")}>
-                {dockerLoading ? <LoaderCircle size={22} className="spin" /> : <DockerIcon size={22} />}
-                Docker
-              </button>
-            )}
+            {/* Always there, whatever kind is picked: a detected container sets its own kind. */}
+            <button className="kind kind-docker" onClick={detectDocker} disabled={dockerLoading} title={t("Detect database containers")}>
+              {dockerLoading ? <LoaderCircle size={22} className="spin" /> : <DockerIcon size={22} />}
+              Docker
+            </button>
           </div>
 
           {docker && (

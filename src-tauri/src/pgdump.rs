@@ -26,8 +26,13 @@ pub(super) const HEADER: &str = "\
 -- owner also needs the restoring user to be a member of it), so the dump restores on a server
 -- without them and skips what it can't give. A policy keeps the roles that exist, and is skipped
 -- when none do (it would apply to nobody). Grants are made by the owner, whoever granted them.
--- Not included: default privileges (ALTER DEFAULT PRIVILEGES), rules, aggregates, operators,
--- base types written in C, foreign tables, publications, statistics objects, storage parameters.
+-- Default privileges set for the schema (ALTER DEFAULT PRIVILEGES ... IN SCHEMA) are added to the
+-- ones already there. Publications whose tables are all in the schema (Postgres 15+) are created,
+-- or set to the dumped tables and options if one of that name exists; a restoring user without
+-- the right to (CREATE on the database, superuser for TABLES IN SCHEMA) gets a warning instead.
+-- Not included: database-wide default privileges, publications FOR ALL TABLES or naming other
+-- schemas, rules, aggregates, operators, base types written in C, foreign tables, statistics
+-- objects, storage parameters.
 -- Dropped first: the schema's views, tables, sequences, functions and types that the dump creates
 -- (extensions are kept). An object outside the dump that depends on them makes the restore fail.
 ";
@@ -228,6 +233,44 @@ const PG_POLICIES: &str = "SELECT p.polrelid::text, p.polname::text, \
        pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid) \
      FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
      WHERE n.nspname = $1 ORDER BY c.relname, p.polname";
+
+// Default privileges given in the schema, as the grants above (`all`: every privilege of the
+// object type). The schema-scoped ones can only add privileges to the global defaults.
+const PG_DEFAULT_PRIVILEGES: &str = "WITH ns AS (SELECT oid FROM pg_namespace WHERE nspname = $1) \
+     SELECT pg_get_userbyid(d.defaclrole)::text, d.defaclobjtype::text, \
+       CASE WHEN x.grantee = 0 THEN NULL ELSE pg_get_userbyid(x.grantee)::text END, \
+       CASE WHEN x.is_grantable THEN 'YES' ELSE 'NO' END, \
+       string_agg(x.privilege_type, ',' ORDER BY x.privilege_type), \
+       CASE WHEN count(*) = (SELECT count(*) FROM aclexplode(acldefault( \
+         CASE d.defaclobjtype WHEN 'S' THEN 's'::\"char\" ELSE d.defaclobjtype END, 10::oid)) a \
+         WHERE a.grantee = 10) THEN 'YES' ELSE 'NO' END \
+     FROM pg_default_acl d JOIN ns ON ns.oid = d.defaclnamespace \
+       CROSS JOIN LATERAL unnest(d.defaclacl) WITH ORDINALITY u(item, n) \
+       CROSS JOIN LATERAL aclexplode(ARRAY[u.item]) x \
+     GROUP BY d.oid, d.defaclrole, d.defaclobjtype, u.n, x.grantee, x.is_grantable \
+     ORDER BY 1, 2, d.oid, u.n, x.is_grantable";
+
+// Publications (Postgres 15+) whose members are all in the schema: not FOR ALL TABLES, and no
+// table or TABLES IN SCHEMA of another schema. Tables as a JSON array of [name, row filter,
+// column list or null]; then whether the whole schema is published.
+const PG_PUBLICATIONS: &str = "SELECT p.pubname::text, pg_get_userbyid(p.pubowner)::text, \
+       concat_ws(', ', CASE WHEN p.pubinsert THEN 'insert' END, CASE WHEN p.pubupdate THEN 'update' END, \
+         CASE WHEN p.pubdelete THEN 'delete' END, CASE WHEN p.pubtruncate THEN 'truncate' END), \
+       CASE WHEN p.pubviaroot THEN 'YES' ELSE 'NO' END, \
+       (SELECT json_agg(json_build_array(c.relname, pg_get_expr(pr.prqual, pr.prrelid), \
+           (SELECT json_agg(a.attname ORDER BY k.i) FROM unnest(pr.prattrs::int2[]) WITH ORDINALITY k(n, i) \
+             JOIN pg_attribute a ON a.attrelid = pr.prrelid AND a.attnum = k.n)) ORDER BY c.relname) \
+         FROM pg_publication_rel pr JOIN pg_class c ON c.oid = pr.prrelid WHERE pr.prpubid = p.oid)::text, \
+       CASE WHEN EXISTS (SELECT 1 FROM pg_publication_namespace pn WHERE pn.pnpubid = p.oid) THEN 'YES' ELSE 'NO' END \
+     FROM pg_publication p \
+     WHERE NOT p.puballtables \
+       AND (EXISTS (SELECT 1 FROM pg_publication_rel pr WHERE pr.prpubid = p.oid) \
+         OR EXISTS (SELECT 1 FROM pg_publication_namespace pn WHERE pn.pnpubid = p.oid)) \
+       AND NOT EXISTS (SELECT 1 FROM pg_publication_rel pr JOIN pg_class c ON c.oid = pr.prrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace WHERE pr.prpubid = p.oid AND n.nspname <> $1) \
+       AND NOT EXISTS (SELECT 1 FROM pg_publication_namespace pn JOIN pg_namespace n ON n.oid = pn.pnnspid \
+         WHERE pn.pnpubid = p.oid AND n.nspname <> $1) \
+     ORDER BY 1";
 
 /// The privileges a GRANT may name: what `aclexplode` gives back is checked against this list.
 const PRIVILEGES: [&str; 13] = [
@@ -466,12 +509,20 @@ pub struct PgPolicy {
 /// OWNER TO needs), so a dump restores on a server without the dumped roles. The role and the
 /// statement go into the DO block as string literals: no name can end it early.
 fn if_role(role: &str, member: bool, sql: &str) -> String {
-    let member = if member { " AND pg_catalog.pg_has_role(oid, 'MEMBER')" } else { "" };
-    let body = format!(
-        "BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = {}{member}) THEN EXECUTE {}; END IF; END",
-        lit(role),
-        lit(sql)
-    );
+    if_roles(&[(role, member)], sql)
+}
+
+/// `if_role` for several roles: `sql` runs when all of them pass.
+fn if_roles(roles: &[(&str, bool)], sql: &str) -> String {
+    let checks = roles
+        .iter()
+        .map(|(role, member)| {
+            let member = if *member { " AND pg_catalog.pg_has_role(oid, 'MEMBER')" } else { "" };
+            format!("EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = {}{member})", lit(role))
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let body = format!("BEGIN IF {checks} THEN EXECUTE {}; END IF; END", lit(sql));
     format!("DO {}", lit(&body))
 }
 
@@ -479,6 +530,15 @@ impl PgGrant {
     /// `GRANT ... ON {on} TO ...`, behind a role check unless it's for PUBLIC; None when no
     /// privilege is left (an unknown name from the server isn't written).
     fn sql(&self, on: &str) -> Option<String> {
+        let grant = self.clause(on)?;
+        Some(match &self.grantee {
+            None => grant,
+            Some(r) => if_role(r, false, &grant),
+        })
+    }
+
+    /// `GRANT ... ON {on} TO ...`, without the role check.
+    fn clause(&self, on: &str) -> Option<String> {
         let privileges: Vec<&str> = if self.privileges.is_empty() {
             vec!["ALL"]
         } else {
@@ -492,10 +552,8 @@ impl PgGrant {
             None => privileges.join(", "),
         };
         let option = if self.grantable { " WITH GRANT OPTION" } else { "" };
-        Some(match &self.grantee {
-            None => format!("GRANT {list} ON {on} TO PUBLIC{option}"),
-            Some(r) => if_role(r, false, &format!("GRANT {list} ON {on} TO {}{option}", quote_ansi(r))),
-        })
+        let to = self.grantee.as_deref().map_or("PUBLIC".to_owned(), quote_ansi);
+        Some(format!("GRANT {list} ON {on} TO {to}{option}"))
     }
 }
 
@@ -566,6 +624,104 @@ impl PgPolicy {
     }
 }
 
+/// A default privilege given in the schema: what `role` creates there later gets `grant`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgDefaultPrivilege {
+    pub role: String,
+    /// `defaclobjtype`: r (tables), S (sequences), f (functions), T (types).
+    pub object_type: String,
+    pub grant: PgGrant,
+}
+
+impl PgDefaultPrivilege {
+    /// ALTER DEFAULT PRIVILEGES FOR ROLE ... IN SCHEMA ... GRANT, where the role exists and the
+    /// restoring user is a member of it (ALTER DEFAULT PRIVILEGES FOR ROLE needs it), and the
+    /// grantee exists.
+    fn sql(&self, schema: &str) -> Option<String> {
+        let objects = match self.object_type.as_str() {
+            "r" => "TABLES",
+            "S" => "SEQUENCES",
+            "f" => "FUNCTIONS",
+            "T" => "TYPES",
+            _ => return None,
+        };
+        let grant = self.grant.clause(objects)?;
+        let sql = format!(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA {} {grant}",
+            quote_ansi(&self.role),
+            quote_ansi(schema)
+        );
+        let mut roles = vec![(self.role.as_str(), true)];
+        if let Some(g) = &self.grant.grantee {
+            roles.push((g, false));
+        }
+        Some(if_roles(&roles, &sql))
+    }
+}
+
+/// A publication of tables of the schema.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PgPublication {
+    pub name: String,
+    pub owner: String,
+    /// `publish` option, e.g. `insert, update`.
+    pub publish: String,
+    pub via_root: bool,
+    /// (table, row filter, column list).
+    pub tables: Vec<(String, Option<String>, Option<Vec<String>>)>,
+    /// FOR TABLES IN SCHEMA (the dumped one).
+    pub whole_schema: bool,
+}
+
+impl PgPublication {
+    /// Created where missing, else set to the dumped members and options; the owner given back
+    /// where it exists and the restoring user is a member of it. A user without the right to
+    /// gets a warning: the rest of the restore goes on.
+    fn sql(&self, schema: &str) -> String {
+        let name = quote_ansi(&self.name);
+        let mut members: Vec<String> = Vec::new();
+        if self.whole_schema {
+            members.push(format!("TABLES IN SCHEMA {}", quote_ansi(schema)));
+        }
+        for (table, filter, columns) in &self.tables {
+            let mut m = format!("TABLE ONLY {}", qualify(schema, table));
+            if let Some(cols) = columns {
+                m += &format!(" ({})", cols.iter().map(|c| quote_ansi(c)).collect::<Vec<_>>().join(", "));
+            }
+            if let Some(f) = filter {
+                m += &format!(" WHERE ({f})");
+            }
+            members.push(m);
+        }
+        let members = members.join(", ");
+        let options = format!("publish = {}, publish_via_partition_root = {}", lit(&self.publish), self.via_root);
+        let owner = format!("ALTER PUBLICATION {name} OWNER TO {}", quote_ansi(&self.owner));
+        let body = format!(
+            "BEGIN \
+               BEGIN \
+                 IF EXISTS (SELECT 1 FROM pg_catalog.pg_publication WHERE pubname = {n}) THEN \
+                   EXECUTE {set}; EXECUTE {opts}; \
+                 ELSE EXECUTE {create}; END IF; \
+               EXCEPTION WHEN insufficient_privilege OR feature_not_supported THEN \
+                 RAISE WARNING 'Publication % not restored: %', {n}, SQLERRM; RETURN; \
+               END; \
+               IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = {o} AND pg_catalog.pg_has_role(oid, 'MEMBER')) THEN \
+                 BEGIN EXECUTE {owner}; \
+                 EXCEPTION WHEN insufficient_privilege THEN RAISE WARNING 'Publication % keeps its owner: %', {n}, SQLERRM; \
+                 END; \
+               END IF; \
+             END",
+            n = lit(&self.name),
+            o = lit(&self.owner),
+            set = lit(&format!("ALTER PUBLICATION {name} SET {members}")),
+            opts = lit(&format!("ALTER PUBLICATION {name} SET ({options})")),
+            create = lit(&format!("CREATE PUBLICATION {name} FOR {members} WITH ({options})")),
+            owner = lit(&owner),
+        );
+        format!("DO {}", lit(&body))
+    }
+}
+
 /// Something the dump creates and orders by dependencies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Obj {
@@ -590,6 +746,9 @@ pub struct PgSchemaRows {
     pub access: Rows,
     pub grants: Rows,
     pub policies: Rows,
+    pub default_privileges: Rows,
+    /// Empty before Postgres 15.
+    pub publications: Rows,
 }
 
 /// What a dump of one Postgres schema creates.
@@ -610,6 +769,8 @@ pub struct PgSchema {
     pub access: Vec<PgAccess>,
     /// (table oid, policy).
     pub policies: Vec<(String, PgPolicy)>,
+    pub default_privileges: Vec<PgDefaultPrivilege>,
+    pub publications: Vec<PgPublication>,
 }
 
 /// The order to create things in, and so to drop them in reverse.
@@ -750,9 +911,52 @@ impl PgSchema {
                 ))
             })
             .collect();
+        let default_privileges = rows
+            .default_privileges
+            .iter()
+            .filter_map(|r| {
+                Some(PgDefaultPrivilege {
+                    role: cell(r, 0)?,
+                    object_type: cell(r, 1)?,
+                    grant: PgGrant {
+                        column: None,
+                        grantee: cell(r, 2),
+                        grantable: yes(r, 3),
+                        privileges: if yes(r, 5) {
+                            vec![]
+                        } else {
+                            cell(r, 4)
+                                .unwrap_or_default()
+                                .split(',')
+                                .filter(|p| !p.is_empty())
+                                .map(str::to_owned)
+                                .collect()
+                        },
+                    },
+                })
+            })
+            .collect();
+        let publications = rows
+            .publications
+            .iter()
+            .filter_map(|r| {
+                type Member = (String, Option<String>, Option<Vec<String>>);
+                let tables: Vec<Member> = cell(r, 4).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                Some(PgPublication {
+                    name: cell(r, 0)?,
+                    owner: cell(r, 1)?,
+                    publish: cell(r, 2).unwrap_or_default(),
+                    via_root: yes(r, 3),
+                    tables,
+                    whole_schema: yes(r, 5),
+                })
+            })
+            .collect();
         PgSchema {
             access,
             policies,
+            default_privileges,
+            publications,
             name: name.to_owned(),
             extensions: rows.extensions.iter().filter_map(|r| pair(r, 0)).collect(),
             types,
@@ -1026,6 +1230,8 @@ impl PgSchema {
             ("Comments", self.comments()),
             ("Owners and privileges", self.privileges()),
             ("Row-level security", self.row_security()),
+            ("Default privileges", self.default_privileges.iter().filter_map(|d| d.sql(&self.name)).collect()),
+            ("Publications", self.publications.iter().map(|p| p.sql(&self.name)).collect()),
         ];
         (before, plan.tables, after)
     }
@@ -1083,6 +1289,13 @@ impl Session {
             let (Some(oid), Some(name)) = (cell(&r, 0), cell(&r, 1)) else { continue };
             relations.push((oid, self.pg_relation(ns, &name).await?));
         }
+        let version: u32 = self
+            .meta_strings("SELECT current_setting('server_version_num')", &[])
+            .await?
+            .first()
+            .and_then(|r| cell(r, 0))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
         let rows = PgSchemaRows {
             extensions: self.meta_strings(PG_EXTENSIONS, &b).await?,
             types: self.meta_strings(PG_TYPES, &b).await?,
@@ -1096,6 +1309,8 @@ impl Session {
             access: self.meta_strings(PG_ACCESS, &b).await?,
             grants: self.meta_strings(PG_GRANTS, &b).await?,
             policies: self.meta_strings(PG_POLICIES, &b).await?,
+            default_privileges: self.meta_strings(PG_DEFAULT_PRIVILEGES, &b).await?,
+            publications: if version >= 150000 { self.meta_strings(PG_PUBLICATIONS, &b).await? } else { Vec::new() },
         };
         Ok(PgSchema::new(ns, relations, rows))
     }
@@ -1466,7 +1681,13 @@ mod tests {
             ]
         );
         let titles: Vec<&str> = after.iter().map(|(t, _)| *t).collect();
-        assert!(titles.ends_with(&["Comments", "Owners and privileges", "Row-level security"]));
+        assert!(titles.ends_with(&[
+            "Comments",
+            "Owners and privileges",
+            "Row-level security",
+            "Default privileges",
+            "Publications"
+        ]));
     }
 
     #[test]
@@ -1489,6 +1710,47 @@ mod tests {
             grantable: true,
         };
         assert_eq!(g.sql("TABLE t").unwrap(), "GRANT SELECT (\"c\"\"ol\") ON TABLE t TO PUBLIC WITH GRANT OPTION");
+    }
+
+    #[test]
+    fn default_privileges_and_publications() {
+        let d = PgDefaultPrivilege {
+            role: "app'".into(),
+            object_type: "r".into(),
+            grant: PgGrant { grantee: Some("r\"o".into()), privileges: vec!["SELECT".into()], ..Default::default() },
+        };
+        assert_eq!(
+            d.sql("s").unwrap(),
+            "DO 'BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = ''app'''''' \
+             AND pg_catalog.pg_has_role(oid, ''MEMBER'')) AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles \
+             WHERE rolname = ''r\"o'') THEN EXECUTE ''ALTER DEFAULT PRIVILEGES FOR ROLE \"app''''\" IN SCHEMA \"s\" \
+             GRANT SELECT ON TABLES TO \"r\"\"o\"''; END IF; END'"
+        );
+        // An object type ALTER DEFAULT PRIVILEGES ... IN SCHEMA can't take, or no privilege left.
+        assert_eq!(PgDefaultPrivilege { object_type: "n".into(), ..d.clone() }.sql("s"), None);
+        let unknown = PgGrant { privileges: vec!["DROP EVERYTHING".into()], ..Default::default() };
+        assert_eq!(PgDefaultPrivilege { grant: unknown, ..d }.sql("s"), None);
+
+        let p = PgPublication {
+            name: "p'; DROP".into(),
+            owner: "o".into(),
+            publish: "insert".into(),
+            via_root: false,
+            tables: vec![
+                ("t".into(), Some("v > 0".into()), Some(vec!["id".into(), "v\"".into()])),
+                ("u".into(), None, None),
+            ],
+            whole_schema: true,
+        };
+        let sql = p.sql("s");
+        // The statement is one literal: unquoting it gives back the members as written.
+        assert!(sql.starts_with("DO '") && sql.ends_with('\''));
+        let body = sql[4..sql.len() - 1].replace("''", "'");
+        assert!(body.contains("pubname = 'p''; DROP'"), "{body}");
+        let create = "CREATE PUBLICATION \"p'; DROP\" FOR TABLES IN SCHEMA \"s\", TABLE ONLY \"s\".\"t\" (\"id\", \"v\"\"\") \
+                      WHERE (v > 0), TABLE ONLY \"s\".\"u\" WITH (publish = 'insert', publish_via_partition_root = false)";
+        assert!(body.contains(&lit(create)), "{body}");
+        assert!(body.contains("EXCEPTION WHEN insufficient_privilege OR feature_not_supported"), "{body}");
     }
 
     #[test]

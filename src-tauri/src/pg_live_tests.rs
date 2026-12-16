@@ -681,3 +681,101 @@ async fn postgres_dump_of_a_hostile_role_name_restores_safely() {
     s.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+const PUB_SNAPSHOT: [&str; 2] = [
+    "SELECT p.pubname::text, pg_get_userbyid(p.pubowner)::text, \
+       concat_ws(',', p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate, p.pubviaroot), \
+       (SELECT string_agg(c.relname || ':' || coalesce(pg_get_expr(pr.prqual, pr.prrelid), '') || ':' \
+          || coalesce(pr.prattrs::text, ''), ' ' ORDER BY c.relname) \
+          FROM pg_publication_rel pr JOIN pg_class c ON c.oid = pr.prrelid WHERE pr.prpubid = p.oid), \
+       (SELECT string_agg(n.nspname::text, ' ') FROM pg_publication_namespace pn \
+          JOIN pg_namespace n ON n.oid = pn.pnnspid WHERE pn.pnpubid = p.oid) \
+     FROM pg_publication p WHERE p.pubname LIKE 'rustgrip_pub%' ORDER BY 1",
+    "SELECT pg_get_userbyid(d.defaclrole)::text, d.defaclobjtype::text, d.defaclacl::text \
+     FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace \
+     WHERE n.nspname = 'rustgrip_pub' ORDER BY 1, 2",
+];
+
+async fn pub_snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
+    let mut out = Vec::new();
+    for q in PUB_SNAPSHOT {
+        out.push(rows(s, q).await);
+    }
+    out
+}
+
+#[tokio::test]
+async fn postgres_dump_keeps_default_privileges_and_publications() {
+    let Some(s) = open().await else { return };
+    let version = rows(&s, "SELECT current_setting('server_version_num')::int").await[0][0].clone();
+    if version.as_i64().unwrap_or(0) < 150000 {
+        return;
+    }
+    let cleanup = "DROP SCHEMA IF EXISTS rustgrip_pub CASCADE;
+        DROP PUBLICATION IF EXISTS rustgrip_pub_some, rustgrip_pub_schema, rustgrip_pub_other;
+        DROP TABLE IF EXISTS public.rustgrip_pub_elsewhere;
+        DROP ROLE IF EXISTS rustgrip_dp_app, rustgrip_dp_reader, rustgrip_dp_nopriv";
+    run(&s, cleanup).await;
+    run(
+        &s,
+        "CREATE ROLE rustgrip_dp_app; CREATE ROLE rustgrip_dp_reader; CREATE ROLE rustgrip_dp_nopriv;
+         CREATE SCHEMA rustgrip_pub;
+         CREATE TABLE rustgrip_pub.a (id int PRIMARY KEY, v int, note text);
+         CREATE TABLE rustgrip_pub.b (id int PRIMARY KEY);
+         CREATE TABLE public.rustgrip_pub_elsewhere (id int PRIMARY KEY);
+         ALTER DEFAULT PRIVILEGES FOR ROLE rustgrip_dp_app IN SCHEMA rustgrip_pub GRANT SELECT ON TABLES TO rustgrip_dp_reader;
+         ALTER DEFAULT PRIVILEGES FOR ROLE rustgrip_dp_app IN SCHEMA rustgrip_pub GRANT USAGE ON SEQUENCES TO PUBLIC;
+         ALTER DEFAULT PRIVILEGES FOR ROLE rustgrip_dp_app IN SCHEMA rustgrip_pub GRANT EXECUTE ON FUNCTIONS TO rustgrip_dp_reader;
+         ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA rustgrip_pub GRANT ALL ON TABLES TO rustgrip_dp_reader WITH GRANT OPTION;
+         ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA rustgrip_pub GRANT USAGE ON TYPES TO rustgrip_dp_reader;
+         CREATE PUBLICATION rustgrip_pub_some FOR TABLE rustgrip_pub.a (id, v) WHERE (v > 0), rustgrip_pub.b
+           WITH (publish = 'insert, update');
+         CREATE PUBLICATION rustgrip_pub_schema FOR TABLES IN SCHEMA rustgrip_pub WITH (publish_via_partition_root = true);
+         CREATE PUBLICATION rustgrip_pub_other FOR TABLE rustgrip_pub.a, public.rustgrip_pub_elsewhere;",
+    )
+    .await;
+    let before = pub_snapshot(&s).await;
+    assert_eq!(before[0].len(), 3, "{:?}", before[0]);
+    assert_eq!(before[1].len(), 5, "{:?}", before[1]);
+
+    let dir = std::env::temp_dir().join(format!("rustgrip-pgpub-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dump = dir.join("dump.sql");
+    s.dump_schema("rustgrip_pub", &dump.to_string_lossy(), true).await.unwrap();
+    let text = std::fs::read_to_string(&dump).unwrap();
+    println!("---- dump\n{text}");
+    assert!(text.contains("rustgrip_pub_some") && text.contains("rustgrip_pub_schema"));
+    assert!(!text.contains("rustgrip_pub_other"), "a publication naming another schema's table is left out");
+
+    // Created again where missing (round 0), set again where it exists (round 1).
+    let other = |snap: &Vec<Vec<Vec<Value>>>| snap[0].iter().find(|r| r[0] == "rustgrip_pub_other").cloned();
+    let without_other = |mut snap: Vec<Vec<Vec<Value>>>| {
+        snap[0].retain(|r| r[0] != "rustgrip_pub_other");
+        snap
+    };
+    run(&s, "DROP SCHEMA rustgrip_pub CASCADE; DROP PUBLICATION rustgrip_pub_some, rustgrip_pub_schema").await;
+    for round in 0..2 {
+        run(&s, &text).await;
+        let after = pub_snapshot(&s).await;
+        assert_eq!(without_other(after.clone()), without_other(before.clone()), "round {round}");
+        assert!(other(&after).is_some(), "the other publication is untouched");
+    }
+
+    // A role missing on the server: its default privileges are skipped, the others restored.
+    run(&s, "DROP SCHEMA rustgrip_pub CASCADE; DROP ROLE rustgrip_dp_reader").await;
+    run(&s, &text).await;
+    let after = pub_snapshot(&s).await;
+    assert!(!format!("{:?}", after[1]).contains("rustgrip_dp_reader"), "{:?}", after[1]);
+    assert_eq!(after[1].len(), 1, "only the sequences' PUBLIC USAGE is left: {:?}", after[1]);
+
+    // A user without the right to create publications: a warning, the rest goes on.
+    let publications: Vec<&str> = text.lines().filter(|l| l.contains("pg_catalog.pg_publication WHERE")).collect();
+    assert_eq!(publications.len(), 2);
+    run(&s, "DROP PUBLICATION rustgrip_pub_some, rustgrip_pub_schema").await;
+    run(&s, &format!("SET ROLE rustgrip_dp_nopriv; {} RESET ROLE", publications.join("\n"))).await;
+    assert_eq!(pub_snapshot(&s).await[0].len(), 1, "only the other publication");
+
+    run(&s, cleanup).await;
+    s.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

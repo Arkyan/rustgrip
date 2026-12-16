@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
+import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plug, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, Unplug, X, XCircle, ListVideo, Workflow } from "lucide-react";
 import type { ConnectionConfig, StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -239,6 +239,8 @@ export function Workspace(p: Props) {
       <ErrorBoundary scope="tab" key={tab?.id ?? ""}>
       {!tab ? (
         <Welcome hasConnections={p.connections.length > 0} onNewConsole={p.onNewConsole} onNewConnection={p.onNewConnection} />
+      ) : tab.connId && state?.status === "idle" && state.byUser && RECONNECTING_TABS.has(tab.kind ?? "") ? (
+        <Disconnected name={connection?.name ?? ""} onConnect={() => p.onConnect(tab.connId!)} />
       ) : tab.kind === "diagram" && tab.connId && connection ? (
         <ErDiagram
           key={tab.id}
@@ -409,6 +411,21 @@ function readSplit() {
     /* ignore */
   }
   return 0.45;
+}
+
+/** The tabs that connect their connection when they open (a console waits for a query). After the
+ *  user disconnects, they wait for the Connect button instead of connecting again at once. */
+const RECONNECTING_TABS = new Set(["table", "builder"]);
+
+function Disconnected({ name, onConnect }: { name: string; onConnect: () => void }) {
+  return (
+    <div className="results-empty muted">
+      <Unplug size={16} /> {t("{name} is disconnected", { name })}
+      <button className="btn" onClick={onConnect}>
+        <Plug size={13} /> {t("Connect")}
+      </button>
+    </div>
+  );
 }
 
 function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewConnection: () => void }) {
