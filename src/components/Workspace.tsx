@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow } from "lucide-react";
+import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
 import type { ConnectionConfig, StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -20,6 +20,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 import { locale, t } from "../i18n";
+import { getKeywordCase, KEYWORD_CASES, setKeywordCase } from "../formatPrefs";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -132,6 +133,16 @@ export function Workspace(p: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Format (toolbar button, command palette); right-click on the button picks the keyword case.
+  const isConsoleRef = useRef(isConsole);
+  isConsoleRef.current = isConsole;
+  useEffect(() => commands.on("console:format", () => isConsoleRef.current && editor.current?.format()), []);
+  const formatMenu = (e: React.MouseEvent) =>
+    openMenu(
+      e,
+      KEYWORD_CASES.map((k) => ({ label: t(k.label), hint: getKeywordCase() === k.id ? "✓" : undefined, run: () => setKeywordCase(k.id) })),
+    );
 
   // Ctrl+F2 stops the running query (DataGrip's shortcut).
   useEffect(() => {
@@ -301,6 +312,14 @@ export function Workspace(p: Props) {
             )}
             <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title={t("Run whole script ({shortcut})", { shortcut: "Ctrl+Shift+Enter" })}>
               <ListVideo size={14} /> {t("Run all")}
+            </button>
+            <button
+              className="btn btn-ghost"
+              onClick={() => editor.current?.format()}
+              onContextMenu={formatMenu}
+              title={t("Format the SQL, or the selection ({shortcut}). Right-click: keyword case", { shortcut: "Shift+Alt+F" })}
+            >
+              <WandSparkles size={14} /> {t("Format")}
             </button>
             <div className="sep" />
             <select

@@ -6,6 +6,10 @@ import { analyze, dialectOf, quoteName } from "./sqlContext";
 import { buildCompletions, expandStar, type Need, type SchemaLookup, type SuggestionKind } from "./sqlCompletion";
 import { t } from "./i18n";
 import { monacoTheme, onThemeChange } from "./theme";
+import { FORMAT_INDENT, getKeywordCase } from "./formatPrefs";
+import { toast } from "./components/Toasts";
+import type { DbKind } from "./api";
+import type { FormatDialect } from "./sqlFormat";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
@@ -80,6 +84,61 @@ export function setEditorContext(model: monaco.editor.ITextModel, connId: string
 
 export function clearEditorContext(model: monaco.editor.ITextModel) {
   editorContext.delete(model.uri.toString());
+}
+
+/** The console's database kind, for the formatter (MariaDB and MySQL share the "mysql" language). */
+const formatKinds = new Map<string, DbKind>();
+
+export function setEditorKind(model: monaco.editor.ITextModel, kind: DbKind | null) {
+  if (kind) formatKinds.set(model.uri.toString(), kind);
+  else formatKinds.delete(model.uri.toString());
+}
+
+function formatDialectOf(model: monaco.editor.ITextModel): FormatDialect {
+  const kind = formatKinds.get(model.uri.toString());
+  if (kind) return kind;
+  const lang = model.getLanguageId();
+  return lang === "mysql" ? "mysql" : lang === "pgsql" ? "postgres" : "sqlite";
+}
+
+/** Shift+Alt+F (whole script) and Format Selection. The edits are the changed blanks between
+ *  tokens (and recased keywords), so the cursor stays on its token; Monaco applies them as one
+ *  undo step. The formatter (sql-formatter) loads on first use. */
+async function formatEdits(model: monaco.editor.ITextModel, range: monaco.IRange | null): Promise<monaco.languages.TextEdit[]> {
+  // The WHERE box holds one condition: nothing to lay out.
+  if (editorContext.get(model.uri.toString())?.table) return [];
+  const { formatSelection, formatSql, layoutChanges } = await import("./sqlFormat");
+  const full = range ?? model.getFullModelRange();
+  // LF line ends whatever the model's: offsets below are turned into positions on this text.
+  const text = model.getValueInRange(full, monaco.editor.EndOfLinePreference.LF);
+  const settings = { keywordCase: getKeywordCase(), indent: FORMAT_INDENT, firstLine: full.startLineNumber };
+  const dialect = formatDialectOf(model);
+  const before = model.getLineContent(full.startLineNumber).slice(0, full.startColumn - 1);
+  const r = range ? formatSelection(text, before, dialect, settings) : formatSql(text, dialect, settings);
+  if (!r.ok) {
+    toast.error(r.detail ? `${t(r.reason)} (${r.detail})` : t(r.reason));
+    return [];
+  }
+  const lineStarts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) lineStarts.push(i + 1);
+  const at = (offset: number) => {
+    // Last line starting at or before `offset` (binary search: a script can be long).
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    const line = lo;
+    const column = offset - lineStarts[line] + 1;
+    return { lineNumber: full.startLineNumber + line, column: line === 0 ? full.startColumn + column - 1 : column };
+  };
+  return layoutChanges(text, r.text, dialect).map((c) => {
+    const from = at(c.start);
+    const to = at(c.end);
+    return { range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column), text: c.text };
+  });
 }
 
 const K = monaco.languages.CompletionItemKind;
@@ -158,6 +217,15 @@ function contextAt(model: monaco.editor.ITextModel, position: monaco.IPosition) 
 }
 
 for (const lang of ["sql", "mysql", "pgsql"]) {
+  monaco.languages.registerDocumentFormattingEditProvider(lang, {
+    displayName: "RustGrip SQL",
+    provideDocumentFormattingEdits: (model) => formatEdits(model, null),
+  });
+  monaco.languages.registerDocumentRangeFormattingEditProvider(lang, {
+    displayName: "RustGrip SQL",
+    provideDocumentRangeFormattingEdits: (model, range) => formatEdits(model, range),
+  });
+
   monaco.languages.registerCompletionItemProvider(lang, {
     triggerCharacters: [".", " ", '"', "`"],
     async provideCompletionItems(model, position) {

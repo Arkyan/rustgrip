@@ -47,6 +47,11 @@ export function tokenize(sql: string, dialect: Dialect, from = 0, to = sql.lengt
       const j = open ? to : close + 2;
       push("comment", i, j, open);
       i = j;
+    } else if ((c === "E" || c === "e") && n === "'" && dialect === "postgres" && !WORD_PART.test(sql[i - 1] ?? "")) {
+      // Postgres escape string E'it\'s': backslashes escape.
+      const [j, open] = scanQuoted(sql, i + 1, "'", to, true, false);
+      push("string", i, j, open);
+      i = j;
     } else if (c === "'" || (c === '"' && dialect === "mysql")) {
       const [j, open] = scanQuoted(sql, i, c, to, dialect === "mysql", false);
       push("string", i, j, open);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -8,6 +8,7 @@ import { commands } from "../history";
 import { favorites } from "../favorites";
 import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
+import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -149,6 +150,7 @@ export function CommandPalette(p: Props) {
       [t("Query history"), <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
       [t("Favorite queries"), <Star size={14} />, () => commands.emit("favorites:open")],
       [t("Save the console's query to favorites"), <StarPlus size={14} />, () => commands.emit("favorites:save"), "Ctrl+Shift+S"],
+      [t("Format the console's SQL"), <WandSparkles size={14} />, () => commands.emit("console:format"), "Shift+Alt+F"],
       [
         t("New query builder"),
         <Workflow size={14} />,
@@ -171,6 +173,9 @@ export function CommandPalette(p: Props) {
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
       ...LANGS.filter((l) => l.id !== getLang()).map(
         (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
+      ),
+      ...KEYWORD_CASES.filter((k) => k.id !== getKeywordCase()).map(
+        (k): [string, ReactNode, () => void] => [`${t("SQL format")}: ${t(k.label)}`, <WandSparkles size={14} />, () => setKeywordCase(k.id)],
       ),
       ...THEMES.filter((th) => th.id !== getThemePref()).map(
         (th): [string, ReactNode, () => void] => [`${t("Theme")}: ${t(th.label)}`, <SunMoon size={14} />, () => setThemePref(th.id)],

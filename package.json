@@ -20,7 +20,8 @@
     "monaco-editor": "^0.57.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "simple-icons": "^16.41.0"
+    "simple-icons": "^16.41.0",
+    "sql-formatter": "^15.10.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
