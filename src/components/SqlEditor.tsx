@@ -7,6 +7,8 @@ import { monacoTheme } from "../theme";
 
 export interface SqlEditorHandle {
   runCurrent: () => void;
+  /** The statement at the cursor (or the selection), flashed: what Run would run. */
+  currentStatement: () => string | null;
   runAll: () => void;
   /** Appends SQL at the end of the console (separated by a blank line) and selects it. */
   insert: (sql: string) => void;
@@ -42,22 +44,27 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
   const currentTab = useRef<string | null>(null);
   const flash = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
 
-  const runCurrent = () => {
+  const currentStatement = (): string | null => {
     const ed = editor.current;
     const model = ed?.getModel();
-    if (!ed || !model) return;
+    if (!ed || !model) return null;
     const sel = ed.getSelection();
-    if (sel && !sel.isEmpty()) return cbs.current.onRun(model.getValueInRange(sel));
+    if (sel && !sel.isEmpty()) return model.getValueInRange(sel);
     const text = model.getValue();
     const span = statementAt(text, model.getOffsetAt(ed.getPosition()!));
-    if (!span) return;
+    if (!span) return null;
     const start = model.getPositionAt(span.start);
     const end = model.getPositionAt(span.end);
     flash.current?.set([
       { range: monaco.Range.fromPositions(start, end), options: { className: "stmt-flash", isWholeLine: false } },
     ]);
     setTimeout(() => flash.current?.clear(), 450);
-    cbs.current.onRun(text.slice(span.start, span.end));
+    return text.slice(span.start, span.end);
+  };
+
+  const runCurrent = () => {
+    const sql = currentStatement();
+    if (sql) cbs.current.onRun(sql);
   };
 
   const runAll = () => {
@@ -89,12 +96,13 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     return sel && !sel.isEmpty() ? model.getValueInRange(sel) : model.getValue();
   };
 
-  const actions = useRef({ runCurrent, runAll, insert, selectionOrAll });
-  actions.current = { runCurrent, runAll, insert, selectionOrAll };
+  const actions = useRef({ runCurrent, currentStatement, runAll, insert, selectionOrAll });
+  actions.current = { runCurrent, currentStatement, runAll, insert, selectionOrAll };
   useImperativeHandle(
     ref,
     () => ({
       runCurrent: () => actions.current.runCurrent(),
+      currentStatement: () => actions.current.currentStatement(),
       runAll: () => actions.current.runAll(),
       insert: (sql: string) => actions.current.insert(sql),
       selectionOrAll: () => actions.current.selectionOrAll(),

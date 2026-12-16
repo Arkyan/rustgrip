@@ -1,0 +1,41 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 106.11751,
+    "filesort": {
+      "sort_key": "count(0) desc",
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "o",
+              "access_type": "ALL",
+              "possible_keys": ["orders_user_idx"],
+              "loops": 1,
+              "rows": 100035,
+              "cost": 16.5627422,
+              "filtered": 100,
+              "attached_condition": "o.`status` = 'open'"
+            }
+          },
+          {
+            "table": {
+              "table_name": "u",
+              "access_type": "eq_ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["id"],
+              "ref": ["rustgrip_explain.o.user_id"],
+              "loops": 100035,
+              "rows": 1,
+              "cost": 89.5547678,
+              "filtered": 100,
+              "attached_condition": "u.email like 'u1%'"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

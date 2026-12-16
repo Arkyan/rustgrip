@@ -170,6 +170,12 @@ const BACKEND_EXACT: Record<string, string> = {
     "Ce résultat n'est plus ouvert : relancez la requête pour obtenir plus de lignes",
   "The query stopped unexpectedly": "La requête s'est arrêtée de façon inattendue",
   "Query cancelled": "Requête annulée",
+  "Nothing to explain: put the cursor on a statement": "Rien à expliquer : placez le curseur sur une instruction",
+  "Explain works on one statement: put the cursor on it or select only that statement":
+    "Expliquer fonctionne sur une seule instruction : placez le curseur dessus ou ne sélectionnez qu'elle",
+  "SQLite has no EXPLAIN ANALYZE: use Explain without Analyze": "SQLite n'a pas d'EXPLAIN ANALYZE : utilisez Expliquer sans Analyser",
+  "Analyze runs the statement, and MySQL / MariaDB can't always undo a write (MyISAM tables, implicit commits): only SELECT statements are analyzed there. Use Explain without Analyze for this one.":
+    "Analyser exécute l'instruction, et MySQL / MariaDB ne peuvent pas toujours annuler une écriture (tables MyISAM, validations implicites) : seules les instructions SELECT y sont analysées. Utilisez Expliquer sans Analyser pour celle-ci.",
   "A client certificate needs its private key: choose the client key too":
     "Un certificat client a besoin de sa clé privée : choisissez aussi la clé client",
   "A client key needs its certificate: choose the client certificate too":

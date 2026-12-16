@@ -272,6 +272,18 @@ async fn execute(
     Ok(state.session(&id).await?.execute(sql, namespace).await)
 }
 
+/// The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE).
+#[tauri::command]
+async fn explain(
+    state: State<'_, AppState>,
+    id: String,
+    sql: String,
+    namespace: Option<String>,
+    analyze: bool,
+) -> Result<db::explain::ExplainOutput> {
+    state.session(&id).await?.explain(sql, namespace, analyze).await
+}
+
 /// The next rows of a console result that stopped at the row cap.
 #[tauri::command]
 async fn fetch_rows(state: State<'_, AppState>, id: String, cursor: u64, max: usize) -> Result<db::paging::ResultPage> {
@@ -492,6 +504,7 @@ pub fn run() {
             list_tables,
             list_columns,
             execute,
+            explain,
             cancel_query,
             fetch_rows,
             release_rows,

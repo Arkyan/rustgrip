@@ -58,6 +58,15 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   layout are saved in `ui-state.json` in the config folder, next to `connections.json`, so they survive a cleared
   WebView cache and are the same in every build of the app (dev or installed)
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script (one result tab per statement; if a statement fails, the results before it are kept)
+- **Execution plans** (*Explain* next to Run, `Ctrl+Shift+E`, or the command palette): the plan of the statement
+  under the cursor (or the selection), run on the console's own session, as a tree of operations with their
+  estimated cost and rows, the table, index and conditions they use; full scans of big tables, the nodes taking the
+  largest share of the cost (or time) and estimates far from the actual rows are flagged; nodes fold, and the raw
+  plan the server returned can be shown and copied. *Analyze* also runs the statement for the actual time, rows and
+  loops: on Postgres (`EXPLAIN (ANALYZE, BUFFERS)`) always inside a transaction rolled back (a savepoint when the
+  console is already in one), so a `DELETE` deletes nothing; on MySQL (`EXPLAIN ANALYZE`) and MariaDB
+  (`ANALYZE FORMAT=JSON`) only `SELECT`s, since MyISAM tables and implicit commits can't be undone. SQLite shows
+  `EXPLAIN QUERY PLAN` (no Analyze).
 - **Context-aware autocompletion** for the statement under the cursor: tables, views and schemas after `FROM` / `JOIN` /
   `UPDATE` / `INTO`; in expressions the columns of the tables in scope (aliases, CTEs and subqueries included, ambiguous
   names inserted as `u.id`), then the dialect's functions (with their signature), then the keywords valid there;
@@ -179,17 +188,17 @@ cd src-tauri && cargo test    # backend
 ```
 
 Postgres tests (DDL view, dumps restored into an empty database, results past the row cap, editable results, schema
-compare round trip) also run against a real server when `RUSTGRIP_TEST_PG` names one, e.g.
+compare round trip, execution plans) also run against a real server when `RUSTGRIP_TEST_PG` names one, e.g.
 `RUSTGRIP_TEST_PG=127.0.0.1:5432` (user `postgres`, password in `RUSTGRIP_TEST_PG_PASSWORD`). They create and drop
 the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b` and the databases
-`rustgrip_dump_src`, `rustgrip_dump_target`. The mutual TLS test needs a server set up for it: see
+`rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`. The mutual TLS test needs a server set up for it: see
 `postgres_client_certificates` in `src-tauri/src/pg_live_tests.rs` (`RUSTGRIP_TEST_PG_MTLS`, `RUSTGRIP_TEST_PG_MTLS_CERTS`).
 
 MySQL / MariaDB tests (results past the row cap, DDL view, dump and restore with views, triggers and generated
-columns, editable results, schema compare round trip) run on each server named by `RUSTGRIP_TEST_MYSQL` and
+columns, editable results, schema compare round trip, execution plans) run on each server named by `RUSTGRIP_TEST_MYSQL` and
 `RUSTGRIP_TEST_MARIADB`, e.g. `RUSTGRIP_TEST_MYSQL=127.0.0.1:3306` (user `root`, password in
 `RUSTGRIP_TEST_MYSQL_PASSWORD` / `RUSTGRIP_TEST_MARIADB_PASSWORD`). They create and drop the databases
-`rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`. The mutual TLS test also needs
+`rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b` and `rustgrip_explain_live`. The mutual TLS test also needs
 `RUSTGRIP_TEST_MY_MTLS_CERTS`: see `mysql_client_certificates` in `src-tauri/src/my_live_tests.rs`.
 
 ## CI/CD
@@ -221,6 +230,7 @@ src-tauri/src/
   db.rs       sessions per backend, script execution, value → JSON conversion, introspection,
               data edits, cancellation
   paging.rs   console results past the row cap: the paused row stream and its pages
+  explain.rs  EXPLAIN / ANALYZE of one statement on the console's connection (ANALYZE rolled back on Postgres)
   result_source.rs  which table a console result comes from (to edit it in place)
   transfer.rs export (CSV / JSON / SQL), schema dumps, CSV import
   ddl.rs      creation SQL of a table / view (DDL view, Postgres dump structure)
@@ -248,6 +258,7 @@ src/
   history.ts, favorites.ts, redact.ts   query history, favorite queries, passwords masked before saving
   uiState.ts              the UI's storage loaded from / saved to disk (merged once with an older storage)
   paging.ts, csv.ts       loading more rows of a console result; CSV writing (formula-safe option)
+  plan.ts                 EXPLAIN output of each dialect -> one plan tree, hot spots flagged (PlanView shows it)
   theme.ts                dark / light / system theme (CSS variables + Monaco theme)
   rowEdits.ts, resultEdit.ts   pending grid edits -> changes; when a console result is editable (ResultEditing)
   queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)

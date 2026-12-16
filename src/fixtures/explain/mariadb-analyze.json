@@ -1,0 +1,68 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.125549965
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 106.11751,
+    "r_loops": 1,
+    "r_total_time_ms": 28.27571361,
+    "filesort": {
+      "sort_key": "count(0) desc",
+      "r_loops": 1,
+      "r_total_time_ms": 0.01548694,
+      "r_used_priority_queue": false,
+      "r_output_rows": 2,
+      "r_buffer_size": "360",
+      "r_sort_mode": "sort_key,rowid",
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "o",
+              "access_type": "ALL",
+              "possible_keys": ["orders_user_idx"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 100035,
+              "r_rows": 100000,
+              "cost": 16.5627422,
+              "r_table_time_ms": 12.72992447,
+              "r_other_time_ms": 3.628889255,
+              "r_engine_stats": {
+                "pages_accessed": 248
+              },
+              "filtered": 100,
+              "r_filtered": 14.285,
+              "attached_condition": "o.`status` = 'open'"
+            }
+          },
+          {
+            "table": {
+              "table_name": "u",
+              "access_type": "eq_ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["id"],
+              "ref": ["rustgrip_explain.o.user_id"],
+              "loops": 100035,
+              "r_loops": 14285,
+              "rows": 1,
+              "r_rows": 1,
+              "cost": 89.5547678,
+              "r_table_time_ms": 8.97540503,
+              "r_other_time_ms": 2.882009045,
+              "r_engine_stats": {
+                "pages_accessed": 28646
+              },
+              "filtered": 100,
+              "r_filtered": 55.54777739,
+              "attached_condition": "u.email like 'u1%'"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

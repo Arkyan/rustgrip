@@ -1,0 +1,8 @@
+-> Sort: `count(*)` DESC  (actual time=87.6..87.6 rows=2 loops=1)
+    -> Table scan on <temporary>  (actual time=87.1..87.1 rows=2 loops=1)
+        -> Aggregate using temporary table  (actual time=86.5..86.5 rows=2 loops=1)
+            -> Nested loop inner join  (cost=5733 rows=1078) (actual time=0.354..80.7 rows=7935 loops=1)
+                -> Filter: (u.email like 'u1%')  (cost=1959 rows=2149) (actual time=0.0662..4.68 rows=11111 loops=1)
+                    -> Table scan on u  (cost=1959 rows=19347) (actual time=0.0631..3.57 rows=20000 loops=1)
+                -> Filter: (o.`status` = 'open')  (cost=1.25 rows=0.502) (actual time=0.00632..0.00672 rows=0.714 loops=11111)
+                    -> Index lookup on o using orders_user_idx (user_id=u.id)  (cost=1.25 rows=5.02) (actual time=0.00584..0.00639 rows=5 loops=11111)
