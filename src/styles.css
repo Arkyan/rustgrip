@@ -328,8 +328,8 @@ kbd {
   gap: 7px;
   margin: 0 10px 8px;
   padding: 0 9px;
-  height: 30px;
-  border-radius: 6px;
+  height: var(--ctl-h);
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   border: 1px solid transparent;
   color: var(--fg-3);
@@ -361,7 +361,48 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 10px 10px 14px;
+  height: 44px;
+  padding: 0 8px 0 14px;
+  flex-shrink: 0;
+}
+.sidebar-head .head-actions {
+  align-items: center;
+}
+.head-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line-2);
+}
+.icon-btn.head-lang {
+  width: auto;
+  padding: 0 6px 0 5px;
+  display: inline-flex;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.3px;
+}
+.sidebar-actions {
+  display: flex;
+  gap: 6px;
+  padding: 0 10px 8px;
+  flex-shrink: 0;
+}
+.sidebar-new {
+  flex: 1;
+  justify-content: flex-start;
+}
+.search-clear {
+  width: 20px;
+  height: 20px;
+  margin-right: -4px;
+}
+mark.hl {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 .brand {
   display: flex;
@@ -545,6 +586,7 @@ kbd {
 .tabbar::-webkit-scrollbar {
   height: 0;
 }
+/* Tabs shrink down to min-width before the bar scrolls (wheel scrolls it sideways). */
 .tab {
   position: relative;
   display: flex;
@@ -555,9 +597,29 @@ kbd {
   border-radius: 7px 7px 0 0;
   color: var(--fg-2);
   cursor: default;
+  flex: 0 1 auto;
+  min-width: 112px;
   max-width: 220px;
-  flex-shrink: 0;
   transition: background 0.12s, color 0.12s;
+}
+.tab > svg {
+  flex-shrink: 0;
+}
+/* The connection's colour: a stripe on top, faint on inactive tabs. */
+.tab::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--tab-color);
+  opacity: 0.35;
+}
+.tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .tab:hover {
   background: var(--bg-2);
@@ -568,39 +630,59 @@ kbd {
   color: var(--fg);
 }
 .tab.active::before {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 0;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: var(--tab-color);
+  opacity: 1;
 }
 .tab-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tab-close {
+  position: relative;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   width: 18px;
   height: 18px;
+  padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--fg-3);
   opacity: 0;
   cursor: pointer;
 }
 .tab:hover .tab-close,
-.tab.active .tab-close {
+.tab.active .tab-close,
+.tab-close:focus-visible,
+.tab.dirty .tab-close {
   opacity: 1;
 }
 .tab-close:hover {
   background: var(--bg-3);
   color: var(--fg);
+}
+/* Unsaved changes: a dot in place of the close cross, until the pointer is on the tab. */
+.tab-dirty {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.tab.dirty .tab-close > svg {
+  visibility: hidden;
+}
+.tab.dirty:hover .tab-close > svg,
+.tab.dirty .tab-close:focus-visible > svg {
+  visibility: visible;
+}
+.tab.dirty:hover .tab-dirty {
+  display: none;
 }
 .tab-new {
   margin: 0 0 4px 4px;
@@ -1478,9 +1560,10 @@ kbd {
   background: var(--bg-2);
 }
 .pending {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--accent-2);
+  white-space: nowrap;
 }
 .gc.edited {
   background: #f9731626;

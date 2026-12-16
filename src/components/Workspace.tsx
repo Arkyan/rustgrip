@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRightToLine, Copy, FileJson, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plug, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, Unplug, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
 import { isSql, type ConnectionConfig, type StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
@@ -27,6 +27,7 @@ import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
 import { t } from "../i18n";
 import { getKeywordCase, KEYWORD_CASES, setKeywordCase } from "../formatPrefs";
+import { resultEdits } from "../resultEdit";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -66,6 +67,15 @@ export function Workspace(p: Props) {
   const state = tab?.connId ? p.conn[tab.connId] : undefined;
   const run = tab ? p.runs[tab.id] : undefined;
   const editor = useRef<SqlEditorHandle>(null);
+  // Tabs with unsaved changes: edited console results, and the open table's pending edits.
+  const [tablePending, setTablePending] = useState<Record<string, number>>({});
+  const editedResults = useSyncExternalStore(resultEdits.subscribe, () => p.tabs.map((x) => (resultEdits.pending(x.id) ? x.id : "")).join(","));
+  const dirty = (id: string) => !!tablePending[id] || editedResults.split(",").includes(id);
+  const tabbar = useRef<HTMLDivElement>(null);
+  // Keep the active tab in view when it changes (many tabs scroll).
+  useEffect(() => {
+    tabbar.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [p.active, p.tabs.length]);
 
   // Prefetch tables of the console's namespace so autocompletion is instant.
   useEffect(() => {
@@ -201,14 +211,27 @@ export function Workspace(p: Props) {
 
   return (
     <main className="workspace">
-      <div className="tabbar">
+      <div
+        className="tabbar"
+        ref={tabbar}
+        role="tablist"
+        onWheel={(e) => {
+          // A vertical wheel scrolls the tabs sideways.
+          if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY;
+        }}
+      >
         {p.tabs.map((tb) => {
           const c = p.connections.find((x) => x.id === tb.connId);
+          const unsaved = dirty(tb.id);
           return (
             <div
               key={tb.id}
-              className={`tab ${tb.id === p.active ? "active" : ""}`}
+              className={`tab ${tb.id === p.active ? "active" : ""} ${unsaved ? "dirty" : ""}`}
+              role="tab"
+              aria-selected={tb.id === p.active}
+              title={[tb.title, c && c.name !== tb.title ? c.name : null, unsaved ? t("Unsaved changes") : null].filter(Boolean).join(" · ")}
               onClick={() => p.onSelect(tb.id)}
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
               onAuxClick={(e) => e.button === 1 && p.onClose(tb.id)}
               onContextMenu={(e) => {
                 const i = p.tabs.findIndex((x) => x.id === tb.id);
@@ -254,17 +277,20 @@ export function Workspace(p: Props) {
               {p.runs[tb.id]?.running && <LoaderCircle size={12} className="spin" />}
               <button
                 className="tab-close"
+                title={t("Close ({shortcut})", { shortcut: "Ctrl+W" })}
+                aria-label={t("Close")}
                 onClick={(e) => {
                   e.stopPropagation();
                   p.onClose(tb.id);
                 }}
               >
+                {unsaved && <span className="tab-dirty" aria-hidden />}
                 <X size={12} />
               </button>
             </div>
           );
         })}
-        <button className="icon-btn tab-new" title={t("New console ({shortcut})", { shortcut: "Ctrl+T" })} onClick={p.onNewConsole}>
+        <button className="icon-btn tab-new" title={t("New console ({shortcut})", { shortcut: "Ctrl+T" })} aria-label={t("New console")} onClick={p.onNewConsole}>
           <Plus size={15} />
         </button>
       </div>
@@ -378,6 +404,7 @@ export function Workspace(p: Props) {
           table={tab.table}
           connected={state?.status === "connected"}
           onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onPendingChange={(n) => setTablePending((m) => (!!m[tab.id] === !!n ? m : { ...m, [tab.id]: n }))}
         />
       ) : (
         <>

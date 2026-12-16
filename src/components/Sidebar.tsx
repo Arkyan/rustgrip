@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileJson, Hash, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
   FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, KeySquare, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
-  SquareTerminal, SunMoon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow,
+  SquareTerminal, SunMoon, Sun, Moon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow, X,
 } from "lucide-react";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { confirmDialog, promptDialog } from "./Dialogs";
@@ -20,7 +20,19 @@ import { toast } from "./Toasts";
 import { DockerIcon, KindIcon } from "./KindIcon";
 import { Logo } from "./Logo";
 import { LANGS, getLang, setLang, t, tn } from "../i18n";
-import { THEMES, getThemePref, setThemePref } from "../theme";
+import { THEMES, getThemePref, onThemeChange, setThemePref } from "../theme";
+import { highlightParts } from "../highlight";
+
+/** A name with the part matching the tree filter marked. */
+function Hl({ text, query }: { text: string; query: string }) {
+  const parts = highlightParts(text, query);
+  if (parts.length === 1) return <>{text}</>;
+  return (
+    <>
+      {parts.map((p, i) => (p.match ? <mark key={i} className="hl">{p.text}</mark> : p.text))}
+    </>
+  );
+}
 
 const copyText = (text: string) =>
   navigator.clipboard.writeText(text).then(
@@ -74,6 +86,7 @@ function dropTargetAt(x: number, y: number): string | undefined {
 export function Sidebar(p: Props) {
   const [filter, setFilter] = useState("");
   const [closed, setClosed] = useState(loadClosed);
+  const themePref = useSyncExternalStore(onThemeChange, getThemePref);
   const [drag, setDrag] = useState<{ c: ConnectionConfig; x: number; y: number; over?: string } | null>(null);
   const f = filter.trim().toLowerCase();
   const matches = (c: ConnectionConfig) => !f || c.name.toLowerCase().includes(f) || (c.folder ?? "").toLowerCase().includes(f) || p.conn[c.id]?.status === "connected";
@@ -218,26 +231,35 @@ export function Sidebar(p: Props) {
           RustGrip
         </div>
         <div className="head-actions">
-          <button className="icon-btn" title={t("Language")} onClick={langMenu}>
-            <Languages size={15} />
-          </button>
-          <button className="icon-btn" title={t("Theme")} onClick={themeMenu}>
-            <SunMoon size={15} />
-          </button>
-          <button className="icon-btn" title={t("Search everything (Ctrl+K)")} onClick={() => commands.emit("palette:open")}>
+          <button className="icon-btn" title={t("Search everything (Ctrl+K)")} aria-label={t("Search everything (Ctrl+K)")} onClick={() => commands.emit("palette:open")}>
             <Search size={15} />
           </button>
-          <button className="icon-btn" title={t("New folder")} onClick={newFolder}>
-            <FolderPlus size={15} />
+          <span className="head-sep" />
+          <button className="icon-btn head-lang" title={t("Language")} aria-label={t("Language")} onClick={langMenu}>
+            <Languages size={14} />
+            <span>{getLang().toUpperCase()}</span>
           </button>
-          <button className="icon-btn" title={t("New connection (Ctrl+Shift+N)")} onClick={() => p.onNew()}>
-            <Plus size={16} />
+          <button className="icon-btn" title={`${t("Theme")}: ${t(THEMES.find((x) => x.id === themePref)?.label ?? "System")}`} aria-label={t("Theme")} onClick={themeMenu}>
+            {themePref === "light" ? <Sun size={15} /> : themePref === "dark" ? <Moon size={15} /> : <SunMoon size={15} />}
           </button>
         </div>
       </div>
+      <div className="sidebar-actions">
+        <button className="btn sidebar-new" title={t("New connection (Ctrl+Shift+N)")} onClick={() => p.onNew()}>
+          <Plus size={14} /> {t("New connection")}
+        </button>
+        <button className="btn btn-icon" title={t("New folder")} aria-label={t("New folder")} onClick={newFolder}>
+          <FolderPlus size={14} />
+        </button>
+      </div>
       <div className="search">
         <Search size={14} />
-        <input placeholder={t("Filter connections & tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input placeholder={t("Filter connections & tables")} aria-label={t("Filter connections & tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        {filter && (
+          <button className="icon-btn search-clear" title={t("Clear the filter")} aria-label={t("Clear the filter")} onClick={() => setFilter("")}>
+            <X size={13} />
+          </button>
+        )}
       </div>
       <div
         className={`tree ${drag?.over === "" ? "drop-over" : ""}`}
@@ -271,7 +293,9 @@ export function Sidebar(p: Props) {
               >
                 <Chevron open={open} />
                 {open ? <FolderOpen size={14} className="ic-folder" /> : <Folder size={14} className="ic-folder" />}
-                <span className="label">{name}</span>
+                <span className="label">
+                  <Hl text={name} query={f} />
+                </span>
                 <span className="count">{inside.length}</span>
                 <span className="row-actions" onClick={(e) => e.stopPropagation()}>
                   <button className="icon-btn" title={t("New connection in this folder")} onClick={() => p.onNew({ folder: name })}>
@@ -415,7 +439,7 @@ function ConnectionNode({
         <span className="conn-color" style={{ background: c.color || "var(--accent)" }} />
         <KindIcon kind={c.kind} />
         <span className="label" title={`${KIND_LABEL[c.kind]}${c.ssh ? ` ${t("via SSH")}` : ""}\n${where}`}>
-          {c.name}
+          <Hl text={c.name} query={filter} />
         </span>
         {c.ssh && <span className="badge">SSH</span>}
         {c.dockerContainer && (
@@ -818,6 +842,7 @@ function NamespaceNode(props: {
               key={t.name}
               c={c}
               ns={ns}
+              filter={filter}
               t={t}
               onOpenConsole={props.onOpenConsole}
               onOpenTable={props.onOpenTable}
@@ -832,9 +857,10 @@ function NamespaceNode(props: {
   );
 }
 
-function TableNode({ c, ns, t: tb, onOpenConsole, onOpenTable, onTableRenamed, onTableDropped }: {
+function TableNode({ c, ns, filter, t: tb, onOpenConsole, onOpenTable, onTableRenamed, onTableDropped }: {
   c: ConnectionConfig;
   ns: string;
+  filter: string;
   t: TableInfo;
   onOpenConsole: Props["onOpenConsole"];
   onOpenTable: Props["onOpenTable"];
@@ -928,7 +954,9 @@ function TableNode({ c, ns, t: tb, onOpenConsole, onOpenTable, onTableRenamed, o
           <Chevron open={open} />
         </span>
         {tb.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />}
-        <span className="label">{tb.name}</span>
+        <span className="label">
+          <Hl text={tb.name} query={filter} />
+        </span>
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
           <button className="icon-btn" title={t("Edit structure")} onClick={() => onOpenTable(c.id, ns, tb.name, "structure")}>
             <TableProperties size={13} />

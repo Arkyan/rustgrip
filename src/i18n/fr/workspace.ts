@@ -91,6 +91,8 @@ export default {
   "Saved {n} row (result was truncated)": "{n} ligne enregistrée (résultat tronqué)",
   "Saved {n} rows (result was truncated)": "{n} lignes enregistrées (résultat tronqué)",
 
+  "Close ({shortcut})": "Fermer ({shortcut})",
+
   // Console toolbar groups, status bar, editor / results split
   "Statement tools": "Outils d'instruction",
   "History and favorites": "Historique et favoris",

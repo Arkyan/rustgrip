@@ -30,9 +30,11 @@ interface Props {
   table: string;
   connected: boolean;
   onEnsureConnected: () => Promise<unknown>;
+  /** Changes not saved yet (the tab shows a dot while there are some). */
+  onPendingChange?: (n: number) => void;
 }
 
-export function TableView({ connId, kind, mode, onModeChange, initialFilter, onOpenTable, namespace, table, connected, onEnsureConnected }: Props) {
+export function TableView({ connId, kind, mode, onModeChange, initialFilter, onOpenTable, namespace, table, connected, onEnsureConnected, onPendingChange }: Props) {
   const [page, setPage] = useState<TablePage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +65,10 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
   const pendingCount = countPending(edits, deleted, base, newRows);
   const pendingRef = useRef(pendingCount);
   pendingRef.current = pendingCount;
+  const reportPending = useRef(onPendingChange);
+  reportPending.current = onPendingChange;
+  useEffect(() => reportPending.current?.(pendingCount), [pendingCount]);
+  useEffect(() => () => reportPending.current?.(0), []);
 
   const resetChanges = () => {
     setEdits(new Map());
