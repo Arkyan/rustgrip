@@ -13,8 +13,9 @@ use serde::Serialize;
 use sqlx::mysql::MySqlRow;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{AssertSqlSafe, Column, Executor, Row};
+use sqlx::{AssertSqlSafe, Column, Database, Encode, Executor, IntoArguments, Row, Type};
 
+use super::params::BoundStatement;
 use super::{Backend, Session, mysql_cell, pg_cell, sqlite_cell, text};
 use crate::error::{Error, Result};
 
@@ -230,13 +231,32 @@ pub(crate) fn is_read_only(stmt: &str, d: Dialect) -> bool {
 }
 
 impl Session {
+    #[cfg(test)]
     pub async fn explain(&self, sql: String, namespace: Option<String>, analyze: bool) -> Result<ExplainOutput> {
+        self.explain_with(sql, None, namespace, analyze).await
+    }
+
+    /// With `bound`, the statement has query parameters (see params.rs; `sql` is then ignored):
+    /// the plan is asked for with their values bound.
+    pub async fn explain_with(
+        &self,
+        sql: String,
+        bound: Option<BoundStatement>,
+        namespace: Option<String>,
+        analyze: bool,
+    ) -> Result<ExplainOutput> {
         let dialect = match self.backend {
             Backend::Sqlite { .. } | Backend::SqliteSsh(_) => Dialect::Sqlite,
             Backend::MySql { .. } => Dialect::MySql,
             Backend::Postgres { .. } => Dialect::Postgres,
         };
-        let stmt = single_statement(&sql, dialect)?;
+        let bound = bound.filter(BoundStatement::has_params);
+        if let Some(b) = &bound {
+            b.check().map_err(Error::msg)?;
+        }
+        // The statement with `?` placeholders, to check it is one statement and what it does.
+        let positional = bound.as_ref().map(|b| b.positional());
+        let stmt = single_statement(positional.as_ref().map_or(&sql, |p| &p.0), dialect)?;
         let mariadb = self.version.contains("MariaDB");
         let (prefix, format) = match (dialect, analyze) {
             (Dialect::Sqlite, false) => ("EXPLAIN QUERY PLAN", "sqlite"),
@@ -248,7 +268,8 @@ impl Session {
             (Dialect::Postgres, false) => ("EXPLAIN (FORMAT JSON)", "postgres-json"),
             (Dialect::Postgres, true) => ("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)", "postgres-json"),
         };
-        let query = format!("{prefix} {stmt}");
+        let mut query = format!("{prefix} {stmt}");
+        let mut binds = positional.map(|p| p.1).unwrap_or_default();
 
         // Like a query run in the console: a paused result is finished first, then the
         // console's schema is selected.
@@ -261,7 +282,7 @@ impl Session {
             Backend::Sqlite { console, .. } => {
                 let mut c = console.lock().await;
                 drop(waiting);
-                let rows = c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.clone()))).await?;
+                let rows = fetch(&mut *c, &query, &binds).await?;
                 lines(&rows, |r: &SqliteRow, i| {
                     r.try_get_unchecked::<Option<String>, _>(i).ok().flatten().or_else(|| text(sqlite_cell(r, i)))
                 })
@@ -270,6 +291,9 @@ impl Session {
             // temp tables aren't seen there); its columns are always these four, as locally.
             Backend::SqliteSsh(remote) => {
                 drop(waiting);
+                if let Some(b) = &bound {
+                    query = format!("{prefix} {}", b.inlined());
+                }
                 let rows = remote.query_text(&query, &[]).await?;
                 let mut out = vec!["id\tparent\tnotused\tdetail".to_owned()];
                 out.extend(
@@ -281,7 +305,7 @@ impl Session {
             Backend::MySql { console, .. } => {
                 let mut c = console.lock().await;
                 drop(waiting);
-                let rows = c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.clone()))).await?;
+                let rows = fetch(&mut *c, &query, &binds).await?;
                 lines(&rows, |r: &MySqlRow, i| {
                     r.try_get_unchecked::<Option<String>, _>(i).ok().flatten().or_else(|| text(mysql_cell(r, i)))
                 })
@@ -289,11 +313,16 @@ impl Session {
             Backend::Postgres { console, .. } => {
                 let mut c = console.lock().await;
                 drop(waiting);
+                if let Some(b) = &bound {
+                    let types = super::params::pg_types(&mut c, &b.numbered(None)).await?;
+                    query = format!("{prefix} {}", b.numbered(Some(&types)));
+                    binds = b.values.clone();
+                }
                 let rows = if analyze {
                     rolled_back = true;
-                    pg_rolled_back(&mut c, &query).await?
+                    pg_rolled_back(&mut c, &query, &binds).await?
                 } else {
-                    c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.clone()))).await?
+                    fetch(&mut *c, &query, &binds).await?
                 };
                 // The JSON as the server wrote it (the simple protocol sends text).
                 lines(&rows, |r: &PgRow, i| {
@@ -314,7 +343,7 @@ impl Session {
 
 /// Runs `query` and rolls back whatever it did: inside a savepoint when the console is already
 /// in a transaction (which goes on as before, even if the query failed), else in a transaction.
-async fn pg_rolled_back(c: &mut PgConnection, query: &str) -> Result<Vec<PgRow>> {
+async fn pg_rolled_back(c: &mut PgConnection, query: &str, binds: &[Option<String>]) -> Result<Vec<PgRow>> {
     let savepoint = match c.execute(sqlx::raw_sql(AssertSqlSafe(format!("SAVEPOINT {SAVEPOINT}")))).await {
         Ok(_) => true,
         // 25P01 no_active_sql_transaction: not in a transaction block.
@@ -324,7 +353,7 @@ async fn pg_rolled_back(c: &mut PgConnection, query: &str) -> Result<Vec<PgRow>>
         }
         Err(e) => return Err(e.into()),
     };
-    let out = c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.to_owned()))).await;
+    let out = fetch(&mut *c, query, binds).await;
     let undo = if savepoint {
         format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}; RELEASE SAVEPOINT {SAVEPOINT}")
     } else {
@@ -334,6 +363,24 @@ async fn pg_rolled_back(c: &mut PgConnection, query: &str) -> Result<Vec<PgRow>>
     let rows = out?;
     undone?;
     Ok(rows)
+}
+
+/// The rows of `query`: as it is, or as a prepared statement with `binds` bound.
+async fn fetch<'c, DB, E>(c: E, query: &str, binds: &[Option<String>]) -> std::result::Result<Vec<DB::Row>, sqlx::Error>
+where
+    DB: Database,
+    E: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'t> Option<String>: Encode<'t, DB> + Type<DB>,
+{
+    if binds.is_empty() {
+        return c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.to_owned()))).await;
+    }
+    let mut q = sqlx::query::<DB>(AssertSqlSafe(query.to_owned()));
+    for v in binds {
+        q = q.bind(v.clone());
+    }
+    c.fetch_all(q).await
 }
 
 /// One line per row; with several columns, a header line and tab-separated values.

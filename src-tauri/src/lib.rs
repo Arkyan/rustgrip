@@ -392,8 +392,9 @@ async fn execute(
     id: String,
     sql: String,
     namespace: Option<String>,
+    bound: Option<Vec<db::params::BoundStatement>>,
 ) -> Result<ScriptResult> {
-    Ok(state.session(&id).await?.execute(sql, namespace).await)
+    Ok(state.session(&id).await?.execute_with(sql, bound, namespace).await)
 }
 
 /// The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE).
@@ -404,8 +405,9 @@ async fn explain(
     sql: String,
     namespace: Option<String>,
     analyze: bool,
+    bound: Option<db::params::BoundStatement>,
 ) -> Result<db::explain::ExplainOutput> {
-    state.session(&id).await?.explain(sql, namespace, analyze).await
+    state.session(&id).await?.explain_with(sql, bound, namespace, analyze).await
 }
 
 /// The next rows of a console result that stopped at the row cap.

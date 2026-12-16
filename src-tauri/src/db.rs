@@ -36,6 +36,8 @@ pub mod explain;
 mod my_live_tests;
 #[path = "paging.rs"]
 pub mod paging;
+#[path = "params.rs"]
+pub mod params;
 #[cfg(test)]
 #[path = "pg_live_tests.rs"]
 mod pg_live_tests;
@@ -424,7 +426,14 @@ impl Session {
     }
 
     /// Runs a (possibly multi-statement) script on the console connection.
+    #[cfg(test)]
     pub async fn execute(&self, sql: String, namespace: Option<String>) -> ScriptResult {
+        self.execute_with(sql, None, namespace).await
+    }
+
+    /// Runs a script; with `bound`, its statements one by one with their query parameters
+    /// bound (see params.rs; `sql` is then ignored).
+    pub async fn execute_with(&self, sql: String, bound: Option<Vec<params::BoundStatement>>, namespace: Option<String>) -> ScriptResult {
         // A result left open holds the console connection: finish it first.
         let waiting = self.cursors.wait();
         if let Err(e) = self.cursors.release_for_query().await {
@@ -433,17 +442,34 @@ impl Session {
         if let Err(e) = self.use_namespace(namespace).await {
             return ScriptResult { results: vec![], error: Some(e.to_string()), elapsed_ms: 0.0 };
         }
-        let mut result = match &self.backend {
-            Backend::Sqlite { console, .. } => {
+        let mut result = match (&self.backend, bound) {
+            (Backend::Sqlite { console, .. }, Some(b)) => {
+                paging::run_bound(&self.cursors, waiting, console, b, sqlite_cell, SqliteQueryResult::rows_affected).await
+            }
+            (Backend::MySql { console, .. }, Some(b)) => {
+                paging::run_bound(&self.cursors, waiting, console, b, mysql_cell, MySqlQueryResult::rows_affected).await
+            }
+            (Backend::Postgres { console, .. }, Some(b)) => {
+                paging::run_bound(&self.cursors, waiting, console, b, pg_cell, PgQueryResult::rows_affected).await
+            }
+            // The sqlite3 shell has no bind API: the values go in as literals, one statement per line.
+            (Backend::SqliteSsh(remote), Some(b)) => match b.iter().try_for_each(params::BoundStatement::check) {
+                Ok(()) => {
+                    let script = b.iter().map(params::BoundStatement::inlined).collect::<Vec<_>>().join("\n;\n");
+                    remote.run_console(&self.cursors, waiting, script).await
+                }
+                Err(e) => ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 },
+            },
+            (Backend::Sqlite { console, .. }, None) => {
                 paging::run(&self.cursors, waiting, console, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
             }
-            Backend::MySql { console, .. } => {
+            (Backend::MySql { console, .. }, None) => {
                 paging::run(&self.cursors, waiting, console, sql, mysql_cell, MySqlQueryResult::rows_affected).await
             }
-            Backend::Postgres { console, .. } => {
+            (Backend::Postgres { console, .. }, None) => {
                 paging::run(&self.cursors, waiting, console, sql, pg_cell, PgQueryResult::rows_affected).await
             }
-            Backend::SqliteSsh(remote) => remote.run_console(&self.cursors, waiting, sql).await,
+            (Backend::SqliteSsh(remote), None) => remote.run_console(&self.cursors, waiting, sql).await,
         };
         self.resolve_sources(&mut result.results).await;
         result
