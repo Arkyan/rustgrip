@@ -148,7 +148,7 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
             {escaped(name)}
           </span>
           {!isText(name) && <span className="r-tag">{t("binary")}</span>}
-          <button className="icon-btn" title={t("Copy the key name")} onClick={copyName}>
+          <button className="icon-btn" title={t("Copy the key name")} aria-label={t("Copy the key name")} onClick={copyName}>
             <ClipboardCopy size={13} />
           </button>
         </div>
@@ -368,12 +368,12 @@ const viewOf = (v: RBytes, title: string): Editing => ({
 function EditButton({ v, title, busy, open, apply }: { v: RBytes; title: string; busy: boolean; open: (e: Editing) => void; apply: (s: string) => Promise<unknown> }) {
   if (!isText(v))
     return (
-      <button className="icon-btn" title={binaryReadOnly()} onClick={() => open(viewOf(v, title))}>
+      <button className="icon-btn" title={binaryReadOnly()} aria-label={binaryReadOnly()} onClick={() => open(viewOf(v, title))}>
         <Eye size={13} />
       </button>
     );
   return (
-    <button className="icon-btn" disabled={busy} title={t("Edit the value")} onClick={() => open({ title, typeName: "", value: v.text, readOnly: false, apply })}>
+    <button className="icon-btn" disabled={busy} title={t("Edit the value")} aria-label={t("Edit the value")} onClick={() => open({ title, typeName: "", value: v.text, readOnly: false, apply })}>
       <Pencil size={13} />
     </button>
   );
@@ -479,7 +479,7 @@ function HashView({ rows, busy, edit, tryEdit, open }: ViewProps<Extract<Rows, {
               </td>
               <td className="rk-row-actions">
                 <EditButton v={v} title={escaped(f)} busy={busy} open={open} apply={(s) => edit({ op: "hashSet", field: f, value: text(s) })} />
-                <button className="icon-btn" disabled={busy} title={t("Delete the field")} onClick={() => tryEdit({ op: "hashDelete", field: f })}>
+                <button className="icon-btn" disabled={busy} title={t("Delete the field")} aria-label={t("Delete the field")} onClick={() => tryEdit({ op: "hashDelete", field: f })}>
                   <Trash2 size={13} />
                 </button>
               </td>
@@ -523,7 +523,7 @@ function ListView({ rows, busy, edit, tryEdit, open }: ViewProps<Extract<Rows, {
               </td>
               <td className="rk-row-actions">
                 <EditButton v={v} title={`[${i}]`} busy={busy} open={open} apply={(s) => edit({ op: "listSet", index: i, value: text(s), expected: v })} />
-                <button className="icon-btn" disabled={busy} title={t("Remove this element")} onClick={() => tryEdit({ op: "listRemove", index: i, expected: v })}>
+                <button className="icon-btn" disabled={busy} title={t("Remove this element")} aria-label={t("Remove this element")} onClick={() => tryEdit({ op: "listRemove", index: i, expected: v })}>
                   <Trash2 size={13} />
                 </button>
               </td>
@@ -570,7 +570,7 @@ function SetView({ rows, busy, edit, tryEdit, open }: ViewProps<Extract<Rows, { 
                 <Value v={m} title={t("Member")} onOpen={open} />
               </td>
               <td className="rk-row-actions">
-                <button className="icon-btn" disabled={busy} title={t("Remove the member")} onClick={() => tryEdit({ op: "setRemove", member: m })}>
+                <button className="icon-btn" disabled={busy} title={t("Remove the member")} aria-label={t("Remove the member")} onClick={() => tryEdit({ op: "setRemove", member: m })}>
                   <Trash2 size={13} />
                 </button>
               </td>
@@ -608,10 +608,10 @@ function ZsetView({ rows, busy, edit, tryEdit, open }: ViewProps<Extract<Rows, {
               </td>
               <td className="rk-num mono">{score}</td>
               <td className="rk-row-actions">
-                <button className="icon-btn" disabled={busy} title={t("Change the score")} onClick={() => changeScore(m, score)}>
+                <button className="icon-btn" disabled={busy} title={t("Change the score")} aria-label={t("Change the score")} onClick={() => changeScore(m, score)}>
                   <Pencil size={13} />
                 </button>
-                <button className="icon-btn" disabled={busy} title={t("Remove the member")} onClick={() => tryEdit({ op: "zsetRemove", member: m })}>
+                <button className="icon-btn" disabled={busy} title={t("Remove the member")} aria-label={t("Remove the member")} onClick={() => tryEdit({ op: "zsetRemove", member: m })}>
                   <Trash2 size={13} />
                 </button>
               </td>
@@ -676,7 +676,7 @@ function StreamView({ rows, busy, edit, tryEdit, open }: ViewProps<Extract<Rows,
                 </div>
               </td>
               <td className="rk-row-actions">
-                <button className="icon-btn" disabled={busy} title={t("Delete the entry")} onClick={() => tryEdit({ op: "streamDelete", id: e.id })}>
+                <button className="icon-btn" disabled={busy} title={t("Delete the entry")} aria-label={t("Delete the entry")} onClick={() => tryEdit({ op: "streamDelete", id: e.id })}>
                   <Trash2 size={13} />
                 </button>
               </td>

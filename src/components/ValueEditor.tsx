@@ -121,7 +121,7 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
             {isJson && <Braces size={15} className="accent" />} {column}
             <span className="hint mono"> {typeName.toLowerCase()}</span>
           </h2>
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>

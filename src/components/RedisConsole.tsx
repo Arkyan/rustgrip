@@ -162,7 +162,7 @@ function LogEntry({ e }: { e: RedisLogEntry }) {
         <span className="grow" />
         {e.reply && <span className="muted small">{fmtMs(e.elapsedMs)}</span>}
         {e.reply && (
-          <button className="icon-btn" title={t("Copy the reply")} onClick={copy}>
+          <button className="icon-btn" title={t("Copy the reply")} aria-label={t("Copy the reply")} onClick={copy}>
             <ClipboardCopy size={12} />
           </button>
         )}

@@ -114,7 +114,7 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
           <h2>
             <FileUp size={15} className="accent" /> {t("Import into")} <span className="mono">{table}</span>
           </h2>
-          <button className="icon-btn" onClick={onClose} disabled={busy}>
+          <button className="icon-btn" onClick={onClose} disabled={busy} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>

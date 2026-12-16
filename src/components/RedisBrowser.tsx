@@ -134,7 +134,7 @@ export function RedisBrowser({ connId, db, state, onEnsureConnected, onDb, onOpe
             <button
               type="button"
               className="icon-btn"
-              title={t("Clear the filter")}
+              title={t("Clear the filter")} aria-label={t("Clear the filter")}
               onClick={() => {
                 setPattern("");
                 setApplied("");
@@ -311,7 +311,7 @@ function NewKeyDialog({ connId, db, onClose, onCreated }: { connId: string; db: 
       >
         <div className="modal-head">
           <h2>{t("New key in db{n}", { n: db })}</h2>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>

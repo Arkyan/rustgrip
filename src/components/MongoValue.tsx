@@ -155,7 +155,7 @@ export function MongoDocEditor({ title, original, initial, onSave, onReload, onC
       <div className="modal value-editor">
         <div className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label={t("Close")}>
+          <button className="icon-btn" onClick={onClose} aria-label={t("Close")} title={t("Close")}>
             <X size={16} />
           </button>
         </div>

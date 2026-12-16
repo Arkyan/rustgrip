@@ -561,6 +561,7 @@ export function ResultGrid(p: Props) {
                           <button
                             className="fk-go"
                             title={`${t("Go to {target}", { target: p.link(ci)! })} (Ctrl+B)`}
+                            aria-label={t("Go to {target}", { target: p.link(ci)! })}
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();

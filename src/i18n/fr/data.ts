@@ -34,6 +34,9 @@ export default {
   "Loading {table}…": "Chargement de {table}…",
 
   // ResultGrid
+  "Previous page": "Page précédente",
+  "Next page": "Page suivante",
+  "Remove column": "Retirer la colonne",
   "Value panel: the selected cell's value, JSON indented": "Panneau de valeur : la valeur de la cellule sélectionnée, JSON indenté",
   "Value panel": "Panneau de valeur",
   "Drag to resize, double-click to fit": "Glisser pour redimensionner, double-cliquer pour ajuster",

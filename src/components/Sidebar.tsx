@@ -298,13 +298,13 @@ export function Sidebar(p: Props) {
                 </span>
                 <span className="count">{inside.length}</span>
                 <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-                  <button className="icon-btn" title={t("New connection in this folder")} onClick={() => p.onNew({ folder: name })}>
+                  <button className="icon-btn" title={t("New connection in this folder")} aria-label={t("New connection in this folder")} onClick={() => p.onNew({ folder: name })}>
                     <Plus size={14} />
                   </button>
-                  <button className="icon-btn" title={t("Rename folder")} onClick={() => renameFolder(name)}>
+                  <button className="icon-btn" title={t("Rename folder")} aria-label={t("Rename folder")} onClick={() => renameFolder(name)}>
                     <PencilLine size={13} />
                   </button>
-                  <button className="icon-btn danger" title={t("Delete folder")} onClick={() => deleteFolder(name)}>
+                  <button className="icon-btn danger" title={t("Delete folder")} aria-label={t("Delete folder")} onClick={() => deleteFolder(name)}>
                     <Trash2 size={13} />
                   </button>
                 </span>
@@ -451,22 +451,22 @@ function ConnectionNode({
         {status === "connected" && <span className="dot-ok" title={state?.info?.version} />}
         {status === "error" && <span className="dot-err" title={state?.error} />}
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title={t("New console")} onClick={() => p.onOpenConsole(c.id)}>
+          <button className="icon-btn" title={t("New console")} aria-label={t("New console")} onClick={() => p.onOpenConsole(c.id)}>
             <SquareTerminal size={14} />
           </button>
-          <button className="icon-btn" title={t("Edit")} onClick={() => p.onEdit(c)}>
+          <button className="icon-btn" title={t("Edit")} aria-label={t("Edit")} onClick={() => p.onEdit(c)}>
             <Pencil size={14} />
           </button>
           {status === "connected" ? (
-            <button className="icon-btn" title={t("Disconnect")} onClick={() => p.onDisconnect(c.id)}>
+            <button className="icon-btn" title={t("Disconnect")} aria-label={t("Disconnect")} onClick={() => p.onDisconnect(c.id)}>
               <Unplug size={14} />
             </button>
           ) : (
-            <button className="icon-btn" title={t("Connect")} onClick={() => p.onConnect(c.id)}>
+            <button className="icon-btn" title={t("Connect")} aria-label={t("Connect")} onClick={() => p.onConnect(c.id)}>
               <Plug size={14} />
             </button>
           )}
-          <button className="icon-btn danger" title={t("Delete")} onClick={() => p.onDelete(c)}>
+          <button className="icon-btn danger" title={t("Delete")} aria-label={t("Delete")} onClick={() => p.onDelete(c)}>
             <Trash2 size={14} />
           </button>
         </span>
@@ -542,7 +542,7 @@ function RedisDatabases({ c, refresh, onOpenKeys, onOpenConsole }: { c: Connecti
           <span className="label">db{d.index}</span>
           {d.keys > 0 && <span className="count">{d.keys.toLocaleString()}</span>}
           <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-            <button className="icon-btn" title={t("New console")} onClick={() => onOpenConsole(c.id, String(d.index))}>
+            <button className="icon-btn" title={t("New console")} aria-label={t("New console")} onClick={() => onOpenConsole(c.id, String(d.index))}>
               <SquareTerminal size={13} />
             </button>
           </span>
@@ -633,7 +633,7 @@ function MongoDbNode(p: {
         <Database size={14} className="muted" />
         <span className="label">{p.db.name}</span>
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title={t("New console")} onClick={() => p.onOpenConsole(p.c.id, p.db.name)}>
+          <button className="icon-btn" title={t("New console")} aria-label={t("New console")} onClick={() => p.onOpenConsole(p.c.id, p.db.name)}>
             <SquareTerminal size={13} />
           </button>
         </span>
@@ -818,19 +818,19 @@ function NamespaceNode(props: {
         {tables && <span className="count">{tables.length}</span>}
         {loading && <LoaderCircle size={13} className="spin muted" />}
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title={t("ER diagram")} onClick={() => props.onOpenDiagram(c.id, ns)}>
+          <button className="icon-btn" title={t("ER diagram")} aria-label={t("ER diagram")} onClick={() => props.onOpenDiagram(c.id, ns)}>
             <Network size={14} />
           </button>
-          <button className="icon-btn" title={t("Query builder")} onClick={() => props.onOpenBuilder(c.id, ns)}>
+          <button className="icon-btn" title={t("Query builder")} aria-label={t("Query builder")} onClick={() => props.onOpenBuilder(c.id, ns)}>
             <Workflow size={14} />
           </button>
-          <button className="icon-btn" title={t("New table")} onClick={create}>
+          <button className="icon-btn" title={t("New table")} aria-label={t("New table")} onClick={create}>
             <Grid2x2Plus size={14} />
           </button>
-          <button className="icon-btn" title={t("New console here")} onClick={() => props.onOpenConsole(c.id, ns)}>
+          <button className="icon-btn" title={t("New console here")} aria-label={t("New console here")} onClick={() => props.onOpenConsole(c.id, ns)}>
             <SquareTerminal size={14} />
           </button>
-          <button className="icon-btn" title={t("Refresh")} onClick={() => load(true)}>
+          <button className="icon-btn" title={t("Refresh")} aria-label={t("Refresh")} onClick={() => load(true)}>
             <RefreshCw size={13} />
           </button>
         </span>
@@ -958,10 +958,10 @@ function TableNode({ c, ns, filter, t: tb, onOpenConsole, onOpenTable, onTableRe
           <Hl text={tb.name} query={filter} />
         </span>
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title={t("Edit structure")} onClick={() => onOpenTable(c.id, ns, tb.name, "structure")}>
+          <button className="icon-btn" title={t("Edit structure")} aria-label={t("Edit structure")} onClick={() => onOpenTable(c.id, ns, tb.name, "structure")}>
             <TableProperties size={13} />
           </button>
-          <button className="icon-btn" title={t("Query in console")} onClick={query}>
+          <button className="icon-btn" title={t("Query in console")} aria-label={t("Query in console")} onClick={query}>
             <SquareTerminal size={13} />
           </button>
         </span>

@@ -69,7 +69,7 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
               <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} /> {t("This connection")}
             </label>
           )}
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={15} />
           </button>
         </div>
@@ -97,13 +97,13 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
                 </div>
               </div>
               <div className="hist-actions" onClick={(ev) => ev.stopPropagation()}>
-                <button className="icon-btn" title={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} onClick={() => pick(e, true)}>
+                <button className="icon-btn" title={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} aria-label={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} onClick={() => pick(e, true)}>
                   <Play size={13} />
                 </button>
-                <button className="icon-btn" title={t("Copy")} onClick={() => navigator.clipboard.writeText(e.sql).then(() => toast.success(t("Copied")))}>
+                <button className="icon-btn" title={t("Copy")} aria-label={t("Copy")} onClick={() => navigator.clipboard.writeText(e.sql).then(() => toast.success(t("Copied")))}>
                   <ClipboardCopy size={13} />
                 </button>
-                <button className="icon-btn danger" title={t("Remove from history")} onClick={() => history.remove(e.id)}>
+                <button className="icon-btn danger" title={t("Remove from history")} aria-label={t("Remove from history")} onClick={() => history.remove(e.id)}>
                   <Trash2 size={13} />
                 </button>
               </div>

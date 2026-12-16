@@ -139,7 +139,7 @@ function CreateTableDialog({ target, onCreated, onClose }: { target: Omit<TableR
           <h2>
             <Grid2x2Plus size={15} className="accent" /> {t("New table")} <span className="hint">{t("in {namespace}", { namespace: target.namespace })}</span>
           </h2>
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>
@@ -183,7 +183,7 @@ function CreateTableDialog({ target, onCreated, onClose }: { target: Omit<TableR
                     <input className="mono" value={c.default} placeholder={t("none")} disabled={c.autoIncrement} onChange={(e) => set(c.key, { default: e.target.value })} />
                   </td>
                   <td className="center">
-                    <button className="icon-btn danger" onClick={() => setCols((cs) => cs.filter((x) => x.key !== c.key))}>
+                    <button className="icon-btn danger" title={t("Remove column")} aria-label={t("Remove column")} onClick={() => setCols((cs) => cs.filter((x) => x.key !== c.key))}>
                       <Trash2 size={13} />
                     </button>
                   </td>

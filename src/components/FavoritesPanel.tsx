@@ -99,7 +99,7 @@ export function FavoritesPanel({ connections, consoleSql, onOpen, onRun, onClose
         <div className="palette-input">
           <Star size={16} className="muted" />
           <input ref={input} autoFocus placeholder={t("Search favorites")} value={query} onChange={(e) => setQuery(e.target.value)} />
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={15} />
           </button>
         </div>
@@ -124,24 +124,24 @@ export function FavoritesPanel({ connections, consoleSql, onOpen, onRun, onClose
                 </div>
               </div>
               <div className="hist-actions" onClick={(ev) => ev.stopPropagation()}>
-                <button className="icon-btn" title={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} onClick={() => pick(f, true)}>
+                <button className="icon-btn" title={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} aria-label={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} onClick={() => pick(f, true)}>
                   <Play size={13} />
                 </button>
-                <button className="icon-btn" title={t("Rename (F2)")} onClick={() => rename(f)}>
+                <button className="icon-btn" title={t("Rename (F2)")} aria-label={t("Rename (F2)")} onClick={() => rename(f)}>
                   <Pencil size={13} />
                 </button>
                 <button
                   className="icon-btn"
-                  title={canUpdate ? t("Replace with the console's SQL") : t("Open a console to update this favorite")}
+                  title={canUpdate ? t("Replace with the console's SQL") : t("Open a console to update this favorite")} aria-label={canUpdate ? t("Replace with the console's SQL") : t("Open a console to update this favorite")}
                   disabled={!canUpdate}
                   onClick={() => update(f)}
                 >
                   <FileInput size={13} />
                 </button>
-                <button className="icon-btn" title={t("Copy")} onClick={() => navigator.clipboard.writeText(f.sql).then(() => toast.success(t("Copied")))}>
+                <button className="icon-btn" title={t("Copy")} aria-label={t("Copy")} onClick={() => navigator.clipboard.writeText(f.sql).then(() => toast.success(t("Copied")))}>
                   <ClipboardCopy size={13} />
                 </button>
-                <button className="icon-btn danger" title={t("Delete")} onClick={() => remove(f)}>
+                <button className="icon-btn danger" title={t("Delete")} aria-label={t("Delete")} onClick={() => remove(f)}>
                   <Trash2 size={13} />
                 </button>
               </div>

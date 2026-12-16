@@ -262,7 +262,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
         </div>
         {mode === "data" && (
           <>
-        <button className="icon-btn" title={t("Reload")} onClick={() => guard(load)} disabled={loading}>
+        <button className="icon-btn" title={t("Reload")} aria-label={t("Reload")} onClick={() => guard(load)} disabled={loading}>
           <RefreshCw size={14} className={loading ? "spin" : ""} />
         </button>
         <div className="where">
@@ -283,7 +283,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           />
         </div>
         <div className="pager">
-          <button className="icon-btn" disabled={offset === 0 || loading} onClick={() => guard(() => setOffset(Math.max(0, offset - PAGE)))}>
+          <button className="icon-btn" title={t("Previous page")} aria-label={t("Previous page")} disabled={offset === 0 || loading} onClick={() => guard(() => setOffset(Math.max(0, offset - PAGE)))}>
             <ChevronLeft size={15} />
           </button>
           <span className="small">
@@ -292,6 +292,8 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           </span>
           <button
             className="icon-btn"
+            title={t("Next page")}
+            aria-label={t("Next page")}
             disabled={loading || (total !== null ? offset + PAGE >= total : shown < PAGE)}
             onClick={() => guard(() => setOffset(offset + PAGE))}
           >

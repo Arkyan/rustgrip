@@ -211,7 +211,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
       <div className="modal" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <h2>{editing ? t("Edit connection") : t("New connection")}</h2>
-          <button className="icon-btn" onClick={onClose} title={t("Close")}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>

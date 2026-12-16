@@ -120,7 +120,7 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
           <h2>
             <Link2 size={15} className="accent" /> {t("New relation")}
           </h2>
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>
