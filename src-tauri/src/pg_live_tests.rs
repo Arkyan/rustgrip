@@ -30,6 +30,8 @@ async fn open_db(database: &str) -> Option<Session> {
         ssl_cert: None,
         ssl_key: None,
         folder: None,
+        uri: None,
+        auth_source: None,
     };
     let password = std::env::var("RUSTGRIP_TEST_PG_PASSWORD").ok();
     Some(Session::open(&cfg, password.as_deref(), None).await.unwrap())

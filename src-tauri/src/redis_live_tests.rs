@@ -28,6 +28,8 @@ fn cfg(addr: &str) -> ConnectionConfig {
         ssl_cert: None,
         ssl_key: None,
         folder: None,
+        uri: None,
+        auth_source: None,
     }
 }
 
