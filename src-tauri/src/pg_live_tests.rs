@@ -851,3 +851,131 @@ async fn postgres_explain() {
     s.close().await;
     run(&admin, "DROP DATABASE rustgrip_explain_live WITH (FORCE)").await;
 }
+
+/// Query parameters (see params.rs): values sent as text, cast by the server to the type it
+/// infers for each placeholder, on the console's own connection (temp tables, search_path).
+#[tokio::test]
+async fn postgres_query_parameters() {
+    use super::params::{BoundStatement, tests::bound};
+    let Some(s) = open().await else { return };
+    run(
+        &s,
+        "DROP SCHEMA IF EXISTS rustgrip_params_test CASCADE;
+         CREATE SCHEMA rustgrip_params_test;
+         CREATE TYPE rustgrip_params_test.mood AS ENUM ('sad', 'ok', 'happy');
+         CREATE TABLE rustgrip_params_test.t (
+           id int PRIMARY KEY, label text, price numeric(8,2), day date, flag boolean,
+           at timestamptz, doc jsonb, mood rustgrip_params_test.mood, tags int[]
+         );",
+    )
+    .await;
+    let exec = |b: Vec<BoundStatement>| s.execute_with(String::new(), Some(b), Some("rustgrip_params_test".into()));
+    let ins = ["INSERT INTO t VALUES (", ", ", ", ", ", ", ", ", ", ", ", ", ", ", ", ", ")"];
+    let r = exec(vec![
+        bound(
+            &ins,
+            &[
+                Some("1"),
+                Some("it's"),
+                Some("12.50"),
+                Some("2024-03-01"),
+                Some("true"),
+                Some("2024-03-01 10:00+00"),
+                Some(r#"{"k": 1}"#),
+                Some("happy"),
+                Some("{1,2}"),
+            ],
+        ),
+        bound(
+            &ins,
+            &[Some("2"), None, Some("3"), Some("2024-04-01"), Some("f"), None, Some("[]"), Some("sad"), Some("{}")],
+        ),
+    ])
+    .await;
+    assert_eq!(r.error, None);
+    assert_eq!(r.results.iter().map(|x| x.rows_affected).collect::<Vec<_>>(), [1, 1]);
+
+    let one = |b: BoundStatement| {
+        let exec = &exec;
+        async move {
+            let r = exec(vec![b]).await;
+            assert_eq!(r.error, None);
+            r.results.into_iter().next().unwrap().rows
+        }
+    };
+    // Each type from its text; the same placeholder twice; NULL stays NULL.
+    assert_eq!(
+        one(bound(&["SELECT label FROM t WHERE id = ", ""], &[Some("1")])).await,
+        vec![vec![Value::from("it's")]]
+    );
+    assert_eq!(
+        one(bound(&["SELECT id FROM t WHERE price > ", " ORDER BY id"], &[Some("5")])).await,
+        vec![vec![Value::from(1)]]
+    );
+    assert_eq!(
+        one(bound(&["SELECT id FROM t WHERE day >= ", ""], &[Some("2024-03-15")])).await,
+        vec![vec![Value::from(2)]]
+    );
+    assert_eq!(one(bound(&["SELECT id FROM t WHERE mood = ", ""], &[Some("happy")])).await, vec![vec![Value::from(1)]]);
+    assert_eq!(
+        one(bound(&["SELECT id FROM t WHERE id = ANY(", ") ORDER BY id"], &[Some("{2,3}")])).await,
+        vec![vec![Value::from(2)]]
+    );
+    assert_eq!(one(bound(&["SELECT id FROM t WHERE flag = ", ""], &[Some("yes")])).await, vec![vec![Value::from(1)]]);
+    assert_eq!(
+        one(bound(&["SELECT id FROM t WHERE at < ", ""], &[Some("2024-03-02")])).await,
+        vec![vec![Value::from(1)]]
+    );
+    assert_eq!(one(bound(&["SELECT id FROM t ORDER BY id LIMIT ", ""], &[Some("1")])).await.len(), 1);
+    assert_eq!(
+        one(bound(&["SELECT id FROM t WHERE label IS NOT DISTINCT FROM ", ""], &[None])).await,
+        vec![vec![Value::from(2)]]
+    );
+    let twice = BoundStatement {
+        parts: vec!["SELECT ".into(), " || '-' || ".into(), "".into()],
+        slots: vec![1, 1],
+        values: vec![Some("ab".into())],
+    };
+    assert_eq!(one(twice).await, vec![vec![Value::from("ab-ab")]]);
+    // Nothing to infer from: text.
+    assert_eq!(one(bound(&["SELECT ", ""], &[Some("x")])).await, vec![vec![Value::from("x")]]);
+    // jsonb's ? operator next to a parameter.
+    assert_eq!(
+        one(bound(&["SELECT doc ? 'k' FROM t WHERE id = ", ""], &[Some("1")])).await,
+        vec![vec![Value::Bool(true)]]
+    );
+    // A value is never SQL.
+    assert_eq!(
+        one(bound(&["SELECT count(*) FROM t WHERE label = ", ""], &[Some("x' OR '1'='1")])).await,
+        vec![vec![Value::from(0)]]
+    );
+    // A value the type refuses: the server's error.
+    let r = exec(vec![bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("abc")])]).await;
+    assert!(r.error.as_deref().unwrap_or_default().contains("invalid input syntax"), "{:?}", r.error);
+
+    // The console's session: a temp table, a transaction.
+    run(&s, "CREATE TEMP TABLE scratch (n int); BEGIN; INSERT INTO scratch VALUES (5)").await;
+    assert_eq!(one(bound(&["SELECT n FROM scratch WHERE n = ", ""], &[Some("5")])).await, vec![vec![Value::from(5)]]);
+    run(&s, "ROLLBACK").await;
+
+    // Explain, and Analyze rolled back.
+    let plan = s
+        .explain_with(
+            String::new(),
+            Some(bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("1")])),
+            Some("rustgrip_params_test".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(plan.query.contains("CAST(CAST($1 AS text) AS integer)"), "{}", plan.query);
+    assert!(plan.raw.contains("\"Plan\""), "{}", plan.raw);
+    let analyzed = s
+        .explain_with(String::new(), Some(bound(&["DELETE FROM t WHERE id = ", ""], &[Some("1")])), None, true)
+        .await
+        .unwrap();
+    assert!(analyzed.rolled_back);
+    assert_eq!(rows(&s, "SELECT count(*) FROM rustgrip_params_test.t").await[0][0], Value::from(2));
+    run(&s, "DROP SCHEMA rustgrip_params_test CASCADE").await;
+    s.close().await;
+}

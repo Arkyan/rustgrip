@@ -421,3 +421,91 @@ async fn mysql_explain() {
         s.close().await;
     }
 }
+
+/// Query parameters (see params.rs): `?` placeholders, values bound as text.
+#[tokio::test]
+async fn mysql_query_parameters() {
+    use super::params::{BoundStatement, tests::bound};
+    for (label, s) in servers().await {
+        run(
+            &s,
+            "DROP DATABASE IF EXISTS rustgrip_params_test;
+             CREATE DATABASE rustgrip_params_test CHARACTER SET utf8mb4;
+             CREATE TABLE rustgrip_params_test.t (id int PRIMARY KEY, label varchar(40), price decimal(8,2), day date, at datetime);",
+        )
+        .await;
+        let ns = Some("rustgrip_params_test".to_owned());
+        let exec = |b: Vec<BoundStatement>| s.execute_with(String::new(), Some(b), ns.clone());
+        let ins = ["INSERT INTO t VALUES (", ", ", ", ", ", ", ", ", ")"];
+        let r = exec(vec![
+            bound(
+                &ins,
+                &[Some("1"), Some("it's \\ ok"), Some("12.50"), Some("2024-03-01"), Some("2024-03-01 10:00:00")],
+            ),
+            bound(&ins, &[Some("2"), None, Some("3"), Some("2024-04-01"), None]),
+            // A statement without parameters runs as it is, in the same script.
+            BoundStatement { parts: vec!["SET @x = 7".into()], ..Default::default() },
+        ])
+        .await;
+        assert_eq!(r.error, None, "{label}");
+        let one = |b: BoundStatement| {
+            let exec = &exec;
+            async move {
+                let r = exec(vec![b]).await;
+                assert_eq!(r.error, None, "{label}");
+                r.results.into_iter().next().unwrap().rows
+            }
+        };
+        assert_eq!(
+            one(bound(&["SELECT label FROM t WHERE id = ", ""], &[Some("1")])).await,
+            vec![vec![Value::from("it's \\ ok")]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t WHERE price > ", ""], &[Some("5")])).await,
+            vec![vec![Value::from(1)]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t WHERE day >= ", ""], &[Some("2024-03-15")])).await,
+            vec![vec![Value::from(2)]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t WHERE label <=> ", ""], &[None])).await,
+            vec![vec![Value::from(2)]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t ORDER BY id LIMIT ", ""], &[Some("1")])).await,
+            vec![vec![Value::from(1)]],
+            "{label}"
+        );
+        assert_eq!(one(bound(&["SELECT ", " + @x"], &[Some("1")])).await[0][0].as_f64(), Some(8.0), "{label}");
+        let twice = BoundStatement {
+            parts: vec!["SELECT CONCAT(".into(), ", '-', ".into(), ")".into()],
+            slots: vec![1, 1],
+            values: vec![Some("ab".into())],
+        };
+        assert_eq!(one(twice).await, vec![vec![Value::from("ab-ab")]], "{label}");
+        assert_eq!(
+            one(bound(&["SELECT count(*) FROM t WHERE label = ", ""], &[Some("x' OR '1'='1")])).await,
+            vec![vec![Value::from(0)]],
+            "{label}"
+        );
+
+        // Explain with the values bound.
+        let plan = s
+            .explain_with(
+                String::new(),
+                Some(bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("2")])),
+                ns.clone(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(plan.raw.contains("query_block") || plan.raw.contains("\"table\""), "{label}: {}", plan.raw);
+        run(&s, "DROP DATABASE rustgrip_params_test").await;
+        s.close().await;
+    }
+}

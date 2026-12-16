@@ -516,3 +516,36 @@ async fn busy_timeout_and_wal() {
     s.close().await;
     sh(&srv, &format!("rm -rf {dir}")).await;
 }
+
+/// Query parameters: the sqlite3 shell has no bind API, so the values are written in as
+/// literals, with the quoting of the data editor. They read back exactly.
+#[tokio::test(flavor = "multi_thread")]
+async fn query_parameters_inlined() {
+    use super::params::{BoundStatement, tests::bound};
+    let Some(srv) = server() else { return };
+    let (s, dir) = fresh(&srv).await;
+    run(&s, "CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT, n)").await;
+    let exec = |b: Vec<BoundStatement>| {
+        tokio::time::timeout(Duration::from_secs(60), s.execute_with(String::new(), Some(b), None))
+    };
+    let awkward = "it's -- \"x\"; ; \r\n\\ end";
+    let r = exec(vec![
+        bound(&["INSERT INTO t (label, n) VALUES (", ", ", ") -- trailing comment"], &[Some(awkward), Some("7")]),
+        bound(&["INSERT INTO t (label, n) VALUES (", ", ", ")"], &[None, None]),
+        bound(&["SELECT label, n, typeof(n) FROM t WHERE id = ", ""], &[Some("1")]),
+        bound(&["SELECT count(*) FROM t WHERE label IS ", ""], &[None]),
+    ])
+    .await
+    .expect("no hang");
+    assert_eq!(r.error, None);
+    assert_eq!(r.results.len(), 4);
+    assert_eq!(r.results[2].rows[0], vec![Value::from(awkward), Value::from(7), Value::from("integer")]);
+    assert_eq!(r.results[3].rows[0][0], Value::from(1));
+    let plan = s
+        .explain_with(String::new(), Some(bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("1")])), None, false)
+        .await
+        .unwrap();
+    assert!(plan.query.ends_with("WHERE id = 1"), "{}", plan.query);
+    s.close().await;
+    sh(&srv, &format!("rm -rf {dir}")).await;
+}
