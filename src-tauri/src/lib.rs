@@ -751,6 +751,20 @@ async fn save_text_file(state: State<'_, AppState>, path: String, contents: Stri
     Ok(())
 }
 
+/// Writes a result held by the interface as an Excel workbook (a file picked in a save dialog).
+#[tauri::command]
+async fn save_xlsx(
+    state: State<'_, AppState>,
+    path: String,
+    columns: Vec<db::transfer::xlsx::ResultColumn>,
+    rows: Vec<Vec<serde_json::Value>>,
+) -> Result<()> {
+    state.check(&path, Access::Write)?;
+    tokio::task::spawn_blocking(move || db::transfer::xlsx::write_result(&path, columns, rows))
+        .await
+        .map_err(|e| Error::msg(e.to_string()))?
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FileFilter {
@@ -878,6 +892,7 @@ pub fn run() {
             import_csv,
             read_text_file,
             save_text_file,
+            save_xlsx,
             pick_file,
             docker_discover,
             load_ui_state,
