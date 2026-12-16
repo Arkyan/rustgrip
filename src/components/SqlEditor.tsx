@@ -34,7 +34,27 @@ const language = (kind: DbKind | null) =>
 const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
 
+/** The cursor of each console (line, column), for the status bar. */
+const cursors = new Map<string, [number, number]>();
+const cursorListeners = new Set<() => void>();
+export const cursorPos = {
+  get: (tabId: string) => cursors.get(tabId) ?? null,
+  subscribe(l: () => void) {
+    cursorListeners.add(l);
+    return () => {
+      cursorListeners.delete(l);
+    };
+  },
+};
+function setCursor(tabId: string, line: number, col: number) {
+  const prev = cursors.get(tabId);
+  if (prev && prev[0] === line && prev[1] === col) return;
+  cursors.set(tabId, [line, col]);
+  cursorListeners.forEach((l) => l());
+}
+
 export function disposeModel(tabId: string) {
+  cursors.delete(tabId);
   const model = models.get(tabId);
   if (model) setEditorKind(model, null);
   model?.dispose();
@@ -165,6 +185,8 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => actions.current.runCurrent());
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => actions.current.runAll());
 
+    const cursorSub = ed.onDidChangeCursorPosition((e) => currentTab.current && setCursor(currentTab.current, e.position.lineNumber, e.position.column));
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sub = ed.onDidChangeModelContent(() => {
       clearTimeout(timer);
@@ -174,6 +196,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     return () => {
       clearTimeout(timer);
       sub.dispose();
+      cursorSub.dispose();
       if (currentTab.current) viewStates.set(currentTab.current, ed.saveViewState());
       ed.dispose();
       editor.current = null;
@@ -198,6 +221,8 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
       if (vs) ed.restoreViewState(vs);
     }
     currentTab.current = tab.id;
+    const at = ed.getPosition();
+    if (at) setCursor(tab.id, at.lineNumber, at.column);
     ed.focus();
   }, [tab.id]); // eslint-disable-line react-hooks/exhaustive-deps
 

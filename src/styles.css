@@ -31,6 +31,25 @@
   --tint: 255, 255, 255;
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   --radius: 7px;
+  /* Design scale: controls, radii, type, icons, elevation. */
+  --ctl-h: 28px; /* buttons, selects and inputs of toolbars */
+  --ctl-h-sm: 24px; /* dense controls: grid toolbar, segmented, chips */
+  --toolbar-h: 42px; /* main toolbar of a tab */
+  --subbar-h: 36px; /* secondary bars: grid toolbar, paging, status */
+  --r-sm: 4px;
+  --r-ctl: 6px;
+  --r-lg: 9px;
+  --r-xl: 12px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-ctl: 12.5px;
+  --icon: 14px; /* icons of buttons; 12 inline, 16 headers */
+  --focus-ring: color-mix(in srgb, var(--accent) 70%, transparent);
+  --shadow-sm: 0 1px 2px #0006;
+  --shadow-pop: 0 14px 40px #000b; /* menus, toasts, popovers */
+  --shadow-modal: 0 24px 64px #000a;
+  --backdrop: #0008;
+  --shadow-card: 0 6px 20px #0007; /* cards on a canvas */
   color-scheme: dark;
 }
 
@@ -66,6 +85,11 @@
   --logo-tile-line: #dfe2e8;
   --tint: 0, 0, 0;
   --mariadb-mark: #000000;
+  --shadow-sm: 0 1px 2px #0000001f;
+  --shadow-pop: 0 10px 30px #0000002e, 0 1px 3px #0000001a;
+  --shadow-modal: 0 24px 64px #00000038;
+  --backdrop: #0f111566;
+  --shadow-card: 0 4px 14px #0000001c, 0 1px 2px #00000014;
   color-scheme: light;
 }
 
@@ -150,66 +174,94 @@ textarea {
   }
 }
 
+/* Buttons. One look per role:
+ *  .btn            secondary (boxed): the other actions of a toolbar or a dialog
+ *  .btn-primary    the main action of a toolbar or a dialog (Run, Save, Connect)
+ *  .btn-ghost      flat tools (Format, History, Export)
+ *  .btn-icon       icon-only modifier of .btn (square); .icon-btn is the small icon-only button of rows and heads
+ *  .btn-stop / .btn-danger  stop a run / destructive confirm */
 .icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  flex-shrink: 0;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: transparent;
   color: var(--fg-2);
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--fg);
 }
-.icon-btn.danger:hover {
+.icon-btn:active:not(:disabled) {
+  background: var(--bg-3);
+}
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.icon-btn.danger:hover:not(:disabled) {
   color: var(--err);
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 11px;
+  flex-shrink: 0;
+  height: var(--ctl-h);
+  padding: 0 10px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   color: var(--fg);
+  font-size: var(--fs-ctl);
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.12s, border-color 0.12s, transform 0.05s;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.btn > svg,
+.icon-btn > svg {
+  flex-shrink: 0;
+}
+.toolbar .btn > svg,
+.grid-toolbar .btn > svg {
+  width: var(--icon);
+  height: var(--icon);
 }
 .btn:hover:not(:disabled) {
   background: var(--bg-3);
+  border-color: color-mix(in srgb, var(--line-2) 60%, var(--fg-3));
 }
 .btn:active:not(:disabled) {
-  transform: translateY(1px);
+  background: var(--bg-hover);
 }
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
-.btn-primary {
+.btn-primary,
+.btn-run {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled) {
-  background: var(--accent-2);
-}
-.btn-run {
-  color: var(--ok);
-  border-color: #4ade8040;
-  background: #4ade8012;
-}
+.btn-primary:hover:not(:disabled),
 .btn-run:hover:not(:disabled) {
-  background: #4ade8022 !important;
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+}
+.btn-primary:active:not(:disabled),
+.btn-run:active:not(:disabled) {
+  background: var(--accent);
 }
 .btn-ghost {
   background: transparent;
@@ -217,20 +269,47 @@ textarea {
   color: var(--fg-2);
 }
 .btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
   color: var(--fg);
+}
+.btn-ghost:active:not(:disabled) {
+  background: var(--bg-3);
+}
+.btn-icon {
+  width: var(--ctl-h);
+  padding: 0;
+}
+
+/* Visible focus for keyboard users, the same everywhere. */
+:where(button, select, a, summary, [tabindex], input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.btn-primary:focus-visible,
+.btn-run:focus-visible {
+  outline-offset: 2px;
 }
 
 .select {
-  height: 28px;
-  padding: 0 8px;
+  height: var(--ctl-h);
+  padding: 0 6px 0 8px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
+  font-size: var(--fs-ctl);
   outline: none;
   max-width: 220px;
+  cursor: pointer;
+  transition: border-color 0.12s;
 }
-.select:focus {
+.select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--line-2) 60%, var(--fg-3));
+}
+.select:focus,
+.select:focus-visible {
   border-color: var(--accent);
+  outline: none;
 }
 
 kbd {
@@ -531,17 +610,32 @@ kbd {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 12px;
+  gap: 4px;
+  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
+  padding: 0 10px;
   border-bottom: 1px solid var(--line);
+  background: var(--bg);
   flex-shrink: 0;
 }
-.toolbar .sep {
+/* A group of related controls; groups are split by .sep. */
+.tb-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.toolbar .sep,
+.grid-toolbar .sep {
   width: 1px;
   height: 18px;
   background: var(--line-2);
-  margin: 0 2px;
+  margin: 0 6px;
+  flex-shrink: 0;
+}
+.grid-toolbar .sep {
+  height: 16px;
+  margin: 0 4px;
 }
 .toolbar .small {
   display: inline-flex;
@@ -590,6 +684,78 @@ kbd {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.results-pane[hidden] {
+  display: none;
+}
+/* Console toolbars: on a narrow window the labels of the tools go, their icons stay. */
+.console-toolbar {
+  container-type: inline-size;
+  overflow: hidden;
+}
+@container (max-width: 860px) {
+  .tb-label {
+    display: none;
+  }
+  .console-toolbar .btn:has(.tb-label) {
+    width: var(--ctl-h);
+    padding: 0;
+  }
+}
+.tb-pickers {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.tb-pickers .select {
+  min-width: 90px;
+  flex-shrink: 1;
+}
+
+/* ---------- console status bar ---------- */
+.console-status {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cs-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.cs-item > svg {
+  flex-shrink: 0;
+}
+.cs-item.err {
+  color: var(--err);
+}
+.cs-conn {
+  color: var(--fg);
+  font-weight: 550;
+}
+.cs-conn .conn-color {
+  height: 12px;
+}
+.cs-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+.cs-cursor {
+  font-variant-numeric: tabular-nums;
+}
+.cs-toggle {
+  width: 22px;
+  height: 20px;
 }
 .stmt-flash {
   background: #f9731630;
@@ -828,7 +994,7 @@ kbd {
   z-index: 50;
   display: grid;
   place-items: center;
-  background: #0008;
+  background: var(--backdrop);
   backdrop-filter: blur(3px);
   animation: fade 0.12s ease-out;
 }
@@ -840,7 +1006,7 @@ kbd {
   background: var(--bg-1);
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  box-shadow: 0 24px 64px #000a;
+  box-shadow: var(--shadow-modal);
   animation: pop 0.14s ease-out;
 }
 @keyframes fade {
@@ -1093,7 +1259,7 @@ kbd {
   border-radius: 9px;
   background: var(--bg-2);
   border: 1px solid var(--line-2);
-  box-shadow: 0 10px 30px #0008;
+  box-shadow: var(--shadow-pop);
   animation: pop 0.14s ease-out;
   user-select: text;
   word-break: break-word;
@@ -1268,7 +1434,7 @@ kbd {
 .segmented button.on {
   background: var(--bg-3);
   color: var(--fg);
-  box-shadow: 0 1px 2px #0006;
+  box-shadow: var(--shadow-sm);
 }
 .where-editor {
   flex: 1;
@@ -1296,7 +1462,7 @@ kbd {
   width: 232px;
   padding-right: 44px;
   color-scheme: dark;
-  box-shadow: 0 6px 18px #0009;
+  box-shadow: var(--shadow-pop);
 }
 .gc.editing.picker input[type="date"] {
   width: 180px;
@@ -1340,7 +1506,7 @@ kbd {
   border-radius: 9px;
   background: var(--bg-2);
   border: 1px solid var(--line-2);
-  box-shadow: 0 14px 40px #000b;
+  box-shadow: var(--shadow-pop);
   animation: pop 0.08s ease-out;
 }
 .ctx-item {
@@ -1864,7 +2030,7 @@ kbd {
   background: var(--bg-1);
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  box-shadow: 0 24px 64px #000b;
+  box-shadow: var(--shadow-modal);
   animation: pop 0.12s ease-out;
   overflow: hidden;
 }
@@ -2161,16 +2327,16 @@ kbd {
   border-radius: 9px;
   background: var(--bg-1);
   border: 1px solid var(--line-2);
-  box-shadow: 0 6px 20px #0007;
+  box-shadow: var(--shadow-card);
   overflow: visible;
   cursor: default;
 }
 .er-card.hot {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 8px 26px #000a;
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-card);
 }
 .er-card.found {
-  box-shadow: 0 0 0 3px #fbbf2480, 0 8px 26px #000a;
+  box-shadow: 0 0 0 3px #fbbf2480, var(--shadow-card);
 }
 .er-head {
   display: flex;
@@ -2296,7 +2462,7 @@ kbd {
   border-radius: 11px;
   background: var(--bg-2);
   border: 1px solid var(--accent);
-  box-shadow: 0 12px 34px #000b;
+  box-shadow: var(--shadow-pop);
   animation: pop 0.16s ease-out;
 }
 .update-text {
@@ -2592,7 +2758,7 @@ kbd {
   border-radius: 6px;
   border: 1px solid var(--accent);
   background: var(--bg-2);
-  box-shadow: 0 6px 20px #0008;
+  box-shadow: var(--shadow-pop);
   font-size: 12.5px;
   pointer-events: none;
 }
@@ -2630,7 +2796,7 @@ kbd {
   border-radius: 6px;
   background: var(--bg-2);
   border: 1px solid var(--line);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-pop);
   font-size: 12px;
   white-space: nowrap;
 }
