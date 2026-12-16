@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, quoteIdent, type ConnectInfo, type ConnectionConfig, type ScriptResult } from "./api";
+import { api, errorMessage, quoteIdent, type ConnectInfo, type ConnectionConfig, type ScriptResult, type StatementResult } from "./api";
 import { schema } from "./schema";
 import { Sidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
@@ -9,23 +9,35 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { ImportHost } from "./components/ImportDialog";
 import { DialogHost } from "./components/Dialogs";
 import { CreateTableHost } from "./components/TableOps";
+import { CompareHost, type CompareRef } from "./components/SchemaCompare";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
 import { disposeModel } from "./components/SqlEditor";
+import type { QbQuery } from "./queryBuilder";
+import { t, tn, useLang } from "./i18n";
+import { confirmDialog } from "./components/Dialogs";
+import { appendPage, crossesConfirm, dropCursor, pagedIndex, PAGE_SIZE } from "./paging";
+import { resultEdits } from "./resultEdit";
 
 export interface ConsoleTab {
   id: string;
-  /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`; default is a SQL console. */
-  kind?: "console" | "table" | "diagram";
+  /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`,
+   *  "builder" = visual query editor, "compare" = schema comparison (source = connId / namespace);
+   *  default is a SQL console. */
+  kind?: "console" | "table" | "diagram" | "builder" | "compare";
   table?: string;
-  view?: "data" | "structure";
+  view?: "data" | "structure" | "ddl";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
   filter?: string;
   connId: string | null;
   namespace: string | null;
   title: string;
   sql: string;
+  /** Visual query editor state ("builder" tabs). */
+  query?: QbQuery;
+  /** Target of a "compare" tab. */
+  compare?: { targetConnId: string; targetNamespace: string };
 }
 
 export interface ConnState {
@@ -40,6 +52,10 @@ export interface RunState {
   startedAt?: number;
   /** The user pressed Stop: the resulting error is a cancellation, not a failure. */
   cancelled?: boolean;
+  /** Fetching more rows of a result that stopped at the row cap ("all": until the end). */
+  loading?: "more" | "all";
+  /** The SQL that gave `result` (to match each result to its statement). */
+  sql?: string;
 }
 
 const STORAGE_KEY = "rustgrip.consoles.v1";
@@ -58,17 +74,23 @@ let counter = 0;
 const newId = () => `c${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 export default function App() {
+  // The whole tree re-renders in the new language (no memoized components).
+  useLang();
   const [connections, setConnections] = useState<ConnectionConfig[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
   const [conn, setConn] = useState<Record<string, ConnState>>({});
   const [tabs, setTabs] = useState<ConsoleTab[]>(() => loadConsoles().tabs);
   const [active, setActive] = useState<string | null>(() => loadConsoles().active);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
-  const [dialog, setDialog] = useState<{ editing: ConnectionConfig | null } | null>(null);
+  const [dialog, setDialog] = useState<{ editing: ConnectionConfig | null; preset?: Partial<ConnectionConfig> } | null>(null);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const runsRef = useRef(runs);
+  runsRef.current = runs;
 
   useEffect(() => {
     api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)));
+    api.listFolders().then(setFolders, (e) => toast.error(errorMessage(e)));
   }, []);
 
   // Persist consoles (debounced) so SQL survives restarts, like DataGrip scratch consoles.
@@ -106,7 +128,7 @@ export default function App() {
   const openConsole = useCallback(
     (connId: string | null, namespace: string | null = null, sql = "") => {
       const c = connections.find((x) => x.id === connId);
-      const sameConn = tabsRef.current.filter((t) => t.connId === connId && t.kind !== "table").length;
+      const sameConn = tabsRef.current.filter((t) => t.connId === connId && (t.kind ?? "console") === "console").length;
       const tab: ConsoleTab = {
         id: newId(),
         connId,
@@ -141,6 +163,14 @@ export default function App() {
     if (!ids.length) return;
     const gone = new Set(ids);
     ids.forEach(disposeModel);
+    ids.forEach(resultEdits.clear);
+    // A result left open past the row cap holds its connection: let it go.
+    for (const id of ids) {
+      const tab = tabsRef.current.find((x) => x.id === id);
+      const result = runsRef.current[id]?.result;
+      const at = result ? pagedIndex(result) : -1;
+      if (tab?.connId && result && at >= 0) api.releaseRows(tab.connId, result.results[at].cursor!).catch(() => {});
+    }
     setTabs((t) => {
       const next = t.filter((x) => !gone.has(x.id));
       setActive((a) => {
@@ -160,7 +190,33 @@ export default function App() {
   const openDiagram = useCallback((connId: string, namespace: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "diagram" && t.connId === connId && t.namespace === namespace);
     if (existing) return setActive(existing.id);
-    const tab: ConsoleTab = { id: newId(), kind: "diagram", connId, namespace, title: `ER · ${namespace}`, sql: "" };
+    const tab: ConsoleTab = { id: newId(), kind: "diagram", connId, namespace, title: `${t("ER")} · ${namespace}`, sql: "" };
+    setTabs((t) => [...t, tab]);
+    setActive(tab.id);
+  }, []);
+
+  const openBuilder = useCallback(
+    (connId: string, namespace: string | null) => {
+      const ns = namespace ?? connections.find((c) => c.id === connId)?.database ?? conn[connId]?.info?.namespaces[0] ?? "";
+      const n = tabsRef.current.filter((t) => t.kind === "builder" && t.connId === connId && t.namespace === ns).length;
+      const tab: ConsoleTab = { id: newId(), kind: "builder", connId, namespace: ns, title: `${t("Query")} · ${ns}${n ? ` (${n + 1})` : ""}`, sql: "" };
+      setTabs((t) => [...t, tab]);
+      setActive(tab.id);
+      if (conn[connId]?.status !== "connected") connect(connId);
+    },
+    [connections, conn, connect],
+  );
+
+  const openCompare = useCallback((source: CompareRef, target: CompareRef) => {
+    const tab: ConsoleTab = {
+      id: newId(),
+      kind: "compare",
+      connId: source.connId,
+      namespace: source.namespace,
+      compare: { targetConnId: target.connId, targetNamespace: target.namespace },
+      title: `${t("Compare")} · ${source.namespace} → ${target.namespace}`,
+      sql: "",
+    };
     setTabs((t) => [...t, tab]);
     setActive(tab.id);
   }, []);
@@ -184,15 +240,28 @@ export default function App() {
     async (tabId: string, sql: string) => {
       const tab = tabsRef.current.find((t) => t.id === tabId);
       if (!tab?.connId || !sql.trim()) return;
+      // Edits of the current results are lost with them.
+      const pending = resultEdits.pending(tabId);
+      if (pending) {
+        const discard = await confirmDialog({
+          title: t("Unsaved changes"),
+          message: tn(pending, "Discard {n} unsaved change?", "Discard {n} unsaved changes?"),
+          confirmLabel: t("Discard and run"),
+          danger: true,
+        });
+        if (!discard) return;
+      }
+      resultEdits.clear(tabId);
       if (conn[tab.connId]?.status !== "connected") {
         if (!(await connect(tab.connId))) return;
       }
       const startedAt = Date.now();
+      runGen.current.set(tabId, (runGen.current.get(tabId) ?? 0) + 1);
       cancelledTabs.current.delete(tabId);
       setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt } }));
       try {
         const result = await api.execute(tab.connId, sql, tab.namespace);
-        setRuns((r) => ({ ...r, [tabId]: { running: false, result, cancelled: r[tabId]?.cancelled } }));
+        setRuns((r) => ({ ...r, [tabId]: { running: false, result, sql, cancelled: r[tabId]?.cancelled } }));
         const withRows = result.results.filter((x) => x.columns.length);
         history.add({
           connId: tab.connId,
@@ -204,7 +273,7 @@ export default function App() {
           rows: withRows.length ? withRows.reduce((n, x) => n + x.rows.length, 0) : result.results.reduce((n, x) => n + x.rowsAffected, 0),
           error: result.error,
           cancelled: cancelledTabs.current.has(tabId),
-        });
+        }, connections.find((c) => c.id === tab.connId)?.kind);
         // DDL may have changed the schema: drop the cache so the tree reloads.
         if (/^\s*(create|alter|drop|rename)\b/im.test(sql)) schema.clear(tab.connId);
       } catch (e) {
@@ -215,6 +284,75 @@ export default function App() {
   );
 
   const cancelledTabs = useRef(new Set<string>());
+  /** Bumped by each run of a tab, so a page loading for the previous result is dropped. */
+  const runGen = useRef(new Map<string, number>());
+  /** Tabs loading more rows; `stop` ends "Load all" after the current page. */
+  const loading = useRef(new Map<string, { stop: boolean }>());
+
+  const loadMore = useCallback(async (tabId: string, all: boolean) => {
+    const connId = tabsRef.current.find((t) => t.id === tabId)?.connId;
+    let result = runsRef.current[tabId]?.result;
+    if (!connId || !result || loading.current.has(tabId)) return;
+    const job = { stop: false };
+    loading.current.set(tabId, job);
+    const gen = runGen.current.get(tabId);
+    const current = () => runGen.current.get(tabId) === gen;
+    const update = (patch: Partial<RunState>) => current() && setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], ...patch } }));
+    update({ loading: all ? "all" : "more" });
+    try {
+      for (;;) {
+        const at = pagedIndex(result);
+        if (at < 0) break;
+        const before = result.results[at].rows.length;
+        let page;
+        try {
+          page = await api.fetchRows(connId, result.results[at].cursor!, PAGE_SIZE);
+        } catch (e) {
+          if (current()) {
+            update({ result: dropCursor(result) });
+            toast.error(errorMessage(e));
+          }
+          break;
+        }
+        if (!current()) break;
+        // Rows saved meanwhile (edited in place) are in the latest copy.
+        result = appendPage(runsRef.current[tabId]?.result ?? result, page);
+        update({ result });
+        if (!all || !page.more || job.stop) break;
+        if (crossesConfirm(before, before + page.rows.length)) {
+          const go = await confirmDialog({
+            title: t("Load all rows"),
+            message: t("{n} rows are loaded and there are more. Keep loading until the end? A very large result uses a lot of memory.", {
+              n: before + page.rows.length,
+            }),
+            confirmLabel: t("Keep loading"),
+          });
+          if (!go || job.stop || !current()) break;
+        }
+      }
+    } finally {
+      loading.current.delete(tabId);
+      update({ loading: undefined });
+    }
+  }, []);
+
+  /** Puts a console result edited in place (and saved) back into its run. */
+  const patchResult = useCallback((tabId: string, index: number, set: StatementResult) => {
+    setRuns((r) => {
+      const run = r[tabId];
+      if (!run?.result?.results[index]) return r;
+      const results = run.result.results.slice();
+      results[index] = set;
+      const next = { ...r, [tabId]: { ...run, result: { ...run.result, results } } };
+      runsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const stopLoading = useCallback((tabId: string) => {
+    const job = loading.current.get(tabId);
+    if (job) job.stop = true;
+  }, []);
   const cancel = useCallback(async (tabId: string) => {
     const tab = tabsRef.current.find((t) => t.id === tabId);
     if (!tab?.connId) return;
@@ -223,18 +361,26 @@ export default function App() {
     try {
       await api.cancelQuery(tab.connId);
     } catch (e) {
-      toast.error(`Couldn't cancel: ${errorMessage(e)}`);
+      toast.error(t("Couldn't cancel: {error}", { error: errorMessage(e) }));
     }
   }, []);
 
   const saved = async (c: ConnectionConfig) => {
     setConnections((list) => (list.some((x) => x.id === c.id) ? list.map((x) => (x.id === c.id ? c : x)) : [...list, c]));
     setDialog(null);
+    if (c.folder && !folders.includes(c.folder)) setFolders((f) => [...f, c.folder!]);
     if (conn[c.id]?.status === "connected") await disconnect(c.id);
   };
 
   const remove = async (c: ConnectionConfig) => {
-    if (!confirm(`Delete connection "${c.name}"?`)) return;
+    const ok = await confirmDialog({
+      title: t("Delete connection"),
+      message: t("Delete the connection “{name}” and its stored passwords? The database itself isn't touched.", { name: c.name }),
+      confirmLabel: t("Delete"),
+      danger: true,
+    });
+    if (!ok) return;
+    if (conn[c.id]?.status === "connected") await disconnect(c.id);
     try {
       await api.deleteConnection(c.id);
       setConnections((list) => list.filter((x) => x.id !== c.id));
@@ -284,10 +430,14 @@ export default function App() {
     <div className="app">
       <Sidebar
         connections={connections}
+        folders={folders}
         conn={conn}
         onConnect={connect}
         onDisconnect={disconnect}
-        onNew={() => setDialog({ editing: null })}
+        onNew={(preset) => setDialog({ editing: null, preset })}
+        onFoldersChanged={setFolders}
+        onConnectionChanged={(c) => setConnections((list) => list.map((x) => (x.id === c.id ? c : x)))}
+        onReloadConnections={() => api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)))}
         onEdit={(c) => setDialog({ editing: c })}
         onDelete={remove}
         onOpenConsole={openConsole}
@@ -296,6 +446,7 @@ export default function App() {
           setTabs((ts) => ts.map((t) => (t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === from ? { ...t, table: to, title: to } : t)))
         }
         onOpenDiagram={openDiagram}
+        onOpenBuilder={openBuilder}
         onTableDropped={(connId, ns, table) =>
           closeTabs(tabsRef.current.filter((t) => t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === table).map((t) => t.id))
         }
@@ -314,17 +465,23 @@ export default function App() {
         onUpdate={updateTab}
         onRun={run}
         onCancel={cancel}
+        onLoadMore={loadMore}
+        onStopLoading={stopLoading}
+        onPatchResult={patchResult}
         onOpenConsole={openConsole}
         onNewConnection={() => setDialog({ editing: null })}
         onConnect={connect}
         onOpenTable={openTable}
       />
-      {dialog && <ConnectionDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={saved} />}
+      {dialog && (
+        <ConnectionDialog editing={dialog.editing} preset={dialog.preset} folders={folders} onClose={() => setDialog(null)} onSaved={saved} />
+      )}
       {paletteOpen && (
         <CommandPalette
           connections={connections}
           conn={conn}
           tabs={tabs}
+          activeTab={active}
           onClose={() => setPaletteOpen(false)}
           onOpenTable={openTable}
           onOpenConsole={openConsole}
@@ -332,6 +489,7 @@ export default function App() {
           onConnect={connect}
           onNewConnection={() => setDialog({ editing: null })}
           onHistory={() => commands.emit("history:open")}
+          onOpenBuilder={openBuilder}
           onCloseAll={() => closeTabs(tabsRef.current.map((t) => t.id))}
           quote={(connId, name) => {
             const kind = connections.find((c) => c.id === connId)?.kind;
@@ -343,6 +501,7 @@ export default function App() {
       <ContextMenuHost />
       <ImportHost />
       <CreateTableHost />
+      <CompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openCompare} />
       <DialogHost />
       <UpdateBanner />
     </div>

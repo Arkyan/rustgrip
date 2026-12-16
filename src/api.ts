@@ -1,14 +1,26 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RebuildSpec } from "./ddl";
+import { translateBackend } from "./i18n";
 
 export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
 
-export type SshAuth = { type: "password" } | { type: "key"; path: string };
+/** "agent": the keys of the user's SSH agent (OpenSSH agent / Pageant, SSH_AUTH_SOCK). */
+export type SshAuth = { type: "password" } | { type: "key"; path: string } | { type: "agent" };
+
+/** A host the SSH server is reached through (ProxyJump). */
+export interface JumpHost {
+  host: string;
+  port: number;
+  user: string;
+  auth: SshAuth;
+}
 
 export interface SshConfig {
   host: string;
   port: number;
   user: string;
   auth: SshAuth;
+  jump?: JumpHost | null;
 }
 
 export interface ConnectionConfig {
@@ -23,12 +35,30 @@ export interface ConnectionConfig {
   ssh?: SshConfig | null;
   color?: string | null;
   dockerContainer?: string | null;
+  /** TLS to the server; "prefer" (the default) doesn't check the certificate. */
+  sslMode?: SslMode;
+  /** CA certificate (PEM) to verify the server with, instead of the system roots. */
+  sslCa?: string | null;
+  /** Client certificate and its unencrypted private key (PEM paths, picked in a file dialog), for mutual TLS. */
+  sslCert?: string | null;
+  sslKey?: string | null;
+  /** Folder (project) the connection is filed under; null = top level. */
+  folder?: string | null;
+}
+
+export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
+
+export interface FileFilter {
+  name: string;
+  extensions: string[];
 }
 
 /** `undefined` keeps the stored secret, `""` clears it. */
 export interface Secrets {
   password?: string;
   sshSecret?: string;
+  /** Password or key passphrase of the jump host. */
+  jumpSecret?: string;
 }
 
 export interface ConnectInfo {
@@ -87,6 +117,34 @@ export interface StatementResult {
   rowsAffected: number;
   truncated: boolean;
   elapsedMs: number;
+  /** The console query paused on this result (row cap reached): more rows can be fetched with it. */
+  cursor?: number | null;
+  /** The table the result can be edited in (from the driver's column metadata). */
+  source?: ResultSource | null;
+  /** Why it can't be (results with columns only). */
+  readOnly?: SourceReadOnly | null;
+}
+
+/** The single base table a console result comes from. */
+export interface ResultSource {
+  namespace: string;
+  table: string;
+  /** For each result column, the table column it shows; null for computed columns. */
+  columns: (string | null)[];
+  /** Columns identifying a row: the primary key, or a unique key on NOT NULL columns. */
+  key: string[];
+}
+
+export type SourceReadOnly = "computed" | "severalTables" | "view" | "temporary" | "unknownTable" | "noKey" | "keyMissing";
+
+/** The next rows of a paused console result. */
+export interface ResultPage {
+  rows: Cell[][];
+  /** More rows remain; otherwise the result is complete (and released by the backend). */
+  more: boolean;
+  /** Results of the statements after the paged one, run once its rows were all read. */
+  rest: StatementResult[];
+  error: string | null;
 }
 
 export interface ScriptResult {
@@ -146,6 +204,35 @@ export interface SchemaGraph {
   foreignKeys: ForeignKey[];
 }
 
+export interface SnapshotIndex {
+  name: string;
+  /** "(expression)" for an expression part. */
+  columns: string[];
+  unique: boolean;
+  primary: boolean;
+  /** Backs a constraint (Postgres UNIQUE / PRIMARY KEY, SQLite UNIQUE in the table definition). */
+  constraint: boolean;
+  /** pg_get_indexdef on Postgres, the stored sql on SQLite. */
+  definition: string | null;
+}
+
+export interface SnapshotTable {
+  name: string;
+  kind: "table" | "view";
+  columns: ColumnInfo[];
+  foreignKeys: ForeignKey[];
+  indexes: SnapshotIndex[];
+  /** Definitions are `CHECK (...)`. */
+  checks: { name: string; definition: string }[];
+  /** View: its query (its CREATE VIEW on SQLite). SQLite table: its CREATE TABLE. */
+  definition: string | null;
+}
+
+/** The whole structure of a schema, for the schema comparison. */
+export interface SchemaSnapshot {
+  tables: SnapshotTable[];
+}
+
 export interface CsvPreview {
   delimiter: string;
   rows: string[][];
@@ -160,6 +247,12 @@ export interface CsvImport {
   /** Target column for each CSV column (null = skip). */
   mapping: (string | null)[];
   emptyAsNull: boolean;
+}
+
+/** A SQLite table rebuild: the whole script (pragmas and transaction included) and what it leaves out. */
+export interface RebuildPlan {
+  script: string[];
+  warnings: string[];
 }
 
 export interface DockerCandidate {
@@ -179,6 +272,11 @@ export const api = {
   saveConnection: (config: ConnectionConfig, secrets: Secrets) =>
     invoke<ConnectionConfig>("save_connection", { config, secrets }),
   deleteConnection: (id: string) => invoke<void>("delete_connection", { id }),
+  listFolders: () => invoke<string[]>("list_folders"),
+  addFolder: (name: string) => invoke<string>("add_folder", { name }),
+  renameFolder: (from: string, to: string) => invoke<string>("rename_folder", { from, to }),
+  deleteFolder: (name: string) => invoke<void>("delete_folder", { name }),
+  moveConnection: (id: string, folder: string | null) => invoke<ConnectionConfig>("move_connection", { id, folder }),
   testConnection: (config: ConnectionConfig, secrets: Secrets) =>
     invoke<string>("test_connection", { config, secrets }),
   connect: (id: string) => invoke<ConnectInfo>("connect", { id }),
@@ -190,15 +288,23 @@ export const api = {
   cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
+  fetchRows: (id: string, cursor: number, max: number) => invoke<ResultPage>("fetch_rows", { id, cursor, max }),
+  releaseRows: (id: string, cursor: number) => invoke<void>("release_rows", { id, cursor }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
   applyChanges: (id: string, namespace: string, table: string, changes: TableChanges) =>
     invoke<number>("apply_changes", { id, namespace, table, changes }),
   schemaGraph: (id: string, namespace: string) => invoke<SchemaGraph>("schema_graph", { id, namespace }),
+  schemaSnapshot: (id: string, namespace: string) => invoke<SchemaSnapshot>("schema_snapshot", { id, namespace }),
   tableMeta: (id: string, namespace: string, table: string) => invoke<TableMeta>("table_meta", { id, namespace, table }),
   runDdl: (id: string, statements: string[]) => invoke<void>("run_ddl", { id, statements }),
+  /** SQLite table rebuild: the script it would run (apply = false), or runs it and returns it. */
+  sqliteRebuild: (id: string, namespace: string, table: string, spec: RebuildSpec, apply: boolean) =>
+    invoke<RebuildPlan>("sqlite_rebuild", { id, namespace, table, spec, apply }),
+  /** Creation SQL of a table or view (SHOW CREATE / sqlite_master / rebuilt from the Postgres catalogs). */
+  tableDdl: (id: string, namespace: string, table: string) => invoke<string>("table_ddl", { id, namespace, table }),
   exportTable: (
     id: string,
-    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string },
+    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string; safeCsv?: boolean },
   ) => invoke<number>("export_table", { id, request }),
   dumpSchema: (id: string, namespace: string, path: string, includeData: boolean) =>
     invoke<number>("dump_schema", { id, namespace, path, includeData }),
@@ -207,6 +313,9 @@ export const api = {
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   saveTextFile: (path: string, contents: string) => invoke<void>("save_text_file", { path, contents }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
+  /** Native open / save dialog, run by the backend: only paths chosen there can be read or written. */
+  pickFile: (request: { save: boolean; title?: string; defaultName?: string; filters?: FileFilter[] }) =>
+    invoke<string | null>("pick_file", { request }),
 };
 
 export const KIND_LABEL: Record<DbKind, string> = {
@@ -228,6 +337,14 @@ export function quoteIdent(kind: DbKind, name: string): string {
   return '"' + name.replace(/"/g, '""') + '"';
 }
 
+/** SQL string literal. MySQL / MariaDB also treat backslash as an escape character
+ *  (unless NO_BACKSLASH_ESCAPES), so it's doubled there or a value could end the string. */
+export function sqlString(kind: DbKind, v: string): string {
+  let s = v.replace(/'/g, "''");
+  if (kind === "mysql" || kind === "mariadb") s = s.replace(/\\/g, "\\\\");
+  return `'${s}'`;
+}
+
 export function errorMessage(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+  return translateBackend(typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 }

@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, History, Plug, Plus, Search, SquareTerminal, Table, XCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
 import { KindIcon } from "./KindIcon";
 import { commands } from "../history";
+import { favorites } from "../favorites";
+import { LANGS, getLang, setLang, t } from "../i18n";
+import { THEMES, getThemePref, setThemePref } from "../theme";
+import { compareSchema } from "./SchemaCompare";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -13,7 +17,7 @@ interface Item {
   icon: ReactNode;
   label: string;
   detail?: string;
-  group: "Tables" | "Tabs" | "Connections" | "Actions";
+  group: "Tables" | "Tabs" | "Connections" | "Actions" | "Favorites";
   /** Enter. `alt` is Shift+Enter, `ctrl` is Ctrl+Enter (when they make sense). */
   run: () => void;
   alt?: () => void;
@@ -24,6 +28,8 @@ interface Props {
   connections: ConnectionConfig[];
   conn: Record<string, ConnState>;
   tabs: ConsoleTab[];
+  /** The active tab: its schema is where "Compare schema with…" starts from. */
+  activeTab?: string | null;
   onClose: () => void;
   onOpenTable: (connId: string, ns: string, table: string, view?: "data" | "structure") => void;
   onOpenConsole: (connId: string | null, ns?: string | null, sql?: string) => void;
@@ -31,6 +37,7 @@ interface Props {
   onConnect: (id: string) => void;
   onNewConnection: () => void;
   onHistory: () => void;
+  onOpenBuilder: (connId: string, ns: string | null) => void;
   onCloseAll: () => void;
   quote: (connId: string, name: string) => string;
 }
@@ -38,19 +45,19 @@ interface Props {
 /** Subsequence match with bonuses for prefixes and word starts; null = no match. */
 function score(text: string, q: string): number | null {
   if (!q) return 0;
-  const t = text.toLowerCase();
-  const idx = t.indexOf(q);
-  if (idx === 0) return 1000 - t.length;
-  if (idx > 0) return 700 - idx - t.length / 10 + (/[\s_.\-]/.test(t[idx - 1]) ? 100 : 0);
+  const low = text.toLowerCase();
+  const idx = low.indexOf(q);
+  if (idx === 0) return 1000 - low.length;
+  if (idx > 0) return 700 - idx - low.length / 10 + (/[\s_.\-]/.test(low[idx - 1]) ? 100 : 0);
   let ti = 0;
   let s = 300;
   for (const ch of q) {
-    const found = t.indexOf(ch, ti);
+    const found = low.indexOf(ch, ti);
     if (found < 0) return null;
     s -= found - ti;
     ti = found + 1;
   }
-  return s - t.length / 10;
+  return s - low.length / 10;
 }
 
 export function CommandPalette(p: Props) {
@@ -58,6 +65,7 @@ export function CommandPalette(p: Props) {
   const [active, setActive] = useState(0);
   const [tables, setTables] = useState<{ connId: string; ns: string; t: TableInfo }[]>([]);
   const list = useRef<HTMLDivElement>(null);
+  const saved = useSyncExternalStore(favorites.subscribe, favorites.all);
 
   // Gather the tables of every connected database (cached after the first time).
   useEffect(() => {
@@ -71,7 +79,7 @@ export function CommandPalette(p: Props) {
         jobs.push(
           schema.tables(c.id, ns).then(
             (ts) => {
-              for (const t of ts) found.push({ connId: c.id, ns, t });
+              for (const tb of ts) found.push({ connId: c.id, ns, t: tb });
               if (alive) setTables([...found]);
             },
             () => {},
@@ -88,26 +96,40 @@ export function CommandPalette(p: Props) {
     const out: Item[] = [];
     const connName = (id: string | null) => p.connections.find((c) => c.id === id)?.name ?? "";
     const multiConn = new Set(tables.map((x) => x.connId)).size > 1;
-    for (const { connId, ns, t } of tables) {
+    for (const { connId, ns, t: tb } of tables) {
       out.push({
-        key: `t:${connId}:${ns}:${t.name}`,
-        icon: t.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />,
-        label: t.name,
+        key: `t:${connId}:${ns}:${tb.name}`,
+        icon: tb.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />,
+        label: tb.name,
         detail: multiConn ? `${connName(connId)} · ${ns}` : ns,
         group: "Tables",
-        run: () => p.onOpenTable(connId, ns, t.name),
-        alt: () => p.onOpenTable(connId, ns, t.name, "structure"),
-        ctrl: () => p.onOpenConsole(connId, ns, `SELECT *\nFROM ${p.quote(connId, t.name)}\nLIMIT 500;`),
+        run: () => p.onOpenTable(connId, ns, tb.name),
+        alt: () => p.onOpenTable(connId, ns, tb.name, "structure"),
+        ctrl: () => p.onOpenConsole(connId, ns, `SELECT *\nFROM ${p.quote(connId, tb.name)}\nLIMIT 500;`),
       });
     }
-    for (const t of p.tabs) {
+    for (const tab of p.tabs) {
       out.push({
-        key: `tab:${t.id}`,
-        icon: t.kind === "table" ? <Table size={14} /> : <SquareTerminal size={14} />,
-        label: t.title,
-        detail: "open tab",
+        key: `tab:${tab.id}`,
+        icon: tab.kind === "table" ? <Table size={14} /> : <SquareTerminal size={14} />,
+        label: tab.title,
+        detail: t("open tab"),
         group: "Tabs",
-        run: () => p.onSelectTab(t.id),
+        run: () => p.onSelectTab(tab.id),
+      });
+    }
+    for (const f of saved) {
+      // On the connection it was saved from, or else the first connected one.
+      const connId = p.connections.some((c) => c.id === f.connId)
+        ? f.connId
+        : (p.connections.find((c) => p.conn[c.id]?.status === "connected") ?? p.connections[0])?.id ?? null;
+      out.push({
+        key: `f:${f.id}`,
+        icon: <Star size={14} className="fav-star" />,
+        label: f.name,
+        detail: [connName(connId), t("open in a new console")].filter(Boolean).join(" · "),
+        group: "Favorites",
+        run: () => p.onOpenConsole(connId, null, f.sql),
       });
     }
     for (const c of p.connections) {
@@ -116,28 +138,53 @@ export function CommandPalette(p: Props) {
         key: `c:${c.id}`,
         icon: <KindIcon kind={c.kind} size={15} />,
         label: c.name,
-        detail: connected ? "new console" : "connect",
+        detail: [c.folder, connected ? t("new console") : t("connect")].filter(Boolean).join(" · "),
         group: "Connections",
         run: () => (connected ? p.onOpenConsole(c.id) : p.onConnect(c.id)),
       });
     }
     const actions: [string, ReactNode, () => void, string?][] = [
-      ["New console", <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
-      ["New connection", <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
-      ["Query history", <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
-      ["Close all tabs", <XCircle size={14} />, p.onCloseAll],
-      ["Check for updates", <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
-      ["Connect all", <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
+      [t("New console"), <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
+      [t("New connection"), <Plus size={14} />, p.onNewConnection, "Ctrl+Shift+N"],
+      [t("Query history"), <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
+      [t("Favorite queries"), <Star size={14} />, () => commands.emit("favorites:open")],
+      [t("Save the console's query to favorites"), <StarPlus size={14} />, () => commands.emit("favorites:save"), "Ctrl+Shift+S"],
+      [
+        t("New query builder"),
+        <Workflow size={14} />,
+        () => {
+          const c = p.connections.find((x) => p.conn[x.id]?.status === "connected") ?? p.connections[0];
+          if (c) p.onOpenBuilder(c.id, null);
+        },
+      ],
+      [
+        t("Compare schema with…"),
+        <GitCompareArrows size={14} />,
+        () => {
+          // From the schema of the active tab when it has one.
+          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace);
+          compareSchema(tab ? { connId: tab.connId!, namespace: tab.namespace! } : null);
+        },
+      ],
+      [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],
+      [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
+      [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
+      ...LANGS.filter((l) => l.id !== getLang()).map(
+        (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
+      ),
+      ...THEMES.filter((th) => th.id !== getThemePref()).map(
+        (th): [string, ReactNode, () => void] => [`${t("Theme")}: ${t(th.label)}`, <SunMoon size={14} />, () => setThemePref(th.id)],
+      ),
     ];
     for (const [label, icon, run, hint] of actions) out.push({ key: `a:${label}`, icon, label, detail: hint, group: "Actions", run });
     return out;
-  }, [tables, p]);
+  }, [tables, saved, p]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
       // No query: tabs and actions first, then a few tables.
-      const order = { Tabs: 0, Actions: 1, Connections: 2, Tables: 3 };
+      const order = { Tabs: 0, Actions: 1, Favorites: 2, Connections: 3, Tables: 4 };
       return [...items].sort((a, b) => order[a.group] - order[b.group]).slice(0, 60);
     }
     return items
@@ -174,12 +221,12 @@ export function CommandPalette(p: Props) {
       <div className="palette" onKeyDown={onKey}>
         <div className="palette-input">
           <Search size={16} className="muted" />
-          <input autoFocus placeholder="Search tables, tabs, connections, actions…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input autoFocus placeholder={t("Search tables, tabs, connections, actions…")} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="palette-list" ref={list}>
           {shown.length === 0 && (
             <div className="palette-empty">
-              <Search size={18} /> Nothing matches “{query}”
+              <Search size={18} /> {t("Nothing matches “{query}”", { query })}
             </div>
           )}
           {shown.map((it, i) => {
@@ -187,7 +234,7 @@ export function CommandPalette(p: Props) {
             lastGroup = it.group;
             return (
               <div key={it.key}>
-                {header && <div className="pal-group">{header}</div>}
+                {header && <div className="pal-group">{t(header)}</div>}
                 <div className={`pal-item ${i === active ? "active" : ""}`} onMouseMove={() => setActive(i)} onClick={() => go(it)}>
                   <span className="pal-icon">{it.icon}</span>
                   <span className="pal-label">{it.label}</span>
@@ -199,7 +246,8 @@ export function CommandPalette(p: Props) {
         </div>
         <div className="palette-foot">
           <span>
-            <kbd>Enter</kbd> open · <kbd>Shift+Enter</kbd> structure · <kbd>Ctrl+Enter</kbd> query in console · <kbd>Esc</kbd> close
+            <kbd>Enter</kbd> {t("open")} · <kbd>Shift+Enter</kbd> {t("structure")} · <kbd>Ctrl+Enter</kbd> {t("query in console")} · <kbd>Esc</kbd>{" "}
+            {t("close")}
           </span>
         </div>
       </div>

@@ -7,9 +7,21 @@ type Col = { name: string; typeName: string; dataType: string; primaryKey: boole
 
 const col = (name: string, type: string, primaryKey = false, extra: string | null = null): Col => ({ name, typeName: type, dataType: type, primaryKey, extra });
 
-const vehicle = (i: number) =>
-  JSON.stringify({ model: -1041692462 + i, plate: `CXO${8670 + i}`, fuelLevel: 65.0, neonEnabled: [false, false, false, false], extras: { "1": false, "2": 1 }, neonColor: [255, 0, 255] });
+const FIRST = ["Alice", "Bruno", "Chloé", "David", "Emma", "Farid", "Grace", "Hugo", "Inès", "Jonas", "Karim", "Léa", "Marco", "Nina", "Oscar", "Paula", "Quentin", "Rosa", "Sami", "Tara"];
+const LAST = ["Martin", "Nguyen", "Garcia", "Schmidt", "Rossi", "Dubois", "Kowalski", "Silva", "Novak", "Moreau", "Jensen", "Haddad", "Laurent", "Okafor"];
+const person = (i: number) => [FIRST[i % FIRST.length], LAST[(i * 5 + Math.floor(i / 20)) % LAST.length]] as const;
+const pad = (n: number) => String(n).padStart(2, "0");
+const preferences = (i: number) =>
+  JSON.stringify({ theme: i % 3 ? "dark" : "light", newsletter: i % 2 === 0, language: ["en", "fr", "de", "es"][i % 4], tags: i % 5 ? ["vip"] : [] });
 
+const PRODUCTS: [string, number][] = [
+  ["Mechanical keyboard", 129.0], ["Wireless mouse", 49.9], ["27\" monitor", 329.0], ["USB-C hub", 39.5], ["Laptop stand", 59.0],
+  ["Noise-cancelling headphones", 249.0], ["Webcam 4K", 119.0], ["Desk lamp", 34.9], ["Ergonomic chair", 489.0], ["Standing desk", 699.0],
+  ["Cable kit", 19.9], ["External SSD 1 TB", 109.0],
+];
+const STATUS = ["paid", "shipped", "delivered", "delivered", "cancelled", "pending"];
+
+// A small shop: the demo data of `npm run dev` (and of the README screenshots).
 const tables: Record<string, { columns: Col[]; rows: Row[] }> = {
   users: {
     columns: [
@@ -19,17 +31,41 @@ const tables: Record<string, { columns: Col[]; rows: Row[] }> = {
       col("score", "REAL"),
       col("created_at", "DATETIME"),
       col("birthday", "DATE"),
-      col("vehicle", "JSON"),
+      col("preferences", "JSON"),
     ],
-    rows: Array.from({ length: 1234 }, (_, i) => [
+    rows: Array.from({ length: 1234 }, (_, i) => {
+      const [first, last] = person(i);
+      return [
+        i + 1,
+        `${first.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")}.${last.toLowerCase()}${i >= 20 ? i : ""}@example.com`,
+        `${first} ${last}`,
+        i % 7 ? Math.round(((i * 37) % 1000) * 1.3) / 10 : null,
+        `2024-${pad((i % 12) + 1)}-${pad((i % 28) + 1)} ${pad(8 + (i % 12))}:${pad((i * 7) % 60)}:${pad((i * 13) % 60)}`,
+        i % 3 ? `19${70 + (i % 30)}-${pad((i % 12) + 1)}-${pad(((i * 3) % 28) + 1)}` : null,
+        i % 4 ? preferences(i) : null,
+      ];
+    }),
+  },
+  products: {
+    columns: [col("id", "INTEGER", true, "auto_increment"), col("name", "TEXT"), col("price", "DECIMAL(10,2)"), col("stock", "INTEGER")],
+    rows: PRODUCTS.map(([name, price], i) => [i + 1, name, price, (i * 17) % 90]),
+  },
+  orders: {
+    columns: [col("id", "INTEGER", true, "auto_increment"), col("user_id", "INTEGER"), col("status", "TEXT"), col("total", "DECIMAL(10,2)"), col("created_at", "DATETIME")],
+    rows: Array.from({ length: 480 }, (_, i) => [
       i + 1,
-      `user${i + 1}@example.com`,
-      `User ${i + 1}`,
-      i % 7 ? Math.round(i * 13.7) / 10 : null,
-      `2024-0${(i % 9) + 1}-1${i % 10} 1${i % 10}:2${i % 10}:0${i % 10}`,
-      i % 3 ? `199${i % 10}-0${(i % 9) + 1}-2${i % 9}` : null,
-      i % 4 ? vehicle(i) : null,
+      ((i * 13) % 200) + 1,
+      STATUS[i % STATUS.length],
+      Math.round(((i * 97) % 900) * 100 + 1990) / 100,
+      `2024-${pad((i % 12) + 1)}-${pad((i % 28) + 1)} ${pad(9 + (i % 10))}:${pad((i * 11) % 60)}:00`,
     ]),
+  },
+  order_items: {
+    columns: [col("id", "INTEGER", true, "auto_increment"), col("order_id", "INTEGER"), col("product_id", "INTEGER"), col("quantity", "INTEGER"), col("unit_price", "DECIMAL(10,2)")],
+    rows: Array.from({ length: 1100 }, (_, i) => {
+      const p = (i * 5) % PRODUCTS.length;
+      return [i + 1, (i % 480) + 1, p + 1, (i % 3) + 1, PRODUCTS[p][1]];
+    }),
   },
   logs: {
     columns: [col("id", "INTEGER", true, "auto_increment"), col("user_id", "INTEGER"), col("action", "TEXT"), col("at", "DATETIME")],
@@ -37,21 +73,32 @@ const tables: Record<string, { columns: Col[]; rows: Row[] }> = {
   },
 };
 
-const fkLogsUsers = {
-  name: "fk_logs_user_id",
+const fk = (table: string, column: string, refTable: string, onDelete = "CASCADE") => ({
+  name: `fk_${table}_${column}`,
   namespace: "main",
-  table: "logs",
-  columns: ["user_id"],
+  table,
+  columns: [column],
   refNamespace: "main",
-  refTable: "users",
+  refTable,
   refColumns: ["id"],
   onUpdate: "NO ACTION",
-  onDelete: "CASCADE",
-};
+  onDelete,
+});
+const foreignKeys = [fk("logs", "user_id", "users"), fk("orders", "user_id", "users", "RESTRICT"), fk("order_items", "order_id", "orders"), fk("order_items", "product_id", "products", "RESTRICT")];
 
 let cancelSlow: (() => void) | null = null;
 
-const connection = { id: "demo", name: "Demo SQLite", kind: "sqlite", host: "", port: 0, user: "", filePath: "demo.db", color: "#F97316" };
+const connection = { id: "demo", name: "Demo SQLite", kind: "sqlite", host: "", port: 0, user: "", filePath: "demo.db", color: "#F97316", folder: "Shop" as string | null };
+let connections: (typeof connection)[] = [
+  connection,
+  { ...connection, id: "demo-admin", name: "Demo SQLite (admin)", color: "#EF4444" },
+  { ...connection, id: "scratch", name: "Scratch", color: "#22C55E", folder: null },
+  // Only shown in the tree (the mock answers every connection like SQLite).
+  { ...connection, id: "pg-prod", name: "Billing (production)", kind: "postgres", host: "db.internal", port: 5432, user: "app", filePath: "", color: "#3B82F6", folder: "Billing" },
+  { ...connection, id: "maria-stats", name: "Analytics", kind: "mariadb", host: "127.0.0.1", port: 3306, user: "stats", filePath: "", color: "#A855F7", folder: "Billing" },
+  { ...connection, id: "mysql-legacy", name: "Legacy CRM", kind: "mysql", host: "127.0.0.1", port: 3307, user: "crm", filePath: "", color: "#EAB308", folder: "Billing" },
+];
+let folders = ["Shop", "Billing", "Empty project"];
 
 /** Understands the `"col" = value` filters produced by relation navigation. */
 function applyFilter(t: { columns: Col[]; rows: Row[] }, filter: string | null): Row[] {
@@ -62,7 +109,38 @@ function applyFilter(t: { columns: Col[]; rows: Row[] }, filter: string | null):
 }
 
 const handlers: Record<string, (a: any) => unknown> = {
-  list_connections: () => [connection],
+  list_connections: () => connections,
+  save_connection: ({ config }) => {
+    const c = { ...config, id: config.id || `c${connections.length}`, folder: config.folder?.trim() || null };
+    const i = connections.findIndex((x) => x.id === c.id);
+    if (i >= 0) connections[i] = c;
+    else connections.push(c);
+    if (c.folder && !folders.includes(c.folder)) folders.push(c.folder);
+    return c;
+  },
+  delete_connection: ({ id }) => {
+    connections = connections.filter((c) => c.id !== id);
+  },
+  list_folders: () => folders,
+  add_folder: ({ name }) => {
+    if (!folders.includes(name.trim())) folders.push(name.trim());
+    return name.trim();
+  },
+  rename_folder: ({ from, to }) => {
+    folders = [...new Set(folders.map((f) => (f === from ? to : f)))];
+    connections.forEach((c) => c.folder === from && (c.folder = to));
+    return to;
+  },
+  delete_folder: ({ name }) => {
+    folders = folders.filter((f) => f !== name);
+    connections.forEach((c) => c.folder === name && (c.folder = null));
+  },
+  move_connection: ({ id, folder }) => {
+    const c = connections.find((x) => x.id === id)!;
+    c.folder = folder;
+    if (folder && !folders.includes(folder)) folders.push(folder);
+    return c;
+  },
   connect: () => ({ version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null }),
   list_namespaces: () => ["main"],
   list_tables: () => Object.keys(tables).map((name) => ({ name, kind: "table" })),
@@ -74,13 +152,45 @@ const handlers: Record<string, (a: any) => unknown> = {
       kind: "table",
       columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey })),
     })),
-    foreignKeys: [fkLogsUsers],
+    foreignKeys,
   }),
   table_meta: ({ table }) => ({
-    foreignKeys: table === "logs" ? [fkLogsUsers] : [],
-    referencedBy: table === "users" ? [fkLogsUsers] : [],
+    foreignKeys: foreignKeys.filter((f) => f.table === table),
+    referencedBy: foreignKeys.filter((f) => f.refTable === table),
     indexes: [{ name: `pk_${table}`, columns: ["id"], unique: true, primary: true }],
   }),
+  // "Demo SQLite" is the up-to-date schema; the other connections are a slightly older copy of it.
+  schema_snapshot: ({ id }) => {
+    const pk = { name: "PRIMARY", columns: ["id"], unique: true, primary: true, constraint: true, definition: null };
+    const snapshot = Object.entries(tables).map(([name, t]) => ({
+      name,
+      kind: "table",
+      columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: !c.primaryKey, primaryKey: c.primaryKey, default: null, extra: null })),
+      foreignKeys: foreignKeys.filter((f) => f.table === name),
+      indexes: [pk, ...(name === "logs" ? [{ name: "idx_logs_at", columns: ["at"], unique: false, primary: false, constraint: false, definition: "CREATE INDEX idx_logs_at ON logs (at)" }] : [])],
+      checks: [],
+      definition: (handlers.table_ddl({ table: name }) as string).trim().replace(/;$/, ""),
+    }));
+    if (id === "demo") {
+      snapshot.push({ ...snapshot[0], name: "active_users", kind: "view", columns: [], foreignKeys: [], indexes: [], definition: "CREATE VIEW active_users AS SELECT * FROM users WHERE score > 0" });
+      return { tables: snapshot };
+    }
+    const users = snapshot.find((t) => t.name === "users")!;
+    users.columns = users.columns.filter((c) => c.name !== "preferences").map((c) => (c.name === "score" ? { ...c, dataType: "TEXT" } : c));
+    users.columns.push({ name: "legacy_code", dataType: "TEXT", nullable: true, primaryKey: false, default: null, extra: null });
+    const logs = snapshot.find((t) => t.name === "logs")!;
+    logs.foreignKeys = [];
+    logs.indexes = [pk];
+    snapshot.push({ ...logs, name: "old_sessions", columns: logs.columns.slice(0, 2), definition: 'CREATE TABLE "old_sessions" (id INTEGER PRIMARY KEY, user_id INTEGER)' });
+    return { tables: snapshot };
+  },
+  table_ddl: ({ table }) => {
+    const t = tables[table];
+    if (!t) throw "No such table or view";
+    const cols = t.columns.map((c) => `  "${c.name}" ${c.dataType}${c.primaryKey ? " PRIMARY KEY" : ""}`);
+    for (const f of foreignKeys.filter((f) => f.table === table)) cols.push(`  FOREIGN KEY ("${f.columns[0]}") REFERENCES "${f.refTable}" ("id") ON DELETE ${f.onDelete}`);
+    return `CREATE TABLE "${table}" (\n${cols.join(",\n")}\n);\n`;
+  },
   run_ddl: ({ statements }) => {
     console.info("[mock] DDL", statements);
     for (const sql of statements as string[]) {
@@ -95,6 +205,27 @@ const handlers: Record<string, (a: any) => unknown> = {
         delete tables[renamed[1]];
       }
     }
+  },
+  // The real plan comes from the stored CREATE TABLE; the mock only shows its shape and changes nothing.
+  sqlite_rebuild: ({ table, spec, apply }) => {
+    if (apply) console.info("[mock] rebuild", table, spec);
+    const tmp = `"main"."_rustgrip_new_${table}"`;
+    return {
+      script: [
+        "PRAGMA foreign_keys = OFF",
+        "PRAGMA legacy_alter_table = ON",
+        "BEGIN",
+        `CREATE TABLE ${tmp} (...)`,
+        `INSERT INTO ${tmp} (...) SELECT ... FROM "main"."${table}"`,
+        `DROP TABLE "main"."${table}"`,
+        `ALTER TABLE ${tmp} RENAME TO "${table}"`,
+        `PRAGMA "main".foreign_key_check("${table}")`,
+        "COMMIT",
+        "PRAGMA legacy_alter_table = OFF",
+        "PRAGMA foreign_keys = ON",
+      ],
+      warnings: [],
+    };
   },
   fetch_table: ({ query }) => {
     const t = tables[query.table];
@@ -140,14 +271,47 @@ const handlers: Record<string, (a: any) => unknown> = {
       });
       if (cancelled) return { results: [], error: "Query execution was interrupted", elapsedMs: 0 };
     }
+    // "many_rows" stands for a large result: 10 000 rows first, then pages up to 25 000.
+    if (/many_rows/i.test(sql)) {
+      mockCursor = { id: (mockCursor?.id ?? 0) + 1, next: 10_000 };
+      const result = { columns: [{ name: "n", typeName: "INTEGER" }], rows: manyRows(0, 10_000), rowsAffected: 0, truncated: false, elapsedMs: 3.1, readOnly: "computed" };
+      return { results: [{ ...result, cursor: mockCursor.id }], error: null, elapsedMs: 3.1 };
+    }
+    mockCursor = null;
     return handlers.executeResult(null);
   },
+  fetch_rows: ({ cursor, max }) => {
+    const open = mockCursor;
+    if (!open || open.id !== cursor) throw "This result is no longer open: run the query again to get more rows";
+    const end = Math.min(MANY_ROWS, open.next + max);
+    const rows = manyRows(open.next, end);
+    open.next = end;
+    const more = end < MANY_ROWS;
+    if (!more) mockCursor = null;
+    return { rows, more, rest: [], error: null };
+  },
+  release_rows: ({ cursor }) => {
+    if (mockCursor?.id === cursor) mockCursor = null;
+  },
+  // Editable in place: the columns come from "users", with its primary key.
   executeResult: () => ({
-    results: [{ columns: tables.users.columns, rows: tables.users.rows.slice(0, 50), rowsAffected: 0, truncated: false, elapsedMs: 0.8 }],
+    results: [
+      {
+        columns: tables.users.columns,
+        rows: tables.users.rows.slice(0, 50),
+        rowsAffected: 0,
+        truncated: false,
+        elapsedMs: 0.8,
+        source: { namespace: "main", table: "users", columns: tables.users.columns.map((c) => c.name), key: ["id"] },
+      },
+    ],
     error: null,
     elapsedMs: 0.8,
   }),
   docker_discover: () => [],
+  // The browser build keeps its state in its own storage only.
+  load_ui_state: () => null,
+  save_ui_state: () => {},
   export_table: ({ request }) => {
     console.info("[mock] export", request);
     return tables[request.table].rows.length;
@@ -167,9 +331,14 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   read_text_file: () => "-- opened from a file\nSELECT 1;",
   save_text_file: ({ path }) => console.info("[mock] save", path),
-  "plugin:dialog|save": () => "C:/Users/demo/export.csv",
-  "plugin:dialog|open": () => "C:/Users/demo/data.csv",
+  pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
+
+const MANY_ROWS = 25_000;
+let mockCursor: { id: number; next: number } | null = null;
+function manyRows(from: number, to: number) {
+  return Array.from({ length: to - from }, (_, i) => [from + i + 1]);
+}
 
 (window as any).__TAURI_INTERNALS__ = {
   invoke: async (cmd: string, args: unknown) => {

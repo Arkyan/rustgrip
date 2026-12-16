@@ -1,0 +1,682 @@
+//! Tests against a real PostgreSQL server, skipped unless `RUSTGRIP_TEST_PG` names one:
+//! `RUSTGRIP_TEST_PG=127.0.0.1:5432` (user `postgres`, password in `RUSTGRIP_TEST_PG_PASSWORD`
+//! if needed). They create and drop the schema `rustgrip_test`, and the databases
+//! `rustgrip_dump_src` / `rustgrip_dump_target`.
+
+use super::{Session, Value};
+use crate::config::{ConnectionConfig, DbKind};
+
+pub(super) async fn open() -> Option<Session> {
+    open_db("postgres").await
+}
+
+async fn open_db(database: &str) -> Option<Session> {
+    let addr = std::env::var("RUSTGRIP_TEST_PG").ok()?;
+    let (host, port) = addr.rsplit_once(':').unwrap_or((&addr, "5432"));
+    let cfg = ConnectionConfig {
+        id: format!("pg-{}", uuid::Uuid::new_v4()),
+        name: "pg".into(),
+        kind: DbKind::Postgres,
+        host: host.into(),
+        port: port.parse().unwrap(),
+        user: "postgres".into(),
+        database: Some(database.into()),
+        file_path: None,
+        ssh: None,
+        color: None,
+        docker_container: None,
+        ssl_mode: Default::default(),
+        ssl_ca: None,
+        ssl_cert: None,
+        ssl_key: None,
+        folder: None,
+    };
+    let password = std::env::var("RUSTGRIP_TEST_PG_PASSWORD").ok();
+    Some(Session::open(&cfg, password.as_deref(), None).await.unwrap())
+}
+
+async fn run(s: &Session, sql: &str) {
+    let r = s.execute(sql.into(), None).await;
+    assert_eq!(r.error, None, "{sql}");
+}
+
+async fn rows(s: &Session, sql: &str) -> Vec<Vec<Value>> {
+    let r = s.execute(sql.into(), None).await;
+    assert_eq!(r.error, None, "{sql}");
+    r.results.into_iter().next().unwrap().rows
+}
+
+const SCHEMA: &str = r#"
+DROP SCHEMA IF EXISTS rustgrip_test CASCADE;
+CREATE SCHEMA rustgrip_test;
+CREATE TABLE rustgrip_test.customer (
+  id serial PRIMARY KEY,
+  email text NOT NULL UNIQUE,
+  "Name" varchar(80) COLLATE "C" DEFAULT 'anon'
+);
+COMMENT ON TABLE rustgrip_test.customer IS 'People who buy';
+COMMENT ON COLUMN rustgrip_test.customer.email IS 'It''s unique';
+CREATE TABLE rustgrip_test."Order" (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  customer_id int NOT NULL REFERENCES rustgrip_test.customer(id) ON DELETE CASCADE,
+  total numeric(10,2) CHECK (total >= 0),
+  doubled numeric GENERATED ALWAYS AS (total * 2) STORED,
+  tags text[],
+  nums int[],
+  meta jsonb,
+  at timestamptz DEFAULT now()
+);
+CREATE INDEX order_total_idx ON rustgrip_test."Order" (total DESC) WHERE total > 0;
+CREATE UNLOGGED TABLE rustgrip_test.scratch (k int);
+CREATE FUNCTION rustgrip_test.noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER order_noop BEFORE INSERT ON rustgrip_test."Order" FOR EACH ROW EXECUTE FUNCTION rustgrip_test.noop();
+CREATE VIEW rustgrip_test.big_orders AS SELECT id, total FROM rustgrip_test."Order" WHERE total > 100;
+CREATE MATERIALIZED VIEW rustgrip_test.totals AS SELECT customer_id, sum(total) AS s FROM rustgrip_test."Order" GROUP BY 1;
+INSERT INTO rustgrip_test.customer (email, "Name") VALUES ('a@x', 'Ann'), ('b@x', 'O''Brien'), ('c@x', NULL);
+INSERT INTO rustgrip_test."Order" (customer_id, total, tags, nums, meta) VALUES
+  (1, 10.5, '{a,"b c",NULL,"q\\\"x"}', '{1,NULL,3}', '{"k": [1, 2]}'), (2, 150, NULL, NULL, NULL), (3, 0, '{}', '{}', 'null');
+"#;
+
+const TABLES: [&str; 3] = ["customer", "Order", "scratch"];
+
+#[tokio::test]
+async fn postgres_ddl_and_dump_restore() {
+    let Some(s) = open().await else { return };
+    run(&s, SCHEMA).await;
+
+    let mut before = Vec::new();
+    for t in TABLES.iter().chain(&["big_orders", "totals"]) {
+        let ddl = s.table_ddl("rustgrip_test", t).await.unwrap();
+        println!("---- {t}\n{ddl}");
+        before.push(ddl);
+    }
+    // The DDL of each table runs as is on a fresh schema.
+    run(&s, "DROP SCHEMA rustgrip_test CASCADE; CREATE SCHEMA rustgrip_test;").await;
+    // Functions aren't part of a table's DDL: the trigger's one comes back first.
+    run(&s, "CREATE FUNCTION rustgrip_test.noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$")
+        .await;
+    for ddl in &before[..2] {
+        run(&s, ddl).await;
+    }
+    run(&s, SCHEMA).await;
+
+    // Dump with data, drop everything, restore: same structure, same rows, sequences continue.
+    let dir = std::env::temp_dir().join(format!("rustgrip-pg-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dump = dir.join("dump.sql");
+    s.dump_schema("rustgrip_test", &dump.to_string_lossy(), true).await.unwrap();
+    let text = std::fs::read_to_string(&dump).unwrap();
+    println!("---- dump\n{text}");
+    let snapshot = r#"SELECT c.id, c.email, c."Name", o.id, o.total, o.doubled, o.tags::text, o.nums::text, o.meta::text
+           FROM rustgrip_test.customer c JOIN rustgrip_test."Order" o ON o.customer_id = c.id ORDER BY o.id"#;
+    let rows_before = rows(&s, snapshot).await;
+
+    run(&s, "DROP SCHEMA rustgrip_test CASCADE;").await;
+    run(&s, &text).await;
+    assert_eq!(rows(&s, snapshot).await, rows_before);
+    // Same structure, triggers (and their function), views and materialized views included.
+    for (t, ddl) in TABLES.iter().chain(&["big_orders", "totals"]).zip(&before) {
+        assert_eq!(&s.table_ddl("rustgrip_test", t).await.unwrap(), ddl, "{t} after restore");
+    }
+    run(&s, "INSERT INTO rustgrip_test.customer (email) VALUES ('d@x')").await;
+    run(&s, r#"INSERT INTO rustgrip_test."Order" (customer_id, total) VALUES (4, 1)"#).await;
+    // Restoring twice works too (the dump drops what it recreates).
+    run(&s, &text).await;
+
+    // Structure only.
+    s.dump_schema("rustgrip_test", &dump.to_string_lossy(), false).await.unwrap();
+    run(&s, &std::fs::read_to_string(&dump).unwrap()).await;
+    assert_eq!(rows(&s, "SELECT count(*) FROM rustgrip_test.customer").await[0][0], Value::from(0));
+
+    run(&s, "DROP SCHEMA rustgrip_test CASCADE;").await;
+    s.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn postgres_results_past_the_cap() {
+    let Some(s) = open().await else { return };
+    let r = s.execute("SELECT g AS x FROM generate_series(1, 25001) g ORDER BY g; SELECT 'after'".into(), None).await;
+    assert_eq!(r.error, None);
+    let first = &r.results[0];
+    let cursor = first.cursor.expect("more rows");
+    let mut all: Vec<i64> = first.rows.iter().map(|r| r[0].as_i64().unwrap()).collect();
+    loop {
+        let page = s.fetch_rows(cursor, 10_000).await.unwrap();
+        all.extend(page.rows.iter().map(|r| r[0].as_i64().unwrap()));
+        if !page.more {
+            assert_eq!(page.rest.len(), 1);
+            break;
+        }
+    }
+    assert_eq!(all, (1..=25_001).collect::<Vec<_>>());
+
+    // A new query releases a paused result.
+    let r = s.execute("SELECT g FROM generate_series(1, 30000) g".into(), None).await;
+    let cursor = r.results[0].cursor.unwrap();
+    assert_eq!(rows(&s, "SELECT 42").await[0][0], Value::from(42));
+    assert!(s.fetch_rows(cursor, 10).await.is_err());
+    s.close().await;
+}
+
+/// Mutual TLS, skipped unless `RUSTGRIP_TEST_PG_MTLS` names a server set up for it (`host:port`,
+/// `hostssl ... cert` in pg_hba.conf) and `RUSTGRIP_TEST_PG_MTLS_CERTS` the folder holding
+/// `ca.crt`, `client.crt` / `client.key` (CN=postgres, signed by the CA), `client-enc.key` (the
+/// same key with a passphrase) and `rogue.crt` / `rogue.key` (self-signed).
+#[tokio::test]
+async fn postgres_client_certificates() {
+    use crate::config::SslMode;
+    let (Ok(addr), Ok(dir)) = (std::env::var("RUSTGRIP_TEST_PG_MTLS"), std::env::var("RUSTGRIP_TEST_PG_MTLS_CERTS"))
+    else {
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let file = |name: &str| Some(format!("{dir}/{name}"));
+    let mut cfg = super::tests::sqlite_cfg(std::path::Path::new("x.db"));
+    cfg.kind = DbKind::Postgres;
+    cfg.host = host.into();
+    cfg.port = port.parse().unwrap();
+    cfg.user = "postgres".into();
+    cfg.ssl_mode = SslMode::VerifyFull;
+    cfg.ssl_ca = file("ca.crt");
+    let err = |r: crate::error::Result<Session>| r.err().expect("should fail").to_string();
+    assert!(!err(Session::open(&cfg, None, None).await).is_empty(), "the server wants a certificate");
+
+    cfg.ssl_cert = file("client.crt");
+    cfg.ssl_key = file("client.key");
+    for mode in [SslMode::VerifyFull, SslMode::VerifyCa, SslMode::Require, SslMode::Prefer] {
+        let mut c = cfg.clone();
+        c.ssl_mode = mode;
+        let s = Session::open(&c, None, None).await.unwrap();
+        assert_eq!(rows(&s, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()").await[0][0], Value::Bool(true));
+        s.close().await;
+    }
+
+    let mut c = cfg.clone();
+    c.ssl_key = file("rogue.key");
+    assert_eq!(err(Session::open(&c, None, None).await), "The client key doesn't match the client certificate");
+    c.ssl_key = file("client-enc.key");
+    assert!(err(Session::open(&c, None, None).await).contains("protected by a passphrase"));
+    c.ssl_cert = file("rogue.crt");
+    c.ssl_key = file("rogue.key");
+    let e = err(Session::open(&c, None, None).await);
+    assert!(e.starts_with("The server rejected the client certificate ("), "{e}");
+}
+
+// ---- schema compare --------------------------------------------------------------------------
+// The snapshots of these two schemas are the fixtures of the frontend's comparison test
+// (src/fixtures/schemaCompare), which also writes the migration script generated from them;
+// this test runs that script on B and checks B then has A's structure.
+
+const CMP_A: &str = r#"
+DROP SCHEMA IF EXISTS rustgrip_cmp_a CASCADE;
+CREATE SCHEMA rustgrip_cmp_a;
+CREATE TABLE rustgrip_cmp_a.customer (
+  id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  email varchar(200) NOT NULL,
+  name text DEFAULT 'anon',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT customer_email_key UNIQUE (email)
+);
+CREATE TABLE rustgrip_cmp_a.product (
+  id serial PRIMARY KEY,
+  sku text NOT NULL,
+  price numeric(12,2) CONSTRAINT product_price_check CHECK (price >= 0)
+);
+CREATE INDEX product_sku_lower ON rustgrip_cmp_a.product (lower(sku));
+CREATE TABLE rustgrip_cmp_a."order" (
+  id serial PRIMARY KEY,
+  customer_id bigint NOT NULL REFERENCES rustgrip_cmp_a.customer(id) ON DELETE CASCADE,
+  product_id int REFERENCES rustgrip_cmp_a.product(id),
+  qty int NOT NULL DEFAULT 1,
+  note varchar(50)
+);
+CREATE INDEX order_customer_idx ON rustgrip_cmp_a."order" (customer_id);
+CREATE TABLE rustgrip_cmp_a.audit (id bigserial PRIMARY KEY, at timestamptz DEFAULT now(), what text);
+CREATE VIEW rustgrip_cmp_a.big_orders AS SELECT id, qty FROM rustgrip_cmp_a."order" WHERE qty > 10;
+CREATE VIEW rustgrip_cmp_a.huge_orders AS SELECT id FROM rustgrip_cmp_a.big_orders WHERE qty > 100;
+"#;
+
+const CMP_B: &str = r#"
+DROP SCHEMA IF EXISTS rustgrip_cmp_b CASCADE;
+CREATE SCHEMA rustgrip_cmp_b;
+CREATE TABLE rustgrip_cmp_b.customer (
+  id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  email varchar(100),
+  name text,
+  legacy_code text,
+  created_at timestamptz DEFAULT now()
+);
+CREATE TABLE rustgrip_cmp_b.product (id serial PRIMARY KEY, sku varchar(20) NOT NULL, price numeric(12,2));
+CREATE TABLE rustgrip_cmp_b."order" (
+  id serial PRIMARY KEY,
+  customer_id int NOT NULL REFERENCES rustgrip_cmp_b.customer(id),
+  qty smallint NOT NULL DEFAULT 1,
+  note text
+);
+CREATE INDEX order_qty_idx ON rustgrip_cmp_b."order" (qty);
+CREATE TABLE rustgrip_cmp_b.old_stuff (id int PRIMARY KEY, label text CHECK (label <> ''));
+CREATE VIEW rustgrip_cmp_b.big_orders AS SELECT id FROM rustgrip_cmp_b."order" WHERE qty > 5;
+CREATE VIEW rustgrip_cmp_b.stale AS SELECT 1 AS one;
+"#;
+
+/// A snapshot as JSON, without its schema name and with columns in name order (a column added
+/// by the script comes last), so two schemas of the same structure compare equal.
+fn neutral(snapshot: &super::snapshot::SchemaSnapshot, ns: &str) -> serde_json::Value {
+    let text = serde_json::to_string(snapshot).unwrap().replace(ns, "NS");
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for t in v["tables"].as_array_mut().unwrap() {
+        t["columns"].as_array_mut().unwrap().sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    }
+    v
+}
+
+#[tokio::test]
+async fn postgres_schema_compare_round_trip() {
+    let Some(s) = open().await else { return };
+    run(&s, CMP_A).await;
+    run(&s, CMP_B).await;
+    let a = s.schema_snapshot("rustgrip_cmp_a").await.unwrap();
+    let b = s.schema_snapshot("rustgrip_cmp_b").await.unwrap();
+
+    let customer = a.tables.iter().find(|t| t.name == "customer").unwrap();
+    assert_eq!(customer.columns[0].extra.as_deref(), Some("identity"));
+    let email_key = customer.indexes.iter().find(|i| i.name == "customer_email_key").unwrap();
+    assert!(email_key.unique && email_key.constraint && !email_key.primary);
+    let product = a.tables.iter().find(|t| t.name == "product").unwrap();
+    assert_eq!(product.checks[0].definition, "CHECK ((price >= (0)::numeric))");
+    let lower = product.indexes.iter().find(|i| i.name == "product_sku_lower").unwrap();
+    assert_eq!(lower.columns, ["(expression)"]);
+    assert!(a.tables.iter().any(|t| t.name == "big_orders" && t.kind == "view" && t.definition.is_some()));
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/fixtures/schemaCompare");
+    let json = |x: &super::snapshot::SchemaSnapshot| serde_json::to_string_pretty(x).unwrap() + "\n";
+    if std::env::var("RUSTGRIP_UPDATE_FIXTURES").is_ok() {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pg-a.json"), json(&a)).unwrap();
+        std::fs::write(dir.join("pg-b.json"), json(&b)).unwrap();
+    } else {
+        let stale =
+            "fixtures differ from this server's catalogs: rerun with RUSTGRIP_UPDATE_FIXTURES=1, then `npx vitest -u`";
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap().replace("\r\n", "\n");
+        assert_eq!(read("pg-a.json"), json(&a), "{stale}");
+        assert_eq!(read("pg-b.json"), json(&b), "{stale}");
+        // The script, destructive changes included, brings B to A's structure.
+        run(&s, &read("pg-migration.sql")).await;
+        let after = s.schema_snapshot("rustgrip_cmp_b").await.unwrap();
+        assert_eq!(neutral(&after, "rustgrip_cmp_b"), neutral(&a, "rustgrip_cmp_a"));
+    }
+    run(&s, "DROP SCHEMA rustgrip_cmp_a CASCADE; DROP SCHEMA rustgrip_cmp_b CASCADE;").await;
+    s.close().await;
+}
+
+/// Types, domains, functions, triggers, views on views, materialized views, partitions,
+/// inheritance, sequences with options, an extension: built in a database of its own.
+const FULL_SCHEMA: &str = r#"
+SET check_function_bodies = false;
+CREATE EXTENSION IF NOT EXISTS citext; -- (ext)
+CREATE SCHEMA rustgrip_dump;
+CREATE TYPE rustgrip_dump.mood AS ENUM ('sad', 'ok', 'it''s great');
+CREATE DOMAIN rustgrip_dump.good_mood AS rustgrip_dump.mood DEFAULT 'ok' NOT NULL CHECK (VALUE <> 'sad');
+CREATE DOMAIN rustgrip_dump.positive AS numeric(10,2) CONSTRAINT positive_check CHECK (VALUE >= 0);
+COMMENT ON DOMAIN rustgrip_dump.positive IS 'Zero or more';
+CREATE TYPE rustgrip_dump.price AS (amount rustgrip_dump.positive, currency text COLLATE "C");
+CREATE TYPE rustgrip_dump.floatrange AS RANGE (subtype = float8, subtype_diff = float8mi);
+CREATE FUNCTION rustgrip_dump.is_even(n int) RETURNS boolean LANGUAGE sql IMMUTABLE RETURN n % 2 = 0;
+COMMENT ON FUNCTION rustgrip_dump.is_even(int) IS 'Even?';
+CREATE FUNCTION rustgrip_dump.next_code() RETURNS text LANGUAGE sql
+  AS $$ SELECT 'C-' || count(*) FROM rustgrip_dump.item $$;
+CREATE FUNCTION rustgrip_dump.stamp() RETURNS trigger LANGUAGE plpgsql
+  AS $$ BEGIN NEW.note := coalesce(NEW.note, '') || ' [fired]'; RETURN NEW; END $$;
+CREATE FUNCTION rustgrip_dump.stamp_event() RETURNS trigger LANGUAGE plpgsql
+  AS $$ BEGIN NEW.kind := coalesce(NEW.kind, 'none'); RETURN NEW; END $$;
+CREATE PROCEDURE rustgrip_dump.reset_notes(p_note text) LANGUAGE sql
+  AS $$ UPDATE rustgrip_dump.item SET note = p_note $$;
+CREATE TABLE rustgrip_dump.item (
+  id int GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5) PRIMARY KEY,
+  code text DEFAULT rustgrip_dump.next_code(),
+  qty int CHECK (rustgrip_dump.is_even(qty)),
+  mood rustgrip_dump.good_mood,
+  moods rustgrip_dump.mood[],
+  price rustgrip_dump.price,
+  span rustgrip_dump.floatrange,
+  tag citext,
+  note text
+);
+CREATE TRIGGER item_stamp BEFORE INSERT ON rustgrip_dump.item FOR EACH ROW EXECUTE FUNCTION rustgrip_dump.stamp();
+INSERT INTO rustgrip_dump.item (qty, mood, moods, price, span, tag) VALUES
+  (2, 'it''s great', '{ok,sad}', '(9.50,EUR)', '[1.5,2)', 'Abc'),
+  (4, 'ok', NULL, NULL, 'empty', NULL),
+  (6, 'it''s great', '{}', '(0,USD)', NULL, 'x');
+CREATE VIEW rustgrip_dump.happy_items AS
+  SELECT id, code, qty FROM rustgrip_dump.item WHERE mood::rustgrip_dump.mood = 'it''s great';
+CREATE VIEW rustgrip_dump.big_happy AS SELECT id FROM rustgrip_dump.happy_items WHERE qty > 2;
+CREATE MATERIALIZED VIEW rustgrip_dump.a_mood_counts AS
+  SELECT h.id, i.mood FROM rustgrip_dump.big_happy h JOIN rustgrip_dump.item i USING (id);
+CREATE INDEX a_mood_counts_id ON rustgrip_dump.a_mood_counts (id);
+CREATE MATERIALIZED VIEW rustgrip_dump.empty_mat AS SELECT 1 AS one WITH NO DATA;
+CREATE FUNCTION rustgrip_dump.happy_count() RETURNS bigint LANGUAGE sql
+  BEGIN ATOMIC SELECT count(*) FROM rustgrip_dump.happy_items; END;
+CREATE TABLE rustgrip_dump.event (
+  id bigint GENERATED BY DEFAULT AS IDENTITY, at date NOT NULL, kind text, PRIMARY KEY (id, at, kind)
+) PARTITION BY RANGE (at);
+CREATE TABLE rustgrip_dump.event_2025 PARTITION OF rustgrip_dump.event
+  FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+CREATE TABLE rustgrip_dump.event_2026 PARTITION OF rustgrip_dump.event
+  FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY LIST (kind);
+CREATE TABLE rustgrip_dump.event_2026_a PARTITION OF rustgrip_dump.event_2026 FOR VALUES IN ('a');
+CREATE TABLE rustgrip_dump.event_2026_rest PARTITION OF rustgrip_dump.event_2026 DEFAULT;
+CREATE TABLE rustgrip_dump.event_other PARTITION OF rustgrip_dump.event
+  (CONSTRAINT old CHECK (at < '2030-01-01')) DEFAULT;
+CREATE INDEX event_kind ON rustgrip_dump.event (kind);
+CREATE TRIGGER event_stamp BEFORE INSERT ON rustgrip_dump.event
+  FOR EACH ROW EXECUTE FUNCTION rustgrip_dump.stamp_event();
+INSERT INTO rustgrip_dump.event (at, kind) VALUES
+  ('2025-03-01', 'a'), ('2026-02-01', 'a'), ('2026-02-02', 'b'), ('2020-01-01', 'c'), ('2025-04-01', NULL);
+CREATE SEQUENCE rustgrip_dump.ticket START 1000 INCREMENT 10 MAXVALUE 99999 CYCLE;
+SELECT nextval('rustgrip_dump.ticket'), nextval('rustgrip_dump.ticket');
+CREATE TABLE rustgrip_dump.base (id serial, label text DEFAULT 'b');
+CREATE TABLE rustgrip_dump.child (extra int, CHECK (extra > 0)) INHERITS (rustgrip_dump.base);
+INSERT INTO rustgrip_dump.base (label) VALUES ('parent row');
+INSERT INTO rustgrip_dump.child (label, extra) VALUES ('child row', 1), (DEFAULT, 2);
+"#;
+
+/// Owners, grants (columns too) and row-level security, with the roles of `ROLES`
+/// (`rustgrip_dump_gone` is dropped before the last restore, to check it's skipped).
+const ACCESS_SCHEMA: &str = r#"
+ALTER TABLE rustgrip_dump.base OWNER TO rustgrip_dump_reader;
+ALTER TYPE rustgrip_dump.mood OWNER TO rustgrip_dump_reader;
+REVOKE USAGE ON TYPE rustgrip_dump.mood FROM PUBLIC;
+ALTER FUNCTION rustgrip_dump.stamp() OWNER TO rustgrip_dump_reader;
+REVOKE EXECUTE ON FUNCTION rustgrip_dump.is_even(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rustgrip_dump.is_even(int) TO rustgrip_dump_reader;
+GRANT USAGE ON SCHEMA rustgrip_dump TO rustgrip_dump_reader;
+GRANT SELECT ON rustgrip_dump.happy_items TO PUBLIC;
+GRANT USAGE, SELECT ON SEQUENCE rustgrip_dump.ticket TO rustgrip_dump_reader;
+ALTER SEQUENCE rustgrip_dump.ticket OWNER TO rustgrip_dump_gone;
+GRANT SELECT ON SEQUENCE rustgrip_dump.item_id_seq TO rustgrip_dump_reader;
+CREATE TABLE rustgrip_dump.secret (id int PRIMARY KEY, owner_name text, body text);
+INSERT INTO rustgrip_dump.secret VALUES (1, 'rustgrip_dump_reader', 'mine'), (2, 'someone', 'theirs');
+GRANT SELECT, INSERT ON rustgrip_dump.secret TO rustgrip_dump_reader;
+GRANT SELECT ON rustgrip_dump.secret TO rustgrip_dump_gone WITH GRANT OPTION;
+GRANT UPDATE (body), REFERENCES (id) ON rustgrip_dump.secret TO rustgrip_dump_reader;
+ALTER TABLE rustgrip_dump.secret ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rustgrip_dump.secret FORCE ROW LEVEL SECURITY;
+CREATE POLICY own_rows ON rustgrip_dump.secret AS PERMISSIVE FOR SELECT
+  TO rustgrip_dump_reader, rustgrip_dump_gone USING (owner_name = current_user);
+CREATE POLICY no_spam ON rustgrip_dump.secret AS RESTRICTIVE FOR ALL USING (true) WITH CHECK (body <> 'spam');
+CREATE POLICY gone_only ON rustgrip_dump.secret FOR INSERT TO rustgrip_dump_gone WITH CHECK (id > 100);
+ALTER TABLE rustgrip_dump.event ENABLE ROW LEVEL SECURITY;
+"#;
+
+const ROLES: [&str; 2] = ["rustgrip_dump_reader", "rustgrip_dump_gone"];
+
+/// Owners, ACLs and row security of the schema's objects, and its policies.
+const ACCESS_SNAPSHOT: [&str; 6] = [
+    "SELECT relname::text, pg_get_userbyid(relowner)::text, relacl::text, relrowsecurity, relforcerowsecurity \
+     FROM pg_class WHERE relnamespace = 'rustgrip_dump'::regnamespace ORDER BY 1",
+    "SELECT attrelid::regclass::text, attname::text, attacl::text FROM pg_attribute \
+     WHERE attacl IS NOT NULL AND attrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'rustgrip_dump'::regnamespace) \
+     ORDER BY 1, 2",
+    "SELECT proname::text, pg_get_userbyid(proowner)::text, proacl::text FROM pg_proc \
+     WHERE pronamespace = 'rustgrip_dump'::regnamespace ORDER BY 1",
+    "SELECT typname::text, pg_get_userbyid(typowner)::text, typacl::text FROM pg_type \
+     WHERE typnamespace = 'rustgrip_dump'::regnamespace ORDER BY 1",
+    "SELECT pg_get_userbyid(nspowner)::text, nspacl::text FROM pg_namespace WHERE nspname = 'rustgrip_dump'",
+    "SELECT tablename::text, policyname::text, permissive, roles::text, cmd, qual, with_check FROM pg_policies \
+     WHERE schemaname = 'rustgrip_dump' ORDER BY 1, 2",
+];
+
+/// What a restore is compared on: rows of each table (partitions and children counted once),
+/// views, functions, sequences, triggers.
+const FULL_SNAPSHOT: [&str; 7] = [
+    "SELECT id, code, qty, mood::text, moods::text, price::text, span::text, tag::text, note \
+     FROM rustgrip_dump.item ORDER BY id",
+    "SELECT tableoid::regclass::text, id, at::text, kind FROM rustgrip_dump.event ORDER BY id",
+    "SELECT tableoid::regclass::text, id, label FROM rustgrip_dump.base ORDER BY id",
+    "SELECT * FROM rustgrip_dump.big_happy ORDER BY id",
+    "SELECT id, mood::text FROM rustgrip_dump.a_mood_counts ORDER BY id",
+    "SELECT rustgrip_dump.happy_count(), rustgrip_dump.is_even(3), last_value, is_called FROM rustgrip_dump.ticket",
+    "SELECT tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid \
+     JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'rustgrip_dump' AND NOT tgisinternal \
+     ORDER BY 1",
+];
+
+async fn snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
+    let mut out = Vec::new();
+    for q in FULL_SNAPSHOT.iter().chain(&ACCESS_SNAPSHOT) {
+        out.push(rows(s, q).await);
+    }
+    out
+}
+
+/// A dump without its first lines (schema, server, date).
+fn dump_body(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path).unwrap().lines().skip(3).collect::<Vec<_>>().join("\n")
+}
+
+#[tokio::test]
+async fn postgres_full_schema_restores_into_an_empty_database() {
+    let Some(admin) = open().await else { return };
+    for db in ["rustgrip_dump_src", "rustgrip_dump_target"] {
+        run(&admin, &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).await;
+        run(&admin, &format!("CREATE DATABASE {db}")).await;
+    }
+    for role in ROLES {
+        run(&admin, &format!("DROP ROLE IF EXISTS {role}; CREATE ROLE {role}")).await;
+    }
+    let src = open_db("rustgrip_dump_src").await.unwrap();
+    // A column type from an extension, when the server has one of these (contrib may be missing).
+    let available = rows(
+        &src,
+        "SELECT name::text FROM pg_available_extensions WHERE name IN ('citext', 'ltree') ORDER BY name LIMIT 1",
+    )
+    .await;
+    let ext = available.first().and_then(|r| r[0].as_str()).map(str::to_owned);
+    let schema = match &ext {
+        Some(e) => FULL_SCHEMA.replace("citext", e),
+        None => {
+            FULL_SCHEMA.replace("CREATE EXTENSION IF NOT EXISTS citext; -- (ext)", "").replace("tag citext", "tag text")
+        }
+    };
+    run(&src, &schema).await;
+    run(&src, ACCESS_SCHEMA).await;
+
+    let relations = [
+        "item",
+        "happy_items",
+        "big_happy",
+        "a_mood_counts",
+        "empty_mat",
+        "event",
+        "event_2025",
+        "event_2026",
+        "event_2026_a",
+        "event_2026_rest",
+        "event_other",
+        "base",
+        "child",
+    ];
+    let mut ddl = Vec::new();
+    for r in relations {
+        let d = src.table_ddl("rustgrip_dump", r).await.unwrap();
+        println!("---- {r}\n{d}");
+        ddl.push(d);
+    }
+    assert!(ddl[0].contains("GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5)"), "{}", ddl[0]);
+    assert!(ddl[5].contains("\nPARTITION BY RANGE (at);"), "{}", ddl[5]);
+    assert!(ddl[5].contains("CREATE INDEX event_kind ON rustgrip_dump.event USING btree (kind)"), "{}", ddl[5]);
+    assert!(
+        ddl[6].contains("PARTITION OF \"rustgrip_dump\".\"event\"\nFOR VALUES FROM ('2025-01-01') TO ('2026-01-01')")
+    );
+    assert!(!ddl[6].contains("INDEX") && !ddl[6].contains("TRIGGER"), "they come with the parent: {}", ddl[6]);
+    assert!(ddl[7].ends_with("TO ('2027-01-01')\nPARTITION BY LIST (kind);\n"), "{}", ddl[7]);
+    assert!(ddl[10].contains("(\n    CONSTRAINT \"old\" CHECK"), "{}", ddl[10]);
+    assert!(ddl[12].contains("INHERITS (\"rustgrip_dump\".\"base\")") && !ddl[12].contains("label"), "{}", ddl[12]);
+    let before = snapshot(&src).await;
+
+    let dir = std::env::temp_dir().join(format!("rustgrip-pgfull-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dump = dir.join("dump.sql");
+    src.dump_schema("rustgrip_dump", &dump.to_string_lossy(), true).await.unwrap();
+    let text = std::fs::read_to_string(&dump).unwrap();
+    println!("---- dump\n{text}");
+    if let Some(e) = &ext {
+        assert!(text.contains(&format!("CREATE EXTENSION IF NOT EXISTS \"{e}\" WITH SCHEMA \"public\";")));
+    }
+    assert!(text.contains(
+        "CREATE SEQUENCE IF NOT EXISTS \"rustgrip_dump\".\"ticket\" START WITH 1000 INCREMENT BY 10 MAXVALUE 99999 CYCLE;"
+    ));
+    let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s} not in the dump"));
+    assert!(at("CREATE TYPE \"rustgrip_dump\".\"mood\"") < at("CREATE DOMAIN \"rustgrip_dump\".\"good_mood\""));
+    assert!(at("CREATE DOMAIN \"rustgrip_dump\".\"positive\"") < at("CREATE TYPE \"rustgrip_dump\".\"price\""));
+    assert!(at("FUNCTION rustgrip_dump.is_even") < at("CREATE TABLE \"rustgrip_dump\".\"item\""));
+    assert!(at("INSERT INTO \"rustgrip_dump\".\"item\"") < at("CREATE TRIGGER item_stamp"));
+    assert!(at("CREATE VIEW \"rustgrip_dump\".\"happy_items\"") < at("CREATE VIEW \"rustgrip_dump\".\"big_happy\""));
+    assert!(
+        at("CREATE VIEW \"rustgrip_dump\".\"big_happy\"")
+            < at("CREATE MATERIALIZED VIEW \"rustgrip_dump\".\"a_mood_counts\"")
+    );
+    assert!(at("CREATE VIEW \"rustgrip_dump\".\"happy_items\"") < at("FUNCTION rustgrip_dump.happy_count"));
+    assert!(!text.contains("INSERT INTO \"rustgrip_dump\".\"event\" "), "the partitioned table holds no rows itself");
+    assert!(at("INSERT INTO \"rustgrip_dump\".\"secret\"") < at("ENABLE ROW LEVEL SECURITY"));
+    assert!(at("OWNER TO \"rustgrip_dump_reader\"") < at("GRANT"), "owners come before the grants");
+    assert!(text.contains("REVOKE ALL ON FUNCTION \"rustgrip_dump\".\"is_even\"(n integer) FROM PUBLIC;"));
+    src.close().await;
+
+    let target = open_db("rustgrip_dump_target").await.unwrap();
+    for round in 0..2 {
+        run(&target, &text).await;
+        assert_eq!(snapshot(&target).await, before, "round {round}: same rows, the triggers didn't fire");
+        for (r, d) in relations.iter().zip(&ddl) {
+            assert_eq!(&target.table_ddl("rustgrip_dump", r).await.unwrap(), d, "{r} after restore {round}");
+        }
+        // Dumping the restored schema gives the same dump.
+        let again = dir.join("again.sql");
+        target.dump_schema("rustgrip_dump", &again.to_string_lossy(), true).await.unwrap();
+        assert_eq!(dump_body(&again), dump_body(&dump), "round {round}");
+    }
+    // The triggers are there and work; sequences continue.
+    let r = rows(&target, "INSERT INTO rustgrip_dump.item (qty) VALUES (8) RETURNING id, note, code").await;
+    assert_eq!(r[0], [Value::from(115), Value::from(" [fired]"), Value::from("C-3")]);
+    let r = rows(&target, "INSERT INTO rustgrip_dump.event (at) VALUES ('2026-05-05') RETURNING id, kind").await;
+    assert_eq!(r[0], [Value::from(6), Value::from("none")]);
+    let r = rows(&target, "SELECT nextval('rustgrip_dump.ticket'), nextval('rustgrip_dump.base_id_seq')").await;
+    assert_eq!(r[0], [Value::from(1020), Value::from(4)]);
+
+    // Structure only, over the restored schema.
+    let empty = dir.join("empty.sql");
+    target.dump_schema("rustgrip_dump", &empty.to_string_lossy(), false).await.unwrap();
+    run(&target, &std::fs::read_to_string(&empty).unwrap()).await;
+    assert_eq!(rows(&target, "SELECT count(*) FROM rustgrip_dump.event").await[0][0], Value::from(0));
+
+    // A role the dump names that the server doesn't have: what's given to it is skipped.
+    run(&admin, "DROP DATABASE rustgrip_dump_src WITH (FORCE)").await;
+    run(&target, "DROP OWNED BY rustgrip_dump_gone").await;
+    run(&admin, "DROP ROLE rustgrip_dump_gone").await;
+    run(&target, &text).await;
+    let me = rows(&target, "SELECT current_user::text").await[0][0].clone();
+    let r = rows(&target, "SELECT pg_get_userbyid(relowner)::text, relacl::text FROM pg_class WHERE oid = 'rustgrip_dump.ticket'::regclass").await;
+    assert_eq!(r[0][0], me, "the ticket sequence stays with the restoring user");
+    let r = rows(&target, "SELECT relacl::text FROM pg_class WHERE oid = 'rustgrip_dump.secret'::regclass").await;
+    let acl = r[0][0].as_str().unwrap().to_owned();
+    assert!(acl.contains("rustgrip_dump_reader=ar/") && !acl.contains("gone"), "{acl}");
+    let r = rows(
+        &target,
+        "SELECT policyname::text, roles::text FROM pg_policies WHERE schemaname = 'rustgrip_dump' ORDER BY 1",
+    )
+    .await;
+    assert_eq!(
+        r,
+        [
+            [Value::from("no_spam"), Value::from("{public}")],
+            [Value::from("own_rows"), Value::from("{rustgrip_dump_reader}")],
+        ],
+        "gone_only was only for the missing role"
+    );
+    target.close().await;
+
+    for db in ["rustgrip_dump_src", "rustgrip_dump_target"] {
+        run(&admin, &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).await;
+    }
+    for role in ROLES {
+        run(&admin, &format!("DROP ROLE IF EXISTS {role}")).await;
+    }
+    admin.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const HOSTILE_SNAPSHOT: [&str; 6] = [
+    "SELECT relname::text, pg_get_userbyid(relowner)::text, relacl::text, relrowsecurity FROM pg_class \
+     WHERE relnamespace = 'rustgrip_roles'::regnamespace ORDER BY 1",
+    "SELECT attname::text, attacl::text FROM pg_attribute WHERE attrelid = 'rustgrip_roles.keep'::regclass \
+     AND attacl IS NOT NULL",
+    "SELECT proacl::text FROM pg_proc WHERE pronamespace = 'rustgrip_roles'::regnamespace",
+    "SELECT nspacl::text FROM pg_namespace WHERE nspname = 'rustgrip_roles'",
+    "SELECT policyname::text, roles::text, qual FROM pg_policies WHERE schemaname = 'rustgrip_roles'",
+    "SELECT count(*) FROM rustgrip_roles.keep",
+];
+
+async fn hostile_snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
+    let mut out = Vec::new();
+    for q in HOSTILE_SNAPSHOT {
+        out.push(rows(s, q).await);
+    }
+    out
+}
+
+/// A role name made to break out of the generated SQL: its owner, grants and policy restore as
+/// they were, and nothing hidden in the name runs; without the role, they're skipped.
+#[tokio::test]
+async fn postgres_dump_of_a_hostile_role_name_restores_safely() {
+    let Some(s) = open().await else { return };
+    let role = "rustgrip_h'\"$$; DROP TABLE rustgrip_roles.keep; --";
+    let q = format!("\"{}\"", role.replace('"', "\"\""));
+    run(&s, &format!("DROP SCHEMA IF EXISTS rustgrip_roles CASCADE; DROP ROLE IF EXISTS {q}; CREATE ROLE {q}")).await;
+    run(
+        &s,
+        &format!(
+            "CREATE SCHEMA rustgrip_roles;
+             CREATE TABLE rustgrip_roles.keep (id int, note text);
+             INSERT INTO rustgrip_roles.keep VALUES (1, 'x');
+             CREATE TABLE rustgrip_roles.theirs (id int);
+             ALTER TABLE rustgrip_roles.theirs OWNER TO {q};
+             GRANT SELECT ON rustgrip_roles.keep TO {q} WITH GRANT OPTION;
+             GRANT UPDATE (note) ON rustgrip_roles.keep TO {q};
+             CREATE FUNCTION rustgrip_roles.f() RETURNS int LANGUAGE sql AS 'SELECT 1';
+             REVOKE ALL ON FUNCTION rustgrip_roles.f() FROM PUBLIC;
+             GRANT EXECUTE ON FUNCTION rustgrip_roles.f() TO {q};
+             GRANT USAGE ON SCHEMA rustgrip_roles TO {q};
+             ALTER TABLE rustgrip_roles.keep ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY p ON rustgrip_roles.keep FOR SELECT TO {q} USING (id > 0);"
+        ),
+    )
+    .await;
+    let before = hostile_snapshot(&s).await;
+    assert!(format!("{:?}", before[4]).contains("rustgrip_h"), "{:?}", before[4]);
+
+    let dir = std::env::temp_dir().join(format!("rustgrip-pgrole-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dump = dir.join("dump.sql");
+    s.dump_schema("rustgrip_roles", &dump.to_string_lossy(), true).await.unwrap();
+    let text = std::fs::read_to_string(&dump).unwrap();
+    println!("---- dump\n{text}");
+    run(&s, "DROP SCHEMA rustgrip_roles CASCADE").await;
+    for round in 0..2 {
+        run(&s, &text).await;
+        assert_eq!(hostile_snapshot(&s).await, before, "round {round}");
+    }
+
+    // Without the role: the restore still runs, what was given to it is skipped.
+    run(&s, &format!("DROP SCHEMA rustgrip_roles CASCADE; DROP ROLE {q}")).await;
+    run(&s, &text).await;
+    let me = rows(&s, "SELECT current_user::text").await[0][0].clone();
+    let after = hostile_snapshot(&s).await;
+    assert!(after[0].iter().all(|r| r[1] == me), "{:?}", after[0]);
+    assert!(!format!("{after:?}").contains("rustgrip_h"), "{after:?}");
+    assert_eq!(after[4], Vec::<Vec<Value>>::new(), "the policy was only for the missing role");
+    assert_eq!(after[5][0][0], Value::from(1));
+    run(&s, "DROP SCHEMA rustgrip_roles CASCADE").await;
+    s.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

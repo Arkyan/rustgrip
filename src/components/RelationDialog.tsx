@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Link2, TriangleAlert, X } from "lucide-react";
 import { errorMessage, type ColumnInfo, type DbKind, type TableInfo } from "../api";
 import { defaultFkName, FK_ACTIONS, suggestFkColumn, type ColumnDraft, type FkDraft } from "../ddl";
+import { t } from "../i18n";
 import { schema } from "../schema";
 import { toast } from "./Toasts";
 
@@ -20,12 +21,12 @@ interface Props {
 let seq = 0;
 
 /** "int(11) unsigned" and "INT UNSIGNED" are the same type for a relation. */
-const baseType = (t: string) => t.toLowerCase().replace(/\(\d+\)/, "").replace(/\s+/g, " ").trim();
+const baseType = (type: string) => type.toLowerCase().replace(/\(\d+\)/, "").replace(/\s+/g, " ").trim();
 
 /** Guided creation of a foreign key: pick (or create) the column, then the table and column it points to. */
 export function RelationDialog({ kind, connId, namespace, table, columns, initialColumn, onAdd, onClose }: Props) {
-  // SQLite can only declare a relation on a column being added.
-  const pickable = kind === "sqlite" ? columns.filter((c) => !c.orig) : columns;
+  // On SQLite, a relation on an existing column rebuilds the table.
+  const pickable = columns;
   const [mode, setMode] = useState<"existing" | "new">(
     pickable.length && (!initialColumn || pickable.some((c) => c.name === initialColumn)) ? "existing" : "new",
   );
@@ -76,11 +77,11 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
     const w: string[] = [];
     const local = columns.find((c) => c.name === column);
     if (mode === "existing" && local && target && baseType(local.type) !== baseType(target.dataType))
-      w.push(`Types differ (${local.type} vs ${target.dataType}): the database may refuse the relation.`);
+      w.push(t("Types differ ({local} vs {target}): the database may refuse the relation.", { local: local.type, target: target.dataType }));
     if (mode === "existing" && local && !local.nullable && (onDelete === "SET NULL" || onUpdate === "SET NULL"))
-      w.push(`SET NULL needs "${local.name}" to accept NULL.`);
-    if (mode === "new" && columns.some((c) => c.name === newName.trim())) w.push(`A column named "${newName.trim()}" already exists.`);
-    if (target && !target.primaryKey) w.push(`${refTable}.${refColumn} isn't a primary key: it must at least have a UNIQUE index.`);
+      w.push(t('SET NULL needs "{name}" to accept NULL.', { name: local.name }));
+    if (mode === "new" && columns.some((c) => c.name === newName.trim())) w.push(t('A column named "{name}" already exists.', { name: newName.trim() }));
+    if (target && !target.primaryKey) w.push(t("{column} isn't a primary key: it must at least have a UNIQUE index.", { column: `${refTable}.${refColumn}` }));
     return w;
   }, [mode, column, columns, target, refTable, refColumn, newName, onDelete, onUpdate]);
 
@@ -108,12 +109,16 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
     onClose();
   };
 
+  const [cascadeBefore, cascadeAfter] = t(
+    "CASCADE deletes / updates the rows of {table} along with the referenced row; SET NULL empties the column; RESTRICT / NO ACTION refuse the change.",
+  ).split("{table}");
+
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal relation-dialog" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <h2>
-            <Link2 size={15} className="accent" /> New relation
+            <Link2 size={15} className="accent" /> {t("New relation")}
           </h2>
           <button className="icon-btn" onClick={onClose}>
             <X size={16} />
@@ -124,14 +129,14 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
             <div className="rel-side">
               <div className="rel-title">
                 {table}
-                <span className="hint"> (this table)</span>
+                <span className="hint"> {t("(this table)")}</span>
               </div>
               <div className="segmented small-seg">
                 <button className={mode === "existing" ? "on" : ""} disabled={!pickable.length} onClick={() => setMode("existing")}>
-                  Existing column
+                  {t("Existing column")}
                 </button>
                 <button className={mode === "new" ? "on" : ""} onClick={() => setMode("new")}>
-                  New column
+                  {t("New column")}
                 </button>
               </div>
               {mode === "existing" ? (
@@ -154,20 +159,22 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
                     }}
                   />
                   <label className="check small">
-                    <input type="checkbox" checked={newNullable} onChange={(e) => setNewNullable(e.target.checked)} /> Nullable
-                    <span className="hint">{target ? ` · type ${target.dataType}` : ""}</span>
+                    <input type="checkbox" checked={newNullable} onChange={(e) => setNewNullable(e.target.checked)} /> {t("Nullable")}
+                    <span className="hint">{target ? t(" · type {type}", { type: target.dataType }) : ""}</span>
                   </label>
                 </>
               )}
-              {kind === "sqlite" && <p className="hint small">SQLite only accepts relations on columns being added.</p>}
+              {kind === "sqlite" && mode === "existing" && column && columns.find((c) => c.name === column)?.orig && (
+                <p className="hint small">{t("SQLite: a relation on an existing column rebuilds the table.")}</p>
+              )}
             </div>
 
             <ArrowRight size={20} className="rel-arrow" />
 
             <div className="rel-side">
-              <div className="rel-title">References</div>
+              <div className="rel-title">{t("References")}</div>
               <select className="select wide" value={refTable} onChange={(e) => setRefTable(e.target.value)} autoFocus>
-                <option value="">— table —</option>
+                <option value="">{t("— table —")}</option>
                 {tables.map((t) => (
                   <option key={t.name} value={t.name}>
                     {t.name}
@@ -187,7 +194,7 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
 
           <div className="form-grid">
             <label>
-              On delete
+              {t("On delete")}
               <select className="select" value={onDelete} onChange={(e) => setOnDelete(e.target.value)}>
                 {actions.map((a) => (
                   <option key={a}>{a}</option>
@@ -195,7 +202,7 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
               </select>
             </label>
             <label>
-              On update
+              {t("On update")}
               <select className="select" value={onUpdate} onChange={(e) => setOnUpdate(e.target.value)}>
                 {actions.map((a) => (
                   <option key={a}>{a}</option>
@@ -204,14 +211,15 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
             </label>
             {kind !== "sqlite" && (
               <label className="span2">
-                Constraint name
+                {t("Constraint name")}
                 <input value={name} placeholder={localName ? defaultFkName(table, [localName]) : "fk_..."} onChange={(e) => setName(e.target.value)} />
               </label>
             )}
           </div>
           <p className="hint small">
-            CASCADE deletes / updates the rows of <b>{table}</b> along with the referenced row; SET NULL empties the column; RESTRICT / NO ACTION refuse
-            the change.
+            {cascadeBefore}
+            <b>{table}</b>
+            {cascadeAfter}
           </p>
 
           {warnings.map((w) => (
@@ -223,10 +231,10 @@ export function RelationDialog({ kind, connId, namespace, table, columns, initia
         <div className="modal-foot">
           <div className="grow" />
           <button className="btn btn-ghost" onClick={onClose}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button className="btn btn-primary" onClick={submit} disabled={!ready}>
-            Add relation
+            {t("Add relation")}
           </button>
         </div>
       </div>

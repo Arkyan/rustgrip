@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
+import { t } from "../i18n";
 
 export type MenuItem =
   | {
@@ -51,7 +52,7 @@ function textFieldItems(el: HTMLInputElement | HTMLTextAreaElement): MenuItem[] 
   };
   return [
     {
-      label: "Cut",
+      label: t("Cut"),
       hint: "Ctrl+X",
       icon: <Scissors size={13} />,
       disabled: !selected || !writable || isPassword,
@@ -62,14 +63,14 @@ function textFieldItems(el: HTMLInputElement | HTMLTextAreaElement): MenuItem[] 
       },
     },
     {
-      label: "Copy",
+      label: t("Copy"),
       hint: "Ctrl+C",
       icon: <ClipboardCopy size={13} />,
       disabled: !selected || isPassword,
       run: () => navigator.clipboard.writeText(selected),
     },
     {
-      label: "Paste",
+      label: t("Paste"),
       hint: "Ctrl+V",
       icon: <ClipboardPaste size={13} />,
       disabled: !writable,
@@ -81,7 +82,7 @@ function textFieldItems(el: HTMLInputElement | HTMLTextAreaElement): MenuItem[] 
       },
     },
     "-",
-    { label: "Select all", hint: "Ctrl+A", icon: <TextSelect size={13} />, disabled: !el.value, run: () => el.select() },
+    { label: t("Select all"), hint: "Ctrl+A", icon: <TextSelect size={13} />, disabled: !el.value, run: () => el.select() },
   ];
 }
 

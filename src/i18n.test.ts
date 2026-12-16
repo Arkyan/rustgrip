@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { setLang, t, tn, translateBackend } from "./i18n";
+
+const dicts = import.meta.glob<Record<string, string>>("./i18n/fr/*.ts", { eager: true, import: "default" });
+const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+describe("i18n", () => {
+  afterEach(() => setLang("en", false));
+
+  it("falls back to English and fills placeholders", () => {
+    expect(t("Something without translation {x}", { x: "ok" })).toBe("Something without translation ok");
+    setLang("fr", false);
+    expect(t("Something without translation")).toBe("Something without translation");
+  });
+
+  it("uses each language's plural rule", () => {
+    expect(tn(0, "{n} row", "{n} rows")).toBe("0 rows");
+    expect(tn(1, "{n} row", "{n} rows")).toBe("1 row");
+    setLang("fr", false);
+    // French: 0 and 1 are singular; numbers use the French grouping.
+    expect(tn(0, "{n} row", "{n} rows")).toBe(t("{n} row", { n: 0 }));
+    expect(tn(1500, "{n} row", "{n} rows")).toBe(t("{n} rows", { n: 1500 }));
+  });
+
+  it("translates backend errors, keeping their variable parts", () => {
+    expect(translateBackend("Not connected")).toBe("Not connected");
+    setLang("fr", false);
+    expect(translateBackend("Not connected")).toBe("Non connecté");
+    expect(translateBackend("Statement 2 failed: no such table: x. Nothing was changed.")).toBe(
+      "L'instruction 2 a échoué : no such table: x. Rien n'a été modifié.",
+    );
+    expect(translateBackend("some database error")).toBe("some database error");
+    expect(translateBackend("Foreign key violations: posts rowid 3 → users. Nothing was changed.")).toBe(
+      "Violations de clé étrangère : posts rowid 3 → users. Rien n'a été modifié.",
+    );
+    expect(translateBackend('Index "i" uses the dropped column "a": it won\'t be recreated')).toBe(
+      "L'index « i » utilise la colonne supprimée « a » : il ne sera pas recréé",
+    );
+    expect(translateBackend('The SSH key C:\\Users\\me\\.ssh\\id_ed25519 is protected by a passphrase: enter it in "Key passphrase"')).toBe(
+      "La clé SSH C:\\Users\\me\\.ssh\\id_ed25519 est protégée par une phrase de passe : saisissez-la dans « Phrase de passe de la clé »",
+    );
+    expect(translateBackend("Can't decrypt the SSH key ~/.ssh/id: wrong passphrase? (cryptographic error)")).toBe(
+      "Impossible de déchiffrer la clé SSH ~/.ssh/id : phrase de passe incorrecte ? (cryptographic error)",
+    );
+  });
+
+  it("translates SSH agent and jump host errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("None of the SSH agent's keys was accepted for deploy@10.0.0.5")).toBe("Aucune clé de l'agent SSH n'a été acceptée pour deploy@10.0.0.5");
+    expect(translateBackend("The SSH agent holds no keys: add one with ssh-add")).toBe("L'agent SSH ne contient aucune clé : ajoutez-en une avec ssh-add");
+    expect(translateBackend("The jump host can't reach the SSH server db-gw:22 (SSH: Channel open failure)")).toBe(
+      "L'hôte de rebond ne peut pas joindre le serveur SSH db-gw:22 (SSH: Channel open failure)",
+    );
+    expect(
+      translateBackend(
+        "SSH host key for 10.0.0.5:22 via bastion:22 has CHANGED (expected SHA256:a, got SHA256:b). Refusing to connect: this could be a man-in-the-middle attack.",
+      ),
+    ).toBe(
+      "La clé d'hôte SSH de 10.0.0.5:22 via bastion:22 a CHANGÉ (attendue SHA256:a, reçue SHA256:b). Connexion refusée : il pourrait s'agir d'une attaque de l'homme du milieu.",
+    );
+  });
+
+  it("translates TLS client certificate errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("The server rejected the client certificate (UnknownCA)")).toBe("Le serveur a refusé le certificat client (UnknownCA)");
+    expect(translateBackend("Can't read the client key C:\\certs\\client.key: Access is denied. (os error 5)")).toBe(
+      "Impossible de lire la clé client C:\\certs\\client.key : Access is denied. (os error 5)",
+    );
+    expect(
+      translateBackend(
+        "The client key /certs/c.key is protected by a passphrase, which RustGrip can't use. Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private.",
+      ),
+    ).toBe(
+      "La clé client /certs/c.key est protégée par une phrase de passe, que RustGrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe (openssl pkey -in key.pem -out key-plain.pem) et gardez ce fichier privé.",
+    );
+    expect(translateBackend("The client key doesn't match the client certificate")).toBe("La clé client ne correspond pas au certificat client");
+  });
+
+  it("French entries keep the English placeholders, and aren't empty", () => {
+    const problems: string[] = [];
+    for (const [file, dict] of Object.entries(dicts)) {
+      for (const [en, fr] of Object.entries(dict)) {
+        if (!fr.trim()) problems.push(`${file}: empty entry for "${en}"`);
+        else if (vars(en).join() !== vars(fr).join()) problems.push(`${file}: "${en}" → "${fr}" (placeholders differ)`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("the same English text has one French translation everywhere", () => {
+    const seen = new Map<string, [string, string]>();
+    const conflicts: string[] = [];
+    for (const [file, dict] of Object.entries(dicts)) {
+      for (const [en, fr] of Object.entries(dict)) {
+        const prev = seen.get(en);
+        if (prev && prev[1] !== fr) conflicts.push(`"${en}": "${prev[1]}" (${prev[0]}) vs "${fr}" (${file})`);
+        else seen.set(en, [file, fr]);
+      }
+    }
+    expect(conflicts).toEqual([]);
+  });
+});

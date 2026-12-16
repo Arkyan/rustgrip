@@ -8,6 +8,9 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 
 use super::*;
 
+#[path = "pgdump.rs"]
+mod pgdump;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {
@@ -24,6 +27,9 @@ pub struct ExportRequest {
     pub filter: Option<String>,
     pub format: ExportFormat,
     pub path: String,
+    /// CSV: prefix text cells a spreadsheet would run as a formula with `'`.
+    #[serde(default)]
+    pub safe_csv: bool,
 }
 
 #[derive(Deserialize)]
@@ -58,7 +64,13 @@ enum Out {
 }
 
 fn float_out(v: f64) -> Out {
-    if v.is_finite() { Out::Raw(v.to_string()) } else { Out::Text(v.to_string()) }
+    if !v.is_finite() {
+        return Out::Text(v.to_string());
+    }
+    // Very large or small values in exponent form: written out in full they'd take hundreds of
+    // digits, which MySQL reads as a DECIMAL literal capped at 65 digits (1e300 came back 1e65).
+    let a = v.abs();
+    if a != 0.0 && !(1e-5..1e16).contains(&a) { Out::Raw(format!("{v:e}")) } else { Out::Raw(v.to_string()) }
 }
 
 macro_rules! export_cascade {
@@ -70,7 +82,10 @@ macro_rules! export_cascade {
                 return v.map($conv).unwrap_or(Out::Null);
             }
         )+
-        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i) {
+        // Raw bytes read as text: only if they are text, else they are kept as bytes.
+        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i)
+            && v.as_deref().is_none_or(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace()))
+        {
             return v.map(Out::Text).unwrap_or(Out::Null);
         }
         if let Ok(v) = row.try_get_unchecked::<Option<Vec<u8>>, _>(i) {
@@ -106,6 +121,9 @@ fn mysql_out(row: &MySqlRow, i: usize) -> Out {
 }
 
 fn pg_out(row: &PgRow, i: usize) -> Out {
+    if let Some(array) = super::pg_array(row, i) {
+        return array.map(Out::Text).unwrap_or(Out::Null);
+    }
     export_cascade!(row, i;
         bool => Out::Bool,
         i16 => |v| Out::Raw(v.to_string()),
@@ -145,6 +163,10 @@ struct Formatter {
     columns: Vec<String>,
     batch: Vec<String>,
     first: bool,
+    /// Postgres: INSERTs give values for `GENERATED ALWAYS` identity columns.
+    overriding: bool,
+    /// See `spreadsheet_safe`.
+    csv_safe: bool,
 }
 
 const SQL_BATCH: usize = 100;
@@ -189,6 +211,14 @@ impl Formatter {
         if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
     }
 
+    /// A CSV cell, made spreadsheet-safe when asked. Only text: numbers (even negative) are data.
+    fn csv_cell(&self, v: Out) -> String {
+        match v {
+            Out::Text(s) if self.csv_safe => Self::csv_field(Out::Text(spreadsheet_safe(s))),
+            v => Self::csv_field(v),
+        }
+    }
+
     fn json_value(v: Out) -> serde_json::Value {
         match v {
             Out::Null => serde_json::Value::Null,
@@ -207,8 +237,7 @@ impl Formatter {
         self.columns = columns;
         match self.format {
             ExportFormat::Csv => {
-                self.columns.iter().map(|c| Self::csv_field(Out::Text(c.clone()))).collect::<Vec<_>>().join(",")
-                    + "\r\n"
+                self.columns.iter().map(|c| self.csv_cell(Out::Text(c.clone()))).collect::<Vec<_>>().join(",") + "\r\n"
             }
             ExportFormat::Json => "[\n".into(),
             ExportFormat::Sql => String::new(),
@@ -217,7 +246,7 @@ impl Formatter {
 
     fn row(&mut self, values: Vec<Out>) -> String {
         match self.format {
-            ExportFormat::Csv => values.into_iter().map(Self::csv_field).collect::<Vec<_>>().join(",") + "\r\n",
+            ExportFormat::Csv => values.into_iter().map(|v| self.csv_cell(v)).collect::<Vec<_>>().join(",") + "\r\n",
             ExportFormat::Json => {
                 let obj: serde_json::Map<String, serde_json::Value> =
                     self.columns.iter().cloned().zip(values.into_iter().map(Self::json_value)).collect();
@@ -239,7 +268,8 @@ impl Formatter {
             return String::new();
         }
         let cols = self.columns.iter().map(|c| self.quote_ident(c)).collect::<Vec<_>>().join(", ");
-        let out = format!("INSERT INTO {} ({cols}) VALUES\n{};\n", self.target, self.batch.join(",\n"));
+        let overriding = if self.overriding { " OVERRIDING SYSTEM VALUE" } else { "" };
+        let out = format!("INSERT INTO {} ({cols}){overriding} VALUES\n{};\n", self.target, self.batch.join(",\n"));
         self.batch.clear();
         out
     }
@@ -250,6 +280,32 @@ impl Formatter {
             ExportFormat::Json => "\n]\n".into(),
             ExportFormat::Sql => self.flush_sql(),
         }
+    }
+}
+
+/// CSV injection: a cell starting with one of these runs as a formula in Excel / LibreOffice
+/// (`=HYPERLINK(...)`, `@SUM(...)`, `-2+3`). A leading `'` makes the spreadsheet show it as text.
+fn spreadsheet_safe(s: String) -> String {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s }
+}
+
+/// Text for a `-- ...` line of a dump. Names and the server's version string come from
+/// the database: a line break in them would end the comment and run as SQL on restore.
+fn comment(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect()
+}
+
+/// Banner before each table (or part) of a dump; the name goes through `comment`.
+fn section(name: &str) -> String {
+    format!("-- ----------------------------\n-- {}\n-- ----------------------------\n", comment(name))
+}
+
+/// A MySQL `SHOW CREATE VIEW` without its `DEFINER=user@host` clause.
+fn without_definer(create: &str) -> String {
+    let Some(at) = create.find(" DEFINER=") else { return create.to_owned() };
+    match create[at..].find(" SQL SECURITY ") {
+        Some(end) => format!("{}{}", &create[..at], &create[at + end..]),
+        None => create.to_owned(),
     }
 }
 
@@ -324,6 +380,8 @@ impl Session {
             columns: vec![],
             batch: vec![],
             first: true,
+            overriding: false,
+            csv_safe: req.safe_csv,
         };
         let mut w = create(&req.path).await?;
         let n = self.stream_rows(sql, columns, &mut f, &mut w).await?;
@@ -331,33 +389,45 @@ impl Session {
         Ok(n)
     }
 
-    /// Writes a SQL dump of a schema: structure (MySQL / SQLite) and data.
+    /// Writes a SQL dump of a schema: structure, and data when `include_data`.
     pub async fn dump_schema(&self, ns: &str, path: &str, include_data: bool) -> Result<u64> {
-        let tables: Vec<String> =
-            self.tables(ns).await?.into_iter().filter(|t| t.kind == "table").map(|t| t.name).collect();
         let dialect = self.dialect();
+        // Postgres reads its relations from the catalogs (see pgdump).
+        let tables: Vec<String> = if dialect == Dialect::Postgres {
+            vec![]
+        } else {
+            self.tables(ns).await?.into_iter().filter(|t| t.kind == "table").map(|t| t.name).collect()
+        };
         let mut w = create(path).await?;
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-        w.write_all(format!("-- Rustgrip dump of {ns}\n-- {}\n-- {now}\n\n", self.version).as_bytes()).await?;
+        let (ns_c, version_c) = (comment(ns), comment(&self.version));
+        w.write_all(format!("-- RustGrip dump of {ns_c}\n-- {version_c}\n-- {now}\n\n").as_bytes()).await?;
         match dialect {
             Dialect::MySql => w.write_all(b"SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\n\n").await?,
             Dialect::Sqlite => w.write_all(b"PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n\n").await?,
-            Dialect::Postgres => {
-                w.write_all(
-                    b"-- Data only: Rustgrip doesn't rebuild Postgres DDL (sequences, types, ...).\n\
-                      -- Use pg_dump --schema-only for the structure.\nBEGIN;\n\n",
-                )
-                .await?
-            }
+            Dialect::Postgres => w.write_all(format!("{}BEGIN;\n", pgdump::HEADER).as_bytes()).await?,
         }
 
         let mut total = 0;
-        for table in &tables {
-            w.write_all(
-                format!("-- ----------------------------\n-- {table}\n-- ----------------------------\n").as_bytes(),
-            )
-            .await?;
-            for ddl in self.table_ddl(ns, table).await? {
+        if dialect == Dialect::Postgres {
+            total = self.dump_postgres(ns, include_data, &mut w).await?;
+        }
+        // Views and triggers come after every table's rows (so restoring doesn't fire the
+        // triggers); views are dropped first, as a table's DROP doesn't reach them.
+        let (views, triggers) = match dialect {
+            Dialect::MySql => (self.mysql_views(ns).await?, self.mysql_triggers(ns, None).await?),
+            Dialect::Sqlite => self.sqlite_views_and_triggers(ns).await?,
+            Dialect::Postgres => (vec![], vec![]),
+        };
+        for (view, _) in &views {
+            w.write_all(format!("DROP VIEW IF EXISTS {};\n", self.quote(view)).as_bytes()).await?;
+        }
+        if !views.is_empty() {
+            w.write_all(b"\n").await?;
+        }
+        for table in tables.iter().filter(|_| dialect != Dialect::Postgres) {
+            w.write_all(section(table).as_bytes()).await?;
+            for ddl in self.dump_ddl(ns, table).await? {
                 w.write_all(format!("{ddl};\n").as_bytes()).await?;
             }
             w.write_all(b"\n").await?;
@@ -369,11 +439,32 @@ impl Session {
                     columns: vec![],
                     batch: vec![],
                     first: true,
+                    overriding: false,
+                    csv_safe: false,
                 };
-                let sql = format!("SELECT * FROM {}", self.qualified(ns, table));
+                // Generated columns can't take a value: their rows are written without them.
+                let columns = match self.insertable_columns(ns, table).await? {
+                    None => "*".to_owned(),
+                    Some(cols) => cols.iter().map(|c| self.quote(c)).collect::<Vec<_>>().join(", "),
+                };
+                let sql = format!("SELECT {columns} FROM {}", self.qualified(ns, table));
                 total += self.stream_rows(sql, vec![], &mut f, &mut w).await?;
                 w.write_all(b"\n").await?;
             }
+        }
+        if !views.is_empty() {
+            w.write_all(section("views").as_bytes()).await?;
+            for (_, create) in &views {
+                w.write_all(format!("{create};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
+        }
+        if !triggers.is_empty() {
+            w.write_all(section("triggers").as_bytes()).await?;
+            for t in &triggers {
+                w.write_all(format!("{t};\n").as_bytes()).await?;
+            }
+            w.write_all(b"\n").await?;
         }
 
         match dialect {
@@ -384,9 +475,8 @@ impl Session {
         Ok(total)
     }
 
-    /// DROP + CREATE statements for one table (empty on Postgres, see dump_schema).
-    async fn table_ddl(&self, ns: &str, table: &str) -> Result<Vec<String>> {
-        let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    /// DROP + CREATE statements for one MySQL / SQLite table.
+    async fn dump_ddl(&self, ns: &str, table: &str) -> Result<Vec<String>> {
         Ok(match self.dialect() {
             Dialect::MySql => {
                 let rows = self.meta_dynamic(format!("SHOW CREATE TABLE {}", self.qualified(ns, table))).await?;
@@ -394,18 +484,94 @@ impl Session {
                 vec![format!("DROP TABLE IF EXISTS {}", self.quote(table)), create]
             }
             Dialect::Sqlite => {
-                let sql = format!(
-                    "SELECT sql FROM {}.sqlite_master WHERE tbl_name = {} AND sql IS NOT NULL \
-                     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END",
-                    quote_ansi(ns),
-                    lit(table)
-                );
+                // The table and its indexes: its triggers come after the data (sqlite_views_and_triggers).
+                let (_, triggers) = self.sqlite_views_and_triggers(ns).await?;
                 let mut out = vec![format!("DROP TABLE IF EXISTS {}", self.quote(table))];
-                out.extend(self.meta_dynamic(sql).await?.into_iter().filter_map(|r| r.into_iter().next().flatten()));
+                out.extend(self.sqlite_ddl(ns, table).await?.into_iter().filter(|s| !triggers.contains(s)));
                 out
             }
+            // See dump_postgres.
             Dialect::Postgres => vec![],
         })
+    }
+
+    /// The columns to read for a table's rows in a dump, when some can't be written back
+    /// (generated columns); None when they all can (`SELECT *`).
+    async fn insertable_columns(&self, ns: &str, table: &str) -> Result<Option<Vec<String>>> {
+        let rows = match self.dialect() {
+            Dialect::MySql => {
+                self.meta_strings(
+                    "SELECT COLUMN_NAME, CASE WHEN EXTRA LIKE '%STORED GENERATED%' OR EXTRA LIKE '%VIRTUAL GENERATED%' \
+                       OR EXTRA LIKE '%PERSISTENT GENERATED%' THEN 1 ELSE 0 END \
+                     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+                    &[ns, table],
+                )
+                .await?
+            }
+            // hidden: 2 = virtual generated column, 3 = stored generated column.
+            Dialect::Sqlite => {
+                self.meta_strings(
+                    "SELECT name, CASE WHEN hidden IN (2, 3) THEN 1 ELSE 0 END FROM pragma_table_xinfo(?, ?) ORDER BY cid",
+                    &[table, ns],
+                )
+                .await?
+            }
+            Dialect::Postgres => return Ok(None),
+        };
+        let generated = |r: &Vec<Option<String>>| r.get(1).cloned().flatten().as_deref() == Some("1");
+        if !rows.iter().any(generated) {
+            return Ok(None);
+        }
+        Ok(Some(rows.iter().filter(|r| !generated(r)).filter_map(|r| r.first().cloned().flatten()).collect()))
+    }
+
+    /// A MySQL / MariaDB schema's views, `(name, CREATE VIEW)`, each after the views it reads.
+    /// The statements name no schema (they restore into the database the dump runs in) and
+    /// no DEFINER (the user restoring becomes it).
+    async fn mysql_views(&self, ns: &str) -> Result<Vec<(String, String)>> {
+        let names: Vec<String> =
+            self.tables(ns).await?.into_iter().filter(|t| t.kind == "view").map(|t| t.name).collect();
+        let prefix = format!("{}.", quote_mysql(ns));
+        let mut views = Vec::new();
+        for name in &names {
+            let rows = self.meta_dynamic(format!("SHOW CREATE VIEW {}", self.qualified(ns, name))).await?;
+            let create = rows.into_iter().next().and_then(|r| r.into_iter().nth(1).flatten()).unwrap_or_default();
+            // The views it reads, named schema-qualified in the stored definition.
+            let deps: Vec<String> = names
+                .iter()
+                .filter(|n| *n != name && create.contains(&format!("{prefix}{}", quote_mysql(n))))
+                .cloned()
+                .collect();
+            views.push((name.clone(), without_definer(&create).replace(&prefix, ""), deps));
+        }
+        // Dependency order; a cycle (impossible for views) would keep the remaining ones as they are.
+        let mut out: Vec<(String, String)> = Vec::new();
+        while !views.is_empty() {
+            let ready = views.iter().position(|(_, _, deps)| deps.iter().all(|d| out.iter().any(|(n, _)| n == d)));
+            let (name, create, _) = views.remove(ready.unwrap_or(0));
+            out.push((name, create));
+        }
+        Ok(out)
+    }
+
+    /// A SQLite schema's views `(name, CREATE VIEW)` and triggers, in creation order.
+    async fn sqlite_views_and_triggers(&self, ns: &str) -> Result<(Vec<(String, String)>, Vec<String>)> {
+        let rows = self
+            .meta_dynamic(format!(
+                "SELECT type, name, sql FROM {}.sqlite_master WHERE type IN ('view', 'trigger') AND sql IS NOT NULL \
+                 ORDER BY rowid",
+                quote_ansi(ns)
+            ))
+            .await?;
+        let (mut views, mut triggers) = (Vec::new(), Vec::new());
+        for r in rows {
+            let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+            match get(0).as_str() {
+                "view" => views.push((get(1), get(2))),
+                _ => triggers.push(get(2)),
+            }
+        }
+        Ok((views, triggers))
     }
 
     /// Like `meta_strings`, for SQL built at runtime (identifiers already quoted).
@@ -550,6 +716,66 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn sqlite_dump_keeps_views_triggers_and_generated_columns() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-dumpvt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |name: &str| {
+            let mut cfg = super::super::tests::sqlite_cfg(&dir.join(name));
+            cfg.id = name.into();
+            async move { Session::open(&cfg, None, None).await.unwrap() }
+        };
+        let s = open("src.db").await;
+        let setup = s
+            .execute(
+                "CREATE TABLE item (id INTEGER PRIMARY KEY, price REAL, twice REAL GENERATED ALWAYS AS (price * 2) STORED,
+                   half REAL AS (price / 2), note TEXT);
+                 CREATE TABLE log (item_id INTEGER, what TEXT);
+                 CREATE TRIGGER item_log AFTER INSERT ON item BEGIN INSERT INTO log VALUES (NEW.id, 'added'); END;
+                 INSERT INTO item (price, note) VALUES (1.5, 'a'), (1e300, NULL);
+                 CREATE VIEW cheap AS SELECT id, price FROM item WHERE price < 10;
+                 CREATE VIEW cheapest AS SELECT id FROM cheap ORDER BY price LIMIT 1;"
+                    .into(),
+                None,
+            )
+            .await;
+        assert_eq!(setup.error, None);
+        let dump = dir.join("dump.sql").to_string_lossy().into_owned();
+        s.dump_schema("main", &dump, true).await.unwrap();
+        let text = std::fs::read_to_string(&dump).unwrap();
+        assert!(text.contains("INSERT INTO \"item\" (\"id\", \"price\", \"note\") VALUES"), "{text}");
+        assert!(text.contains("1e300"), "{text}");
+        assert!(text.find("INSERT INTO \"log\"").unwrap() < text.find("CREATE TRIGGER").unwrap(), "{text}");
+        assert!(text.find("CREATE VIEW cheap ").unwrap() < text.find("CREATE VIEW cheapest").unwrap(), "{text}");
+
+        async fn snapshot(s: &Session) -> Vec<Vec<Vec<Value>>> {
+            let mut out = Vec::new();
+            for sql in [
+                "SELECT id, price, twice, half, note FROM item ORDER BY id",
+                "SELECT * FROM log ORDER BY item_id",
+                "SELECT * FROM cheapest",
+            ] {
+                let r = s.execute(sql.into(), None).await;
+                assert_eq!(r.error, None, "{sql}");
+                out.push(r.results[0].rows.clone());
+            }
+            out
+        }
+        let before = snapshot(&s).await;
+        let t = open("target.db").await;
+        // Into an empty database, then over itself: the trigger didn't log the restored rows twice.
+        for round in 0..2 {
+            let r = t.execute(text.clone(), None).await;
+            assert_eq!(r.error, None, "round {round}");
+            assert_eq!(snapshot(&t).await, before, "round {round}");
+        }
+        let r = t.execute("INSERT INTO item (price) VALUES (3); SELECT count(*) FROM log".into(), None).await;
+        assert_eq!(r.results.last().unwrap().rows[0][0], Value::from(3), "the trigger works after the restore");
+        s.close().await;
+        t.close().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn sqlite_export_dump_import_roundtrip() {
         let dir = std::env::temp_dir().join(format!("rustgrip-transfer-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -575,6 +801,7 @@ newline', 3, 3, NULL);"
             filter: filter.map(Into::into),
             format,
             path,
+            safe_csv: false,
         };
 
         assert_eq!(s.export_table(export(ExportFormat::Csv, p("i.csv"), None)).await.unwrap(), 3);
@@ -621,6 +848,244 @@ newline', 3, 3, NULL);"
 
         s.close().await;
         s2.close().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    fn fmt(format: ExportFormat, dialect: Dialect) -> Formatter {
+        Formatter {
+            format,
+            dialect,
+            target: "\"t\"".into(),
+            columns: vec![],
+            batch: vec![],
+            first: true,
+            overriding: false,
+            csv_safe: false,
+        }
+    }
+
+    #[test]
+    fn floats_keep_their_value_in_a_short_form() {
+        let raw = |v: f64| match float_out(v) {
+            Out::Raw(s) => s,
+            _ => panic!("{v}"),
+        };
+        assert_eq!(raw(0.1), "0.1");
+        assert_eq!(raw(-1.0), "-1");
+        assert_eq!(raw(0.0), "0");
+        assert_eq!(raw(123456789012345.0), "123456789012345");
+        assert_eq!(raw(1e300), "1e300");
+        assert_eq!(raw(-2.5e-300), "-2.5e-300");
+        assert_eq!(raw(f64::MAX).parse::<f64>().unwrap(), f64::MAX);
+        assert_eq!(raw(f64::MIN_POSITIVE).parse::<f64>().unwrap(), f64::MIN_POSITIVE);
+    }
+
+    #[test]
+    fn sql_literals_per_dialect() {
+        let my = fmt(ExportFormat::Sql, Dialect::MySql);
+        let pg = fmt(ExportFormat::Sql, Dialect::Postgres);
+        let lite = fmt(ExportFormat::Sql, Dialect::Sqlite);
+
+        assert_eq!(pg.sql_literal(Out::Null), "NULL");
+        assert_eq!(pg.sql_literal(Out::Raw("12.50".into())), "12.50");
+        assert_eq!(pg.sql_literal(Out::Text("O'Reilly".into())), "'O''Reilly'");
+        assert_eq!(pg.sql_literal(Out::Text("a\\b".into())), "'a\\b'", "backslash is literal in standard SQL");
+        assert_eq!(my.sql_literal(Out::Text("a\\b'c".into())), "'a\\\\b''c'", "MySQL escapes backslashes");
+
+        assert_eq!(lite.sql_literal(Out::Bool(true)), "1");
+        assert_eq!(lite.sql_literal(Out::Bool(false)), "0");
+        assert_eq!(pg.sql_literal(Out::Bool(true)), "TRUE");
+        assert_eq!(my.sql_literal(Out::Bool(false)), "FALSE");
+
+        assert_eq!(pg.sql_literal(Out::Bytes(vec![0, 0xFF])), "'\\x00FF'::bytea");
+        assert_eq!(my.sql_literal(Out::Bytes(vec![0, 0xFF])), "X'00FF'");
+        assert_eq!(lite.sql_literal(Out::Bytes(vec![0x0A])), "X'0A'");
+    }
+
+    #[test]
+    fn csv_fields_are_quoted_only_when_needed() {
+        assert_eq!(Formatter::csv_field(Out::Null), "");
+        assert_eq!(Formatter::csv_field(Out::Text("plain".into())), "plain");
+        assert_eq!(Formatter::csv_field(Out::Text("a,b".into())), "\"a,b\"");
+        assert_eq!(Formatter::csv_field(Out::Text("say \"hi\"".into())), "\"say \"\"hi\"\"\"");
+        assert_eq!(Formatter::csv_field(Out::Text("two\nlines".into())), "\"two\nlines\"");
+        assert_eq!(Formatter::csv_field(Out::Bool(true)), "true");
+        assert_eq!(Formatter::csv_field(Out::Bytes(vec![1, 2])), "0x0102");
+    }
+
+    #[test]
+    fn json_numbers_stay_exact() {
+        assert_eq!(Formatter::json_value(Out::Raw("42".into())), serde_json::json!(42));
+        assert_eq!(Formatter::json_value(Out::Raw("1.5".into())).to_string(), "1.5");
+        // Would lose digits as an f64: kept as a string.
+        assert_eq!(
+            Formatter::json_value(Out::Raw("0.10000000000000000001".into())),
+            serde_json::json!("0.10000000000000000001")
+        );
+        assert_eq!(Formatter::json_value(Out::Raw("12.50".into())), serde_json::json!("12.50"), "trailing zero kept");
+        assert_eq!(Formatter::json_value(Out::Bytes(vec![0xAB])), serde_json::json!("0xAB"));
+        assert_eq!(Formatter::json_value(Out::Null), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn json_output_is_a_valid_array() {
+        let mut f = fmt(ExportFormat::Json, Dialect::Sqlite);
+        let mut out = f.begin(vec!["id".into(), "name".into()]);
+        out += &f.row(vec![Out::Raw("1".into()), Out::Text("a".into())]);
+        out += &f.row(vec![Out::Raw("2".into()), Out::Null]);
+        out += &f.end();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v, serde_json::json!([{ "id": 1, "name": "a" }, { "id": 2, "name": null }]));
+
+        let mut empty = fmt(ExportFormat::Json, Dialect::Sqlite);
+        let out = empty.begin(vec!["id".into()]) + &empty.end();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap(), serde_json::json!([]));
+    }
+
+    #[test]
+    fn sql_inserts_are_batched() {
+        let mut f = fmt(ExportFormat::Sql, Dialect::Postgres);
+        assert_eq!(f.begin(vec!["id".into(), "name".into()]), "");
+        let mut out = String::new();
+        for i in 0..SQL_BATCH + 1 {
+            out += &f.row(vec![Out::Raw(i.to_string()), Out::Text(format!("n{i}"))]);
+        }
+        assert_eq!(out.matches("INSERT INTO").count(), 1, "a full batch is flushed");
+        out += &f.end();
+        assert_eq!(out.matches("INSERT INTO \"t\" (\"id\", \"name\") VALUES").count(), 2, "the rest on end()");
+        assert!(out.ends_with(&format!("({SQL_BATCH}, 'n{SQL_BATCH}');\n")));
+        assert_eq!(f.end(), "", "nothing left to flush");
+    }
+
+    #[test]
+    fn csv_header_row() {
+        let mut f = fmt(ExportFormat::Csv, Dialect::Sqlite);
+        assert_eq!(f.begin(vec!["id".into(), "a,b".into()]), "id,\"a,b\"\r\n");
+        assert_eq!(f.row(vec![Out::Raw("1".into()), Out::Null]), "1,\r\n");
+    }
+
+    #[test]
+    fn csv_cells_safe_for_spreadsheets() {
+        for formula in ["=1+1", "+1", "-1+2", "@SUM(A1)", "\tx", "\rx", "=HYPERLINK(\"http://x\",\"y\")"] {
+            assert_eq!(spreadsheet_safe(formula.into()), format!("'{formula}"));
+        }
+        assert_eq!(spreadsheet_safe("plain".into()), "plain");
+        assert_eq!(spreadsheet_safe("a=b".into()), "a=b", "only the first character counts");
+        assert_eq!(spreadsheet_safe(String::new()), "");
+
+        let mut safe = fmt(ExportFormat::Csv, Dialect::Sqlite);
+        safe.csv_safe = true;
+        assert_eq!(safe.begin(vec!["id".into(), "=name".into()]), "id,'=name\r\n", "headers are text too");
+        assert_eq!(
+            safe.row(vec![Out::Raw("-5".into()), Out::Text("-5".into()), Out::Text("=a,b".into()), Out::Null]),
+            "-5,'-5,\"'=a,b\",\r\n",
+            "a negative number stays a number; text is prefixed, then quoted as usual"
+        );
+        assert_eq!(safe.row(vec![Out::Bool(true), Out::Bytes(vec![1])]), "true,0x01\r\n");
+        assert_eq!(safe.row(vec![Out::Text("\rx".into())]), "\"'\rx\"\r\n");
+
+        let mut plain = fmt(ExportFormat::Csv, Dialect::Sqlite);
+        plain.begin(vec!["a".into()]);
+        assert_eq!(plain.row(vec![Out::Text("=1+1".into())]), "=1+1\r\n", "opt-in only");
+    }
+
+    #[test]
+    fn postgres_inserts_override_identity() {
+        let mut f = fmt(ExportFormat::Sql, Dialect::Postgres);
+        f.overriding = true;
+        f.begin(vec!["id".into()]);
+        f.row(vec![Out::Raw("1".into())]);
+        assert_eq!(f.end(), "INSERT INTO \"t\" (\"id\") OVERRIDING SYSTEM VALUE VALUES\n(1);\n");
+    }
+
+    #[test]
+    fn view_definer_is_left_out() {
+        assert_eq!(
+            without_definer("CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `v` AS select 1"),
+            "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v` AS select 1"
+        );
+        assert_eq!(without_definer("CREATE VIEW v AS SELECT 1"), "CREATE VIEW v AS SELECT 1");
+    }
+
+    #[test]
+    fn dump_comments_cannot_break_out() {
+        assert_eq!(comment("users"), "users");
+        assert_eq!(comment("x\nDROP TABLE users;--"), "x DROP TABLE users;--");
+        assert_eq!(comment("a\r\nb\u{2028}c"), "a  b c");
+    }
+
+    #[tokio::test]
+    async fn dump_of_a_hostile_table_name_restores_safely() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-dumpname-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = super::super::tests::sqlite_cfg(&dir.join("a.db"));
+        cfg.id = "h".into();
+        let s = Session::open(&cfg, None, None).await.unwrap();
+        let r = s
+            .execute(
+                "CREATE TABLE keep (id INTEGER); INSERT INTO keep VALUES (1);
+                 CREATE TABLE \"x\nDELETE FROM keep;\" (id INTEGER);"
+                    .into(),
+                None,
+            )
+            .await;
+        assert_eq!(r.error, None);
+        let path = dir.join("d.sql").to_string_lossy().into_owned();
+        s.dump_schema("main", &path, true).await.unwrap();
+        // The name also appears, quoted, in DROP / CREATE TABLE: harmless there. What matters
+        // is that restoring the dump runs no statement hidden in it.
+        let dump = std::fs::read_to_string(&path).unwrap();
+
+        let mut cfg2 = super::super::tests::sqlite_cfg(&dir.join("b.db"));
+        cfg2.id = "h2".into();
+        let s2 = Session::open(&cfg2, None, None).await.unwrap();
+        assert_eq!(s2.execute(dump, None).await.error, None);
+        let n = s2.execute("SELECT COUNT(*) FROM keep".into(), None).await;
+        assert_eq!(n.results[0].rows[0][0], Value::from(1));
+        s.close().await;
+        s2.close().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delimiters() {
+        assert_eq!(single_byte(",").unwrap(), b',');
+        assert_eq!(single_byte("\\t").unwrap(), b'\t');
+        assert_eq!(single_byte("\t").unwrap(), b'\t');
+        assert!(single_byte("ab").is_err());
+        assert!(single_byte("").is_err());
+        assert!(single_byte("é").is_err(), "multi-byte characters are refused");
+    }
+
+    #[test]
+    fn preview_guesses_the_delimiter() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-preview-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.csv");
+        let p = path.to_string_lossy().into_owned();
+
+        std::fs::write(&path, "id;name;city\n1;Ada;\"Paris; FR\"\n").unwrap();
+        let pv = preview_csv(&p, None).unwrap();
+        assert_eq!(pv.delimiter, ";");
+        assert_eq!(pv.rows[1], ["1", "Ada", "Paris; FR"]);
+
+        std::fs::write(&path, "a\tb\n1\t2\n").unwrap();
+        assert_eq!(preview_csv(&p, None).unwrap().delimiter, "\t");
+
+        // An explicit delimiter wins over the guess.
+        std::fs::write(&path, "a,b|c\n").unwrap();
+        assert_eq!(preview_csv(&p, Some("|".into())).unwrap().rows[0], ["a,b", "c"]);
+
+        // At most a header + 20 rows.
+        let many: String = (0..100).map(|i| format!("{i},x\n")).collect();
+        std::fs::write(&path, many).unwrap();
+        assert_eq!(preview_csv(&p, None).unwrap().rows.len(), 21);
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }

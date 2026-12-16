@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
@@ -20,6 +21,10 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     watch: { ignored: ["**/src-tauri/**"] },
+  },
+  test: {
+    // Tests check the English text; the app picks French from the system language.
+    setupFiles: ["src/test-setup.ts"],
   },
   build: {
     target: "es2022",

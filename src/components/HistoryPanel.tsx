@@ -3,6 +3,7 @@ import { CircleAlert, CircleCheck, CircleStop, ClipboardCopy, History, Play, Sea
 import { history, type HistoryEntry } from "../history";
 import { fmtMs } from "./ResultsPanel";
 import { toast } from "./Toasts";
+import { locale, t, tn } from "../i18n";
 
 interface Props {
   currentConnId: string | null;
@@ -11,13 +12,13 @@ interface Props {
   onClose: () => void;
 }
 
-function ago(t: number) {
-  const s = (Date.now() - t) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  const d = new Date(t);
-  return s < 7 * 86400 ? d.toLocaleDateString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString();
+export function ago(at: number) {
+  const s = (Date.now() - at) / 1000;
+  if (s < 60) return t("just now");
+  if (s < 3600) return t("{n} min ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("{n} h ago", { n: Math.floor(s / 3600) });
+  const d = new Date(at);
+  return s < 7 * 86400 ? d.toLocaleDateString(locale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(locale());
 }
 
 /** Searchable list of executed queries. Enter puts the query in the console, Ctrl+Enter runs it. */
@@ -62,10 +63,10 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
       <div className="palette history" onKeyDown={onKey}>
         <div className="palette-input">
           <History size={16} className="muted" />
-          <input autoFocus placeholder="Search query history" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input autoFocus placeholder={t("Search query history")} value={query} onChange={(e) => setQuery(e.target.value)} />
           {currentConnId && (
             <label className="check small">
-              <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} /> This connection
+              <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} /> {t("This connection")}
             </label>
           )}
           <button className="icon-btn" onClick={onClose}>
@@ -75,7 +76,7 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
         <div className="palette-list" ref={list}>
           {items.length === 0 && (
             <div className="palette-empty">
-              <Search size={18} /> {all.length ? "No matching query" : "Queries you run will show up here"}
+              <Search size={18} /> {all.length ? t("No matching query") : t("Queries you run will show up here")}
             </div>
           )}
           {items.map((e, i) => (
@@ -90,19 +91,19 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
                   {e.namespace && <span>· {e.namespace}</span>}
                   <span>· {ago(e.at)}</span>
                   <span>· {fmtMs(e.ms)}</span>
-                  {e.rows !== null && <span>· {e.rows.toLocaleString()} rows</span>}
-                  {e.runs > 1 && <span>· run {e.runs}×</span>}
+                  {e.rows !== null && <span>· {tn(e.rows, "{n} row", "{n} rows")}</span>}
+                  {e.runs > 1 && <span>· {t("run {n}×", { n: e.runs })}</span>}
                   {e.error && !e.cancelled && <span className="err">· {e.error.slice(0, 80)}</span>}
                 </div>
               </div>
               <div className="hist-actions" onClick={(ev) => ev.stopPropagation()}>
-                <button className="icon-btn" title="Run (Ctrl+Enter)" onClick={() => pick(e, true)}>
+                <button className="icon-btn" title={t("Run ({shortcut})", { shortcut: "Ctrl+Enter" })} onClick={() => pick(e, true)}>
                   <Play size={13} />
                 </button>
-                <button className="icon-btn" title="Copy" onClick={() => navigator.clipboard.writeText(e.sql).then(() => toast.success("Copied"))}>
+                <button className="icon-btn" title={t("Copy")} onClick={() => navigator.clipboard.writeText(e.sql).then(() => toast.success(t("Copied")))}>
                   <ClipboardCopy size={13} />
                 </button>
-                <button className="icon-btn danger" title="Remove from history" onClick={() => history.remove(e.id)}>
+                <button className="icon-btn danger" title={t("Remove from history")} onClick={() => history.remove(e.id)}>
                   <Trash2 size={13} />
                 </button>
               </div>
@@ -111,7 +112,7 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
         </div>
         <div className="palette-foot">
           <span>
-            <kbd>↑↓</kbd> navigate · <kbd>Enter</kbd> put in console · <kbd>Ctrl+Enter</kbd> run
+            <kbd>↑↓</kbd> {t("navigate")} · <kbd>Enter</kbd> {t("put in console")} · <kbd>Ctrl+Enter</kbd> {t("run")}
           </span>
           <div className="grow" />
           {all.length > 0 && (
@@ -119,10 +120,10 @@ export function HistoryPanel({ currentConnId, onInsert, onRun, onClose }: Props)
               className="btn btn-ghost"
               onClick={() => {
                 const target = onlyThis && currentConnId ? currentConnId : undefined;
-                if (confirm(target ? "Clear the history of this connection?" : "Clear the whole query history?")) history.clear(target);
+                if (confirm(target ? t("Clear the history of this connection?") : t("Clear the whole query history?"))) history.clear(target);
               }}
             >
-              <Trash2 size={13} /> Clear
+              <Trash2 size={13} /> {t("Clear")}
             </button>
           )}
         </div>

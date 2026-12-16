@@ -1,90 +1,332 @@
 import { useEffect, useState } from "react";
 import {
-  ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, FolderTree, KeyRound, LoaderCircle, Pencil, Plug, Plus,
-  Eraser, Network, PencilLine, RefreshCw, Search, SquareTerminal, Table, TableProperties, Grid2x2Plus, Trash2, Unplug,
+  ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
+  FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
+  SquareTerminal, SunMoon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow,
 } from "lucide-react";
-import { openMenu } from "./ContextMenu";
+import { openMenu, type MenuItem } from "./ContextMenu";
+import { confirmDialog, promptDialog } from "./Dialogs";
 import { commands } from "../history";
 import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
-import { KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
+import { compareSchema } from "./SchemaCompare";
+import { GitCompareArrows } from "lucide-react";
+import { api, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
 import { toast } from "./Toasts";
-import { KindIcon } from "./KindIcon";
+import { DockerIcon, KindIcon } from "./KindIcon";
+import { Logo } from "./Logo";
+import { LANGS, getLang, setLang, t, tn } from "../i18n";
+import { THEMES, getThemePref, setThemePref } from "../theme";
 
-const copyText = (text: string, what: string) =>
+const copyText = (text: string) =>
   navigator.clipboard.writeText(text).then(
-    () => toast.success(`Copied ${what}`),
-    () => toast.error("Clipboard unavailable"),
+    () => toast.success(t("Copied")),
+    () => toast.error(t("Clipboard unavailable")),
   );
 
 interface Props {
   connections: ConnectionConfig[];
+  folders: string[];
   conn: Record<string, ConnState>;
   onConnect: (id: string) => Promise<unknown>;
   onDisconnect: (id: string) => void;
-  onNew: () => void;
+  /** Opens the connection dialog, prefilled with `preset` (a folder, or a copy of a connection). */
+  onNew: (preset?: Partial<ConnectionConfig>) => void;
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
+  onFoldersChanged: (folders: string[]) => void;
+  onConnectionChanged: (c: ConnectionConfig) => void;
+  onReloadConnections: () => void;
   onOpenConsole: (connId: string, namespace?: string | null, sql?: string) => void;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure") => void;
   onTableRenamed: (connId: string, namespace: string, from: string, to: string) => void;
   onTableDropped: (connId: string, namespace: string, table: string) => void;
   onOpenDiagram: (connId: string, namespace: string) => void;
+  onOpenBuilder: (connId: string, namespace: string) => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
+// Collapsed folders are remembered across restarts.
+const CLOSED_KEY = "rustgrip.closedFolders";
+function loadClosed(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Drop target under the pointer: a folder name, "" for the top level, undefined for none. */
+function dropTargetAt(x: number, y: number): string | undefined {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop]");
+  return el ? (el.dataset.drop ?? "") : undefined;
+}
+
 export function Sidebar(p: Props) {
   const [filter, setFilter] = useState("");
+  const [closed, setClosed] = useState(loadClosed);
+  const [drag, setDrag] = useState<{ c: ConnectionConfig; x: number; y: number; over?: string } | null>(null);
   const f = filter.trim().toLowerCase();
-  const visible = p.connections.filter((c) => !f || c.name.toLowerCase().includes(f) || p.conn[c.id]?.status === "connected");
+  const matches = (c: ConnectionConfig) => !f || c.name.toLowerCase().includes(f) || (c.folder ?? "").toLowerCase().includes(f) || p.conn[c.id]?.status === "connected";
+  const visible = p.connections.filter(matches);
+  // Folders known to the store, plus any a connection names (older files, or a race).
+  const folders = [...p.folders, ...p.connections.map((c) => c.folder).filter((x): x is string => !!x && !p.folders.includes(x))].filter(
+    (x, i, all) => all.indexOf(x) === i,
+  );
+
+  const toggleFolder = (name: string) =>
+    setClosed((s) => {
+      const next = new Set(s);
+      if (!next.delete(name)) next.add(name);
+      localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]));
+      return next;
+    });
+
+  const refresh = async () => {
+    p.onFoldersChanged(await api.listFolders());
+    p.onReloadConnections();
+  };
+
+  const newFolder = async () => {
+    const name = await promptDialog({ title: t("New folder"), label: t("Folder name (e.g. the project)"), confirmLabel: t("Create") });
+    if (!name?.trim()) return;
+    try {
+      await api.addFolder(name);
+      p.onFoldersChanged(await api.listFolders());
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const renameFolder = async (from: string) => {
+    const to = await promptDialog({ title: t("Rename folder"), label: t("New name"), initial: from, confirmLabel: t("Rename") });
+    if (!to?.trim() || to.trim() === from) return;
+    try {
+      await api.renameFolder(from, to);
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const deleteFolder = async (name: string) => {
+    const n = p.connections.filter((c) => c.folder === name).length;
+    if (n) {
+      const ok = await confirmDialog({
+        title: t("Delete folder"),
+        message: tn(n, "Delete the folder “{name}”? Its connection stays, at the top level.", "Delete the folder “{name}”? Its {n} connections stay, at the top level.", {
+          name,
+        }),
+        confirmLabel: t("Delete folder"),
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.deleteFolder(name);
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const move = async (c: ConnectionConfig, folder: string | null) => {
+    if ((c.folder ?? null) === folder) return;
+    try {
+      p.onConnectionChanged(await api.moveConnection(c.id, folder));
+      if (folder && !p.folders.includes(folder)) p.onFoldersChanged(await api.listFolders());
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const moveToNewFolder = async (c: ConnectionConfig) => {
+    const name = await promptDialog({ title: t("New folder"), label: t("Folder name (e.g. the project)"), confirmLabel: t("Move") });
+    if (name?.trim()) await move(c, name.trim());
+  };
+
+  /** Pointer-driven drag (HTML5 drag and drop doesn't reach the WebView on Windows). */
+  const startDrag = (e: React.PointerEvent, c: ConnectionConfig) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let dragging = false;
+    const onMove = (ev: PointerEvent) => {
+      if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      dragging = true;
+      setDrag({ c, x: ev.clientX, y: ev.clientY, over: dropTargetAt(ev.clientX, ev.clientY) });
+    };
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (!dragging) return;
+      setDrag(null);
+      // The click that ends a drag must not toggle the row.
+      window.addEventListener("click", (ce) => ce.stopPropagation(), { capture: true, once: true });
+      const target = dropTargetAt(ev.clientX, ev.clientY);
+      if (target !== undefined) move(c, target || null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const folderMenu = (c: ConnectionConfig): MenuItem[] => [
+    ...folders.filter((x) => x !== c.folder).map((x) => ({ label: t("Move to “{folder}”", { folder: x }), icon: <FolderInput size={13} />, run: () => move(c, x) })),
+    { label: t("Move to a new folder…"), icon: <FolderPlus size={13} />, run: () => moveToNewFolder(c) },
+    ...(c.folder ? [{ label: t("Remove from folder"), icon: <FolderMinus size={13} />, run: () => move(c, null) }] : []),
+  ];
+
+  const langMenu = (e: React.MouseEvent) =>
+    openMenu(
+      e,
+      LANGS.map((l) => ({ label: `${getLang() === l.id ? "✓ " : "    "}${l.label}`, run: () => setLang(l.id) })),
+    );
+
+  const themeMenu = (e: React.MouseEvent) =>
+    openMenu(
+      e,
+      THEMES.map((th) => ({ label: `${getThemePref() === th.id ? "✓ " : "    "}${t(th.label)}`, run: () => setThemePref(th.id) })),
+    );
+
+  const node = (c: ConnectionConfig) => (
+    <ConnectionNode
+      key={c.id}
+      c={c}
+      state={p.conn[c.id]}
+      filter={f}
+      dragging={drag?.c.id === c.id}
+      onPointerDown={(e) => startDrag(e, c)}
+      folderMenu={folderMenu(c)}
+      {...p}
+    />
+  );
+  const loose = visible.filter((c) => !c.folder);
 
   return (
     <aside className="sidebar">
       <div className="sidebar-head">
         <div className="brand">
-          <span className="brand-mark" />
-          Rustgrip
+          <Logo size={18} />
+          RustGrip
         </div>
         <div className="head-actions">
-          <button className="icon-btn" title="Search everything (Ctrl+K)" onClick={() => commands.emit("palette:open")}>
+          <button className="icon-btn" title={t("Language")} onClick={langMenu}>
+            <Languages size={15} />
+          </button>
+          <button className="icon-btn" title={t("Theme")} onClick={themeMenu}>
+            <SunMoon size={15} />
+          </button>
+          <button className="icon-btn" title={t("Search everything (Ctrl+K)")} onClick={() => commands.emit("palette:open")}>
             <Search size={15} />
           </button>
-          <button className="icon-btn" title="New connection (Ctrl+Shift+N)" onClick={p.onNew}>
+          <button className="icon-btn" title={t("New folder")} onClick={newFolder}>
+            <FolderPlus size={15} />
+          </button>
+          <button className="icon-btn" title={t("New connection (Ctrl+Shift+N)")} onClick={() => p.onNew()}>
             <Plus size={16} />
           </button>
         </div>
       </div>
       <div className="search">
         <Search size={14} />
-        <input placeholder="Filter connections & tables" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input placeholder={t("Filter connections & tables")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       </div>
       <div
-        className="tree"
+        className={`tree ${drag?.over === "" ? "drop-over" : ""}`}
+        data-drop=""
         onContextMenu={(e) =>
-          e.target === e.currentTarget && openMenu(e, [{ label: "New connection", hint: "Ctrl+Shift+N", icon: <Plus size={13} />, run: p.onNew }])
+          e.target === e.currentTarget &&
+          openMenu(e, [
+            { label: t("New connection"), hint: "Ctrl+Shift+N", icon: <Plus size={13} />, run: () => p.onNew() },
+            { label: t("New folder…"), icon: <FolderPlus size={13} />, run: newFolder },
+          ])
         }
       >
-        {visible.map((c) => (
-          <ConnectionNode key={c.id} c={c} state={p.conn[c.id]} filter={f} {...p} />
-        ))}
+        {folders.map((name) => {
+          const inside = visible.filter((c) => c.folder === name);
+          if (f && !inside.length) return null;
+          const open = !!f || !closed.has(name);
+          return (
+            <div key={`folder:${name}`} className="node">
+              <div
+                className={`row row-folder ${drag?.over === name ? "drop-over" : ""}`}
+                data-drop={name}
+                onClick={() => toggleFolder(name)}
+                onContextMenu={(e) =>
+                  openMenu(e, [
+                    { label: t("New connection in this folder"), icon: <Plus size={13} />, run: () => p.onNew({ folder: name }) },
+                    "-",
+                    { label: t("Rename…"), icon: <PencilLine size={13} />, run: () => renameFolder(name) },
+                    { label: t("Delete folder"), icon: <Trash2 size={13} />, danger: true, run: () => deleteFolder(name) },
+                  ])
+                }
+              >
+                <Chevron open={open} />
+                {open ? <FolderOpen size={14} className="ic-folder" /> : <Folder size={14} className="ic-folder" />}
+                <span className="label">{name}</span>
+                <span className="count">{inside.length}</span>
+                <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+                  <button className="icon-btn" title={t("New connection in this folder")} onClick={() => p.onNew({ folder: name })}>
+                    <Plus size={14} />
+                  </button>
+                  <button className="icon-btn" title={t("Rename folder")} onClick={() => renameFolder(name)}>
+                    <PencilLine size={13} />
+                  </button>
+                  <button className="icon-btn danger" title={t("Delete folder")} onClick={() => deleteFolder(name)}>
+                    <Trash2 size={13} />
+                  </button>
+                </span>
+              </div>
+              {open && (
+                <div className="children" data-drop={name}>
+                  {inside.map(node)}
+                  {!inside.length && <div className="row dim small">{t("Empty: drag connections here")}</div>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {loose.map(node)}
         {p.connections.length === 0 && (
           <div className="empty-side">
             <Database size={28} strokeWidth={1.5} />
-            <p>No connections yet</p>
-            <button className="btn btn-primary" onClick={p.onNew}>
-              <Plus size={14} /> New connection
+            <p>{t("No connections yet")}</p>
+            <button className="btn btn-primary" onClick={() => p.onNew()}>
+              <Plus size={14} /> {t("New connection")}
             </button>
           </div>
         )}
       </div>
+      {drag && (
+        <div className="drag-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }}>
+          <KindIcon kind={drag.c.kind} /> {drag.c.name}
+          <span className="muted small">
+            {" "}
+            →{" "}
+            {drag.over === undefined
+              ? "…"
+              : drag.over
+                ? drag.over
+                : t("top level")}
+          </span>
+        </div>
+      )}
     </aside>
   );
 }
 
-function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfig; state?: ConnState; filter: string }) {
+function ConnectionNode({
+  c, state, filter, dragging, onPointerDown, folderMenu, ...p
+}: Props & {
+  c: ConnectionConfig;
+  state?: ConnState;
+  filter: string;
+  dragging: boolean;
+  onPointerDown: (e: React.PointerEvent) => void;
+  folderMenu: MenuItem[];
+}) {
   const [open, setOpen] = useState(false);
   const status = state?.status ?? "idle";
   const namespaces = state?.info?.namespaces ?? [];
@@ -97,17 +339,26 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
     } else setOpen(!open);
   };
 
+  // Same server, another account / database: start from this connection.
+  const duplicate = () => {
+    const { id: _id, dockerContainer: _d, ...rest } = c;
+    p.onNew({ ...rest, name: t("{name} (copy)", { name: c.name }) });
+  };
+
+  const where = c.kind === "sqlite" ? (c.filePath ?? "") : `${c.user ? `${c.user}@` : ""}${c.host}:${c.port}${c.database ? `/${c.database}` : ""}`;
+
   return (
     <div className="node">
       <div
-        className="row row-conn"
+        className={`row row-conn ${dragging ? "dragging" : ""}`}
         onClick={toggle}
+        onPointerDown={onPointerDown}
         onDoubleClick={() => p.onOpenConsole(c.id)}
         onContextMenu={(e) =>
           openMenu(e, [
-            { label: "New console", icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(c.id) },
+            { label: t("New console"), icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(c.id) },
             {
-              label: "Open SQL file…",
+              label: t("Open SQL file…"),
               icon: <FileCode size={13} />,
               run: async () => {
                 const f = await pickSqlFile();
@@ -116,10 +367,10 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
             },
             "-",
             status === "connected"
-              ? { label: "Disconnect", icon: <Unplug size={13} />, run: () => p.onDisconnect(c.id) }
-              : { label: "Connect", icon: <Plug size={13} />, run: () => p.onConnect(c.id) },
+              ? { label: t("Disconnect"), icon: <Unplug size={13} />, run: () => p.onDisconnect(c.id) }
+              : { label: t("Connect"), icon: <Plug size={13} />, run: () => p.onConnect(c.id) },
             status === "connected" && {
-              label: "Refresh schema",
+              label: t("Refresh schema"),
               icon: <RefreshCw size={13} />,
               run: async () => {
                 schema.clear(c.id);
@@ -128,41 +379,48 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
               },
             },
             "-",
-            { label: "Edit connection", icon: <Pencil size={13} />, run: () => p.onEdit(c) },
-            { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(c.name, "connection name") },
+            { label: t("Edit connection"), icon: <Pencil size={13} />, run: () => p.onEdit(c) },
+            { label: t("Duplicate (other user / database)…"), icon: <CopyPlus size={13} />, run: duplicate },
+            { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(c.name) },
             "-",
-            { label: "Delete connection", icon: <Trash2 size={13} />, danger: true, run: () => p.onDelete(c) },
+            ...folderMenu,
+            "-",
+            { label: t("Delete connection"), icon: <Trash2 size={13} />, danger: true, run: () => p.onDelete(c) },
           ])
         }
       >
         <Chevron open={open} />
         <span className="conn-color" style={{ background: c.color || "var(--accent)" }} />
         <KindIcon kind={c.kind} />
-        <span className="label" title={`${KIND_LABEL[c.kind]}${c.ssh ? " via SSH" : ""}`}>
+        <span className="label" title={`${KIND_LABEL[c.kind]}${c.ssh ? ` ${t("via SSH")}` : ""}\n${where}`}>
           {c.name}
         </span>
         {c.ssh && <span className="badge">SSH</span>}
-        {c.dockerContainer && <span className="badge">Docker</span>}
+        {c.dockerContainer && (
+          <span className="badge-icon" title={`Docker · ${c.dockerContainer}`}>
+            <DockerIcon size={16} />
+          </span>
+        )}
         {status === "connecting" && <LoaderCircle size={13} className="spin muted" />}
         {status === "connected" && <span className="dot-ok" title={state?.info?.version} />}
         {status === "error" && <span className="dot-err" title={state?.error} />}
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title="New console" onClick={() => p.onOpenConsole(c.id)}>
+          <button className="icon-btn" title={t("New console")} onClick={() => p.onOpenConsole(c.id)}>
             <SquareTerminal size={14} />
           </button>
-          <button className="icon-btn" title="Edit" onClick={() => p.onEdit(c)}>
+          <button className="icon-btn" title={t("Edit")} onClick={() => p.onEdit(c)}>
             <Pencil size={14} />
           </button>
           {status === "connected" ? (
-            <button className="icon-btn" title="Disconnect" onClick={() => p.onDisconnect(c.id)}>
+            <button className="icon-btn" title={t("Disconnect")} onClick={() => p.onDisconnect(c.id)}>
               <Unplug size={14} />
             </button>
           ) : (
-            <button className="icon-btn" title="Connect" onClick={() => p.onConnect(c.id)}>
+            <button className="icon-btn" title={t("Connect")} onClick={() => p.onConnect(c.id)}>
               <Plug size={14} />
             </button>
           )}
-          <button className="icon-btn danger" title="Delete" onClick={() => p.onDelete(c)}>
+          <button className="icon-btn danger" title={t("Delete")} onClick={() => p.onDelete(c)}>
             <Trash2 size={14} />
           </button>
         </span>
@@ -182,6 +440,7 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
               onTableRenamed={p.onTableRenamed}
               onTableDropped={p.onTableDropped}
               onOpenDiagram={p.onOpenDiagram}
+              onOpenBuilder={p.onOpenBuilder}
             />
           ))}
         </div>
@@ -190,6 +449,7 @@ function ConnectionNode({ c, state, filter, ...p }: Props & { c: ConnectionConfi
     </div>
   );
 }
+
 
 function NamespaceNode(props: {
   c: ConnectionConfig;
@@ -202,6 +462,7 @@ function NamespaceNode(props: {
   onTableRenamed: Props["onTableRenamed"];
   onTableDropped: Props["onTableDropped"];
   onOpenDiagram: Props["onOpenDiagram"];
+  onOpenBuilder: Props["onOpenBuilder"];
 }) {
   const { c, ns, filter } = props;
   const [open, setOpen] = useState(props.defaultOpen);
@@ -248,25 +509,23 @@ function NamespaceNode(props: {
         onClick={() => setOpen(!open)}
         onContextMenu={(e) =>
           openMenu(e, [
-            { label: "New table…", icon: <Grid2x2Plus size={13} />, run: create },
-            { label: "ER diagram", icon: <Network size={13} />, run: () => props.onOpenDiagram(c.id, ns) },
-            { label: "New console here", icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
+            { label: t("New table…"), icon: <Grid2x2Plus size={13} />, run: create },
+            { label: t("ER diagram"), icon: <Network size={13} />, run: () => props.onOpenDiagram(c.id, ns) },
+            { label: t("Query builder"), icon: <Workflow size={13} />, run: () => props.onOpenBuilder(c.id, ns) },
+            { label: t("Compare schema with…"), icon: <GitCompareArrows size={13} />, run: () => compareSchema({ connId: c.id, namespace: ns }) },
+            { label: t("New console here"), icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
             {
-              label: "Refresh",
+              label: t("Refresh"),
               icon: <RefreshCw size={13} />,
               run: () => {
                 setOpen(true);
                 load(true);
               },
             },
-            { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(ns, "schema name") },
+            { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(ns) },
             "-",
-            {
-              label: c.kind === "postgres" ? "Dump data to SQL file…" : "Dump to SQL file (structure + data)…",
-              icon: <DatabaseBackup size={13} />,
-              run: () => dumpSchema(c.id, ns, true),
-            },
-            c.kind !== "postgres" && { label: "Dump structure only…", icon: <ArchiveRestore size={13} />, run: () => dumpSchema(c.id, ns, false) },
+            { label: t("Dump to SQL file (structure + data)…"), icon: <DatabaseBackup size={13} />, run: () => dumpSchema(c.id, ns, true) },
+            { label: t("Dump structure only…"), icon: <ArchiveRestore size={13} />, run: () => dumpSchema(c.id, ns, false) },
           ])
         }
       >
@@ -276,16 +535,19 @@ function NamespaceNode(props: {
         {tables && <span className="count">{tables.length}</span>}
         {loading && <LoaderCircle size={13} className="spin muted" />}
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title="ER diagram" onClick={() => props.onOpenDiagram(c.id, ns)}>
+          <button className="icon-btn" title={t("ER diagram")} onClick={() => props.onOpenDiagram(c.id, ns)}>
             <Network size={14} />
           </button>
-          <button className="icon-btn" title="New table" onClick={create}>
+          <button className="icon-btn" title={t("Query builder")} onClick={() => props.onOpenBuilder(c.id, ns)}>
+            <Workflow size={14} />
+          </button>
+          <button className="icon-btn" title={t("New table")} onClick={create}>
             <Grid2x2Plus size={14} />
           </button>
-          <button className="icon-btn" title="New console here" onClick={() => props.onOpenConsole(c.id, ns)}>
+          <button className="icon-btn" title={t("New console here")} onClick={() => props.onOpenConsole(c.id, ns)}>
             <SquareTerminal size={14} />
           </button>
-          <button className="icon-btn" title="Refresh" onClick={() => load(true)}>
+          <button className="icon-btn" title={t("Refresh")} onClick={() => load(true)}>
             <RefreshCw size={13} />
           </button>
         </span>
@@ -304,14 +566,14 @@ function NamespaceNode(props: {
               onTableDropped={props.onTableDropped}
             />
           ))}
-          {shown.length === 0 && <div className="row dim">No tables</div>}
+          {shown.length === 0 && <div className="row dim">{t("No tables")}</div>}
         </div>
       )}
     </div>
   );
 }
 
-function TableNode({ c, ns, t, onOpenConsole, onOpenTable, onTableRenamed, onTableDropped }: {
+function TableNode({ c, ns, t: tb, onOpenConsole, onOpenTable, onTableRenamed, onTableDropped }: {
   c: ConnectionConfig;
   ns: string;
   t: TableInfo;
@@ -320,72 +582,77 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable, onTableRenamed, onTab
   onTableRenamed: Props["onTableRenamed"];
   onTableDropped: Props["onTableDropped"];
 }) {
-  const ref = { connId: c.id, kind: c.kind, namespace: ns, table: t.name };
+  const ref = { connId: c.id, kind: c.kind, namespace: ns, table: tb.name };
   const [open, setOpen] = useState(false);
   const [cols, setCols] = useState<ColumnInfo[] | null>(null);
 
   useEffect(() => {
-    if (open && !cols) schema.columns(c.id, ns, t.name).then(setCols, (e) => toast.error(errorMessage(e)));
-  }, [open, cols, c.id, ns, t.name]);
+    if (open && !cols) schema.columns(c.id, ns, tb.name).then(setCols, (e) => toast.error(errorMessage(e)));
+  }, [open, cols, c.id, ns, tb.name]);
 
   // Refresh the column list after a structure change made elsewhere.
   useEffect(
     () =>
       schema.onInvalidate((connId, n, table) => {
-        if (connId === c.id && n === ns && table === t.name) setCols(null);
+        if (connId === c.id && n === ns && table === tb.name) setCols(null);
       }),
-    [c.id, ns, t.name],
+    [c.id, ns, tb.name],
   );
 
   const query = () => {
     // Warm the column cache so autocompletion knows this table right away.
-    schema.columns(c.id, ns, t.name).catch(() => {});
-    onOpenConsole(c.id, ns, `SELECT *\nFROM ${quoteIdent(c.kind, t.name)}\nLIMIT 500;`);
+    schema.columns(c.id, ns, tb.name).catch(() => {});
+    onOpenConsole(c.id, ns, `SELECT *\nFROM ${quoteIdent(c.kind, tb.name)}\nLIMIT 500;`);
   };
 
   return (
     <div className="node">
       <div
         className="row"
-        onClick={() => onOpenTable(c.id, ns, t.name)}
-        title="Open data"
+        onClick={() => onOpenTable(c.id, ns, tb.name)}
+        title={t("Open data")}
         onContextMenu={(e) =>
           openMenu(e, [
-            { label: "Open data", icon: <Table size={13} />, run: () => onOpenTable(c.id, ns, t.name) },
-            { label: "Edit structure", icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, t.name, "structure") },
-            { label: "Query in console", icon: <SquareTerminal size={13} />, run: query },
+            { label: t("Open data"), icon: <Table size={13} />, run: () => onOpenTable(c.id, ns, tb.name) },
+            { label: t("Edit structure"), icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, tb.name, "structure") },
+            { label: t("Query in console"), icon: <SquareTerminal size={13} />, run: query },
             "-",
-            { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(t.name, "table name") },
-            { label: "Copy SELECT", icon: <ClipboardCopy size={13} />, run: () => copyText(`SELECT * FROM ${quoteIdent(c.kind, t.name)}`, "query") },
+            { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(tb.name) },
+            { label: t("Copy SELECT"), icon: <ClipboardCopy size={13} />, run: () => copyText(`SELECT * FROM ${quoteIdent(c.kind, tb.name)}`) },
             "-",
-            { label: "Export as CSV…", icon: <FileSpreadsheet size={13} />, run: () => exportTable(c.id, ns, t.name, "csv") },
-            { label: "Export as SQL INSERTs…", icon: <FileCode size={13} />, run: () => exportTable(c.id, ns, t.name, "sql") },
-            { label: "Import CSV…", icon: <FileUp size={13} />, run: () => importCsv({ connId: c.id, namespace: ns, table: t.name }) },
+            { label: t("Export as {format}…", { format: "CSV" }), icon: <FileSpreadsheet size={13} />, run: () => exportTable(c.id, ns, tb.name, "csv") },
+            {
+              label: t("Export as {format}…", { format: t("CSV (safe for Excel)") }),
+              icon: <FileSpreadsheet size={13} />,
+              run: () => exportTable(c.id, ns, tb.name, "csv", null, true),
+            },
+            { label: t("Export as {format}…", { format: "SQL INSERTs" }), icon: <FileCode size={13} />, run: () => exportTable(c.id, ns, tb.name, "sql") },
+            { label: t("Import CSV…"), icon: <FileUp size={13} />, run: () => importCsv({ connId: c.id, namespace: ns, table: tb.name }) },
             "-",
             {
-              label: "Refresh columns",
+              label: t("Refresh columns"),
               icon: <RefreshCw size={13} />,
               run: () => {
-                schema.invalidate(c.id, ns, t.name);
+                schema.invalidate(c.id, ns, tb.name);
                 setOpen(true);
               },
             },
             "-",
-            t.kind === "table" && {
-              label: "Rename…",
+            tb.kind === "table" && {
+              label: t("Rename…"),
               icon: <PencilLine size={13} />,
               run: async () => {
                 const to = await renameTable(ref);
-                if (to) onTableRenamed(c.id, ns, t.name, to);
+                if (to) onTableRenamed(c.id, ns, tb.name, to);
               },
             },
-            t.kind === "table" && { label: "Empty table…", icon: <Eraser size={13} />, danger: true, run: () => truncateTable(ref) },
-            t.kind === "table" && {
-              label: "Drop table…",
+            tb.kind === "table" && { label: t("Empty table…"), icon: <Eraser size={13} />, danger: true, run: () => truncateTable(ref) },
+            tb.kind === "table" && {
+              label: t("Drop table…"),
               icon: <Trash2 size={13} />,
               danger: true,
               run: async () => {
-                if (await dropTable(ref)) onTableDropped(c.id, ns, t.name);
+                if (await dropTable(ref)) onTableDropped(c.id, ns, tb.name);
               },
             },
           ])
@@ -397,34 +664,34 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable, onTableRenamed, onTab
             e.stopPropagation();
             setOpen(!open);
           }}
-          title="Columns"
+          title={t("Columns")}
         >
           <Chevron open={open} />
         </span>
-        {t.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />}
-        <span className="label">{t.name}</span>
+        {tb.kind === "view" ? <Eye size={14} className="ic-view" /> : <Table size={14} className="ic-table" />}
+        <span className="label">{tb.name}</span>
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title="Edit structure" onClick={() => onOpenTable(c.id, ns, t.name, "structure")}>
+          <button className="icon-btn" title={t("Edit structure")} onClick={() => onOpenTable(c.id, ns, tb.name, "structure")}>
             <TableProperties size={13} />
           </button>
-          <button className="icon-btn" title="Query in console" onClick={query}>
+          <button className="icon-btn" title={t("Query in console")} onClick={query}>
             <SquareTerminal size={13} />
           </button>
         </span>
       </div>
       {open && (
         <div className="children">
-          {!cols && <div className="row dim">Loading…</div>}
+          {!cols && <div className="row dim">{t("Loading…")}</div>}
           {cols?.map((col) => (
             <div
               key={col.name}
               className="row row-col"
-              title={col.default ? `default ${col.default}` : undefined}
-              onDoubleClick={() => onOpenTable(c.id, ns, t.name, "structure")}
+              title={col.default ? t("default {value}", { value: col.default }) : undefined}
+              onDoubleClick={() => onOpenTable(c.id, ns, tb.name, "structure")}
               onContextMenu={(e) =>
                 openMenu(e, [
-                  { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => copyText(col.name, "column name") },
-                  { label: "Edit structure", icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, t.name, "structure") },
+                  { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(col.name) },
+                  { label: t("Edit structure"), icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, tb.name, "structure") },
                 ])
               }
             >
@@ -433,7 +700,7 @@ function TableNode({ c, ns, t, onOpenConsole, onOpenTable, onTableRenamed, onTab
               <span className="label">{col.name}</span>
               <span className="type">
                 {col.dataType.toLowerCase()}
-                {col.nullable ? "" : " · not null"}
+                {col.nullable ? "" : ` · ${t("not null")}`}
               </span>
             </div>
           ))}

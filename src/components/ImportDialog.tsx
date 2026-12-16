@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { FileUp, LoaderCircle, X } from "lucide-react";
 import { api, errorMessage, type ColumnInfo, type CsvPreview } from "../api";
 import { schema } from "../schema";
 import { registerImportHost, type ImportTarget } from "../transfer";
 import { toast } from "./Toasts";
+import { t, tn } from "../i18n";
 
 const DELIMITERS: [string, string][] = [
   [",", "Comma ,"],
@@ -38,8 +38,14 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
   // Pick the file right away; cancelling the picker closes the dialog.
   useEffect(() => {
     (async () => {
-      const picked = await open({ multiple: false, filters: [{ name: "CSV", extensions: ["csv", "tsv", "txt"] }] });
-      if (typeof picked !== "string") return onClose();
+      let picked: string | null;
+      try {
+        picked = await api.pickFile({ save: false, filters: [{ name: "CSV", extensions: ["csv", "tsv", "txt"] }] });
+      } catch (e) {
+        toast.error(errorMessage(e));
+        return onClose();
+      }
+      if (!picked) return onClose();
       setPath(picked);
       try {
         const [p, c] = await Promise.all([api.previewCsv(picked, null), schema.columns(connId, namespace, table)]);
@@ -76,7 +82,7 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
     setBusy(true);
     try {
       const n = await api.importCsv(connId, { namespace, table, path, delimiter: preview.delimiter, header, mapping, emptyAsNull });
-      toast.success(`Imported ${n.toLocaleString()} row${n === 1 ? "" : "s"} into ${table}`);
+      toast.success(tn(n, "Imported {n} row into {table}", "Imported {n} rows into {table}", { table }));
       // Views showing this table reload on invalidation.
       schema.invalidate(connId, namespace, table);
       onClose();
@@ -91,7 +97,7 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
     return path ? (
       <div className="modal-backdrop">
         <div className="results-empty">
-          <LoaderCircle size={18} className="spin" /> Reading file…
+          <LoaderCircle size={18} className="spin" /> {t("Reading file…")}
         </div>
       </div>
     ) : null;
@@ -106,7 +112,7 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
       <div className="modal import-dialog">
         <div className="modal-head">
           <h2>
-            <FileUp size={15} className="accent" /> Import into <span className="mono">{table}</span>
+            <FileUp size={15} className="accent" /> {t("Import into")} <span className="mono">{table}</span>
           </h2>
           <button className="icon-btn" onClick={onClose} disabled={busy}>
             <X size={16} />
@@ -121,15 +127,15 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
             <select className="select" value={preview.delimiter} onChange={(e) => changeDelimiter(e.target.value)}>
               {DELIMITERS.map(([d, label]) => (
                 <option key={label} value={d}>
-                  {label}
+                  {t(label)}
                 </option>
               ))}
             </select>
             <label className="check small">
-              <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> First row is a header
+              <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> {t("First row is a header")}
             </label>
             <label className="check small">
-              <input type="checkbox" checked={emptyAsNull} onChange={(e) => setEmptyAsNull(e.target.checked)} /> Empty = NULL
+              <input type="checkbox" checked={emptyAsNull} onChange={(e) => setEmptyAsNull(e.target.checked)} /> {t("Empty = NULL")}
             </label>
           </div>
           <div className="import-table-wrap">
@@ -138,13 +144,13 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
                 <tr>
                   {Array.from({ length: width }, (_, i) => (
                     <th key={i}>
-                      <div className="muted small">{header ? preview.rows[0]?.[i] : `Column ${i + 1}`}</div>
+                      <div className="muted small">{header ? preview.rows[0]?.[i] : t("Column {n}", { n: i + 1 })}</div>
                       <select
                         className={`select ${mapping[i] ? "" : "skip"}`}
                         value={mapping[i] ?? ""}
                         onChange={(e) => setMapping((m) => Object.assign([...m], { [i]: e.target.value || null }))}
                       >
-                        <option value="">— skip —</option>
+                        <option value="">{t("— skip —")}</option>
                         {cols.map((c) => (
                           <option key={c.name} value={c.name}>
                             → {c.name}
@@ -168,19 +174,19 @@ function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () =
               </tbody>
             </table>
           </div>
-          {dupes.length > 0 && <div className="warn-line">Column {dupes[0]} is mapped twice.</div>}
-          <p className="hint small">All rows are inserted in one transaction: if one fails, nothing is imported.</p>
+          {dupes.length > 0 && <div className="warn-line">{t("Column {name} is mapped twice.", { name: dupes[0] ?? "" })}</div>}
+          <p className="hint small">{t("All rows are inserted in one transaction: if one fails, nothing is imported.")}</p>
         </div>
         <div className="modal-foot">
           <span className="small muted">
-            {mapped} of {width} columns mapped
+            {t("{n} of {total} columns mapped", { n: mapped, total: width })}
           </span>
           <div className="grow" />
           <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button className="btn btn-primary" onClick={run} disabled={busy || !mapped || dupes.length > 0}>
-            {busy && <LoaderCircle size={13} className="spin" />} Import
+            {busy && <LoaderCircle size={13} className="spin" />} {t("Import")}
           </button>
         </div>
       </div>

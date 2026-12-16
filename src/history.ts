@@ -1,3 +1,6 @@
+import type { DbKind } from "./api";
+import { redactSecrets } from "./redact";
+
 /** Executed queries, newest first, kept in the WebView's local storage
  *  (app data on disk, per user). Re-running the same SQL bumps the entry. */
 export interface HistoryEntry {
@@ -27,6 +30,15 @@ function read(): HistoryEntry[] {
 }
 
 let entries: HistoryEntry[] = read();
+// Entries saved before passwords were redacted: scrub them once.
+if (entries.some((e) => redactSecrets(e.sql) !== e.sql)) {
+  entries = entries.map((e) => ({ ...e, sql: redactSecrets(e.sql) }));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(entries));
+  } catch {
+    /* scrubbed in memory for this session */
+  }
+}
 
 function write() {
   try {
@@ -38,14 +50,23 @@ function write() {
 }
 
 const normalize = (sql: string) => sql.trim().replace(/\s+/g, " ");
+// Normalized SQL per entry, so adding a query doesn't re-normalize the whole history.
+const normalized = new WeakMap<HistoryEntry, string>();
+const normalizedOf = (e: HistoryEntry) => {
+  let n = normalized.get(e);
+  if (n === undefined) normalized.set(e, (n = normalize(e.sql)));
+  return n;
+};
 
 export const history = {
   all: () => entries,
 
-  add(e: Omit<HistoryEntry, "id" | "runs">) {
-    const sql = e.sql.trim();
+  /** Passwords in the SQL (CREATE USER ... IDENTIFIED BY 'pw'...) are stored as '***'. */
+  add(e: Omit<HistoryEntry, "id" | "runs">, kind?: DbKind) {
+    const sql = redactSecrets(e.sql.trim(), kind);
     if (!sql) return;
-    const same = entries.findIndex((x) => x.connId === e.connId && normalize(x.sql) === normalize(sql));
+    const key = normalize(sql);
+    const same = entries.findIndex((x) => x.connId === e.connId && normalizedOf(x) === key);
     const runs = same >= 0 ? entries[same].runs + 1 : 1;
     if (same >= 0) entries.splice(same, 1);
     entries.unshift({ ...e, sql, runs, id: `${e.at.toString(36)}${Math.random().toString(36).slice(2, 6)}` });
@@ -73,7 +94,7 @@ export const history = {
 
 /** Tiny app-wide command bus: lets the command palette, menus and shortcuts
  *  trigger actions owned by other components. */
-type Command = "history:open" | "palette:open" | "update:check";
+type Command = "history:open" | "palette:open" | "update:check" | "favorites:open" | "favorites:save";
 const commandListeners = new Map<Command, Set<() => void>>();
 
 export const commands = {

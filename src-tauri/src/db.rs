@@ -2,6 +2,7 @@
 //! connection per session for the console, so `USE`, `SET`, transactions and
 //! temp tables behave like in a real terminal session.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -9,20 +10,37 @@ use futures_util::TryStreamExt;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow};
+use sqlx::mysql::{
+    MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow, MySqlSslMode,
+};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow, PgSslMode};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow,
 };
 use sqlx::{AssertSqlSafe, Column, Database, Either, Executor, Row, TypeInfo};
 use tokio::sync::Mutex;
 
-use crate::config::{ConnectionConfig, DbKind};
+use crate::config::{ConnectionConfig, DbKind, SslMode};
 use crate::error::{Error, Result};
 use crate::tunnel::Tunnel;
 
 #[path = "transfer.rs"]
 pub mod transfer;
+
+#[path = "ddl.rs"]
+pub mod ddl;
+#[cfg(test)]
+#[path = "my_live_tests.rs"]
+mod my_live_tests;
+#[path = "paging.rs"]
+pub mod paging;
+#[cfg(test)]
+#[path = "pg_live_tests.rs"]
+mod pg_live_tests;
+#[path = "rebuild.rs"]
+pub mod rebuild;
+#[path = "result_source.rs"]
+pub mod result_source;
 
 /// Rows kept per result set. The rest is drained but not sent to the UI.
 const MAX_ROWS: usize = 10_000;
@@ -42,6 +60,18 @@ pub struct StatementResult {
     pub rows_affected: u64,
     pub truncated: bool,
     pub elapsed_ms: f64,
+    /// Set when the console query paused on this result: more rows can be fetched with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u64>,
+    /// Where each column comes from, as the driver reports it.
+    #[serde(skip)]
+    pub origins: Vec<result_source::Origin>,
+    /// The table the result can be edited in, if it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<result_source::ResultSource>,
+    /// Why it can't be edited (results with columns only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<result_source::ReadOnly>,
 }
 
 #[derive(Serialize)]
@@ -182,9 +212,9 @@ pub struct TableChanges {
 }
 
 enum Backend {
-    Sqlite { pool: SqlitePool, console: Mutex<SqliteConnection> },
-    MySql { pool: MySqlPool, console: Mutex<MySqlConnection> },
-    Postgres { pool: PgPool, console: Mutex<PgConnection> },
+    Sqlite { pool: SqlitePool, console: Arc<Mutex<SqliteConnection>> },
+    MySql { pool: MySqlPool, console: Arc<Mutex<MySqlConnection>> },
+    Postgres { pool: PgPool, console: Arc<Mutex<PgConnection>> },
 }
 
 /// How to interrupt the console connection from elsewhere.
@@ -233,11 +263,17 @@ macro_rules! my_fk {
     };
 }
 
+// Declared after the FK query macros, which it uses.
+#[path = "snapshot.rs"]
+pub mod snapshot;
+
 pub struct Session {
     backend: Backend,
     console_handle: ConsoleHandle,
     pub version: String,
     current_ns: Mutex<Option<String>>,
+    /// The console result left open past `MAX_ROWS`, if any.
+    cursors: paging::Cursors,
     // Kept alive for as long as the session; dropping it closes the tunnel.
     _tunnel: Option<Tunnel>,
 }
@@ -267,36 +303,45 @@ impl Session {
                     SqlitePoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
                 let mut console = pool.acquire().await?.detach();
                 let raw = console.lock_handle().await?.as_raw_handle().as_ptr() as usize;
-                (Backend::Sqlite { pool, console: Mutex::new(console) }, ConsoleHandle::Sqlite(raw))
+                (Backend::Sqlite { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Sqlite(raw))
             }
             DbKind::Mysql | DbKind::Mariadb => {
-                let mut opts = MySqlConnectOptions::new().host(&host).port(port).username(&cfg.user).password(password);
-                if let Some(db) = database {
-                    opts = opts.database(db);
-                }
-                let pool =
-                    MySqlPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
+                let opts = mysql_options(cfg, &host, port, password, database, tunnel.is_some())?;
+                let pool = MySqlPoolOptions::new()
+                    .max_connections(3)
+                    .acquire_timeout(timeout)
+                    .connect_with(opts)
+                    .await
+                    .map_err(|e| tls_error(cfg, e))?;
                 let mut console = pool.acquire().await?.detach();
                 let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()").fetch_one(&mut console).await?;
-                (Backend::MySql { pool, console: Mutex::new(console) }, ConsoleHandle::MySql(id))
+                // A result paused past the row cap leaves the server waiting to send the rest:
+                // don't let it drop the connection after the default 60 s.
+                console.execute(sqlx::raw_sql("SET SESSION net_write_timeout = 86400")).await?;
+                (Backend::MySql { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::MySql(id))
             }
             DbKind::Postgres => {
-                let opts = PgConnectOptions::new()
-                    .host(&host)
-                    .port(port)
-                    .username(&cfg.user)
-                    .password(password)
-                    .database(database.unwrap_or("postgres"))
-                    .application_name("Rustgrip");
-                let pool = PgPoolOptions::new().max_connections(3).acquire_timeout(timeout).connect_with(opts).await?;
+                let opts = pg_options(cfg, &host, port, password, database, tunnel.is_some())?;
+                let pool = PgPoolOptions::new()
+                    .max_connections(3)
+                    .acquire_timeout(timeout)
+                    .connect_with(opts)
+                    .await
+                    .map_err(|e| tls_error(cfg, e))?;
                 let mut console = pool.acquire().await?.detach();
                 let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut console).await?;
-                (Backend::Postgres { pool, console: Mutex::new(console) }, ConsoleHandle::Postgres(pid))
+                (Backend::Postgres { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Postgres(pid))
             }
         };
 
-        let mut session =
-            Session { backend, console_handle, version: String::new(), current_ns: Mutex::new(None), _tunnel: tunnel };
+        let mut session = Session {
+            backend,
+            console_handle,
+            version: String::new(),
+            current_ns: Mutex::new(None),
+            cursors: Default::default(),
+            _tunnel: tunnel,
+        };
         let version_sql = match cfg.kind {
             DbKind::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbKind::Mysql | DbKind::Mariadb => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
@@ -315,6 +360,8 @@ impl Session {
     /// Interrupts whatever runs on the console connection. Goes through another
     /// connection (or `sqlite3_interrupt`), since the console one is busy.
     pub async fn cancel(&self) -> Result<()> {
+        // A paused result is released too (its rows stop where they are).
+        self.cursors.cancel();
         match (&self.backend, &self.console_handle) {
             (Backend::Sqlite { .. }, ConsoleHandle::Sqlite(raw)) => {
                 // SAFETY: the pointer belongs to the console connection, which lives as long as
@@ -334,6 +381,11 @@ impl Session {
 
     /// Runs a (possibly multi-statement) script on the console connection.
     pub async fn execute(&self, sql: String, namespace: Option<String>) -> ScriptResult {
+        // A result left open holds the console connection: finish it first.
+        let waiting = self.cursors.wait();
+        if let Err(e) = self.cursors.release_for_query().await {
+            return ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 };
+        }
         if let Some(ns) = namespace.filter(|n| !n.is_empty()) {
             let mut current = self.current_ns.lock().await;
             if current.as_deref() != Some(ns.as_str()) {
@@ -343,20 +395,19 @@ impl Session {
                 *current = Some(ns);
             }
         }
-        match &self.backend {
+        let mut result = match &self.backend {
             Backend::Sqlite { console, .. } => {
-                let mut c = console.lock().await;
-                run_script(&mut *c, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
+                paging::run(&self.cursors, waiting, console, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
             }
             Backend::MySql { console, .. } => {
-                let mut c = console.lock().await;
-                run_script(&mut *c, sql, mysql_cell, MySqlQueryResult::rows_affected).await
+                paging::run(&self.cursors, waiting, console, sql, mysql_cell, MySqlQueryResult::rows_affected).await
             }
             Backend::Postgres { console, .. } => {
-                let mut c = console.lock().await;
-                run_script(&mut *c, sql, pg_cell, PgQueryResult::rows_affected).await
+                paging::run(&self.cursors, waiting, console, sql, pg_cell, PgQueryResult::rows_affected).await
             }
-        }
+        };
+        self.resolve_sources(&mut result.results).await;
+        result
     }
 
     /// One page of a table for the data editor. Runs on the pool, so it never
@@ -835,7 +886,20 @@ impl Session {
         })
     }
 
+    /// The next rows of a console result left open past `MAX_ROWS`.
+    pub async fn fetch_rows(&self, cursor: u64, max: usize) -> Result<paging::ResultPage> {
+        let mut page = self.cursors.fetch(cursor, max).await?;
+        self.resolve_sources(&mut page.rest).await;
+        Ok(page)
+    }
+
+    /// Lets go of a console result left open (its console was closed).
+    pub fn release_rows(&self, cursor: u64) {
+        self.cursors.release(Some(cursor));
+    }
+
     pub async fn close(&self) {
+        self.cursors.release(None);
         match &self.backend {
             Backend::Sqlite { pool, .. } => pool.close().await,
             Backend::MySql { pool, .. } => pool.close().await,
@@ -937,6 +1001,173 @@ where
     ScriptResult { results, error, elapsed_ms: start.elapsed().as_secs_f64() * 1000.0 }
 }
 
+// ---- TLS -------------------------------------------------------------------
+
+/// Through an SSH tunnel the server is reached as 127.0.0.1, so its certificate can't
+/// match the host name: full verification would always fail there.
+fn tls_mode(cfg: &ConnectionConfig, tunneled: bool) -> Result<SslMode> {
+    if tunneled && cfg.ssl_mode == SslMode::VerifyFull {
+        return Err(Error::msg(
+            "\"Verify full\" can't check the host name through an SSH tunnel (the server is reached as 127.0.0.1). \
+             Use \"Verify CA\": the tunnel already encrypts the traffic up to the SSH server.",
+        ));
+    }
+    Ok(cfg.ssl_mode)
+}
+
+fn ssl_ca(cfg: &ConnectionConfig) -> Option<&str> {
+    cfg.ssl_ca.as_deref().map(str::trim).filter(|p| !p.is_empty())
+}
+
+fn mysql_options(
+    cfg: &ConnectionConfig,
+    host: &str,
+    port: u16,
+    password: &str,
+    database: Option<&str>,
+    tunneled: bool,
+) -> Result<MySqlConnectOptions> {
+    let mut opts = MySqlConnectOptions::new().host(host).port(port).username(&cfg.user).password(password).ssl_mode(
+        match tls_mode(cfg, tunneled)? {
+            SslMode::Disable => MySqlSslMode::Disabled,
+            SslMode::Prefer => MySqlSslMode::Preferred,
+            SslMode::Require => MySqlSslMode::Required,
+            SslMode::VerifyCa => MySqlSslMode::VerifyCa,
+            SslMode::VerifyFull => MySqlSslMode::VerifyIdentity,
+        },
+    );
+    if let Some(ca) = ssl_ca(cfg) {
+        opts = opts.ssl_ca(ca);
+    }
+    if let Some(id) = client_identity(cfg)? {
+        opts = opts.ssl_client_cert_from_pem(id.cert).ssl_client_key_from_pem(id.key);
+    }
+    if let Some(db) = database {
+        opts = opts.database(db);
+    }
+    Ok(opts)
+}
+
+fn pg_options(
+    cfg: &ConnectionConfig,
+    host: &str,
+    port: u16,
+    password: &str,
+    database: Option<&str>,
+    tunneled: bool,
+) -> Result<PgConnectOptions> {
+    let mut opts = PgConnectOptions::new()
+        .host(host)
+        .port(port)
+        .username(&cfg.user)
+        .password(password)
+        .database(database.unwrap_or("postgres"))
+        .application_name("RustGrip")
+        .ssl_mode(match tls_mode(cfg, tunneled)? {
+            SslMode::Disable => PgSslMode::Disable,
+            SslMode::Prefer => PgSslMode::Prefer,
+            SslMode::Require => PgSslMode::Require,
+            SslMode::VerifyCa => PgSslMode::VerifyCa,
+            SslMode::VerifyFull => PgSslMode::VerifyFull,
+        });
+    if let Some(ca) = ssl_ca(cfg) {
+        opts = opts.ssl_root_cert(ca);
+    }
+    if let Some(id) = client_identity(cfg)? {
+        opts = opts.ssl_client_cert_from_pem(id.cert).ssl_client_key_from_pem(id.key);
+    }
+    Ok(opts)
+}
+
+/// Client certificate and key for mutual TLS, as PEM.
+struct ClientIdentity {
+    cert: Vec<u8>,
+    key: Vec<u8>,
+}
+
+fn path_of(p: &Option<String>) -> Option<&str> {
+    p.as_deref().map(str::trim).filter(|p| !p.is_empty())
+}
+
+/// The client certificate and key, read here rather than by sqlx so a missing file or an
+/// encrypted key gets a clear message. `None` without TLS: there is nothing to send them over.
+fn client_identity(cfg: &ConnectionConfig) -> Result<Option<ClientIdentity>> {
+    if cfg.kind == DbKind::Sqlite || cfg.ssl_mode == SslMode::Disable {
+        return Ok(None);
+    }
+    let (cert, key) = match (path_of(&cfg.ssl_cert), path_of(&cfg.ssl_key)) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => {
+            return Err(Error::msg("A client certificate needs its private key: choose the client key too"));
+        }
+        (None, Some(_)) => {
+            return Err(Error::msg("A client key needs its certificate: choose the client certificate too"));
+        }
+        (Some(cert), Some(key)) => (cert, key),
+    };
+    let read = |what: &str, path: &str| {
+        std::fs::read(path).map_err(|e| Error::msg(format!("Can't read the client {what} {path}: {e}")))
+    };
+    let identity = ClientIdentity { cert: read("certificate", cert)?, key: read("key", key)? };
+    check_identity(&identity, cert, key)?;
+    Ok(Some(identity))
+}
+
+/// What rustls can't use, caught before connecting. rustls (through sqlx) reads only
+/// unencrypted keys: PKCS#8, PKCS#1 (RSA) or SEC1 (EC).
+fn check_identity(id: &ClientIdentity, cert_path: &str, key_path: &str) -> Result<()> {
+    let cert = String::from_utf8_lossy(&id.cert);
+    let key = String::from_utf8_lossy(&id.key);
+    if !cert.contains("-----BEGIN CERTIFICATE-----") {
+        return Err(Error::msg(format!("{cert_path} isn't a PEM certificate (-----BEGIN CERTIFICATE-----)")));
+    }
+    if key.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") || key.contains("Proc-Type: 4,ENCRYPTED") {
+        return Err(Error::msg(format!(
+            "The client key {key_path} is protected by a passphrase, which RustGrip can't use. \
+             Save a copy without it (openssl pkey -in key.pem -out key-plain.pem) and keep that file private."
+        )));
+    }
+    if !["-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----"]
+        .iter()
+        .any(|h| key.contains(h))
+    {
+        return Err(Error::msg(format!("{key_path} isn't a PEM private key (PKCS#8, RSA or EC)")));
+    }
+    Ok(())
+}
+
+/// Puts the TLS failures a client certificate can cause into words; other errors pass through.
+fn tls_error(cfg: &ConnectionConfig, e: sqlx::Error) -> Error {
+    if path_of(&cfg.ssl_cert).is_none() {
+        return e.into();
+    }
+    let detail = e.to_string();
+    if detail.contains("KeyMismatch") {
+        return Error::msg("The client key doesn't match the client certificate");
+    }
+    if detail.contains("failed to parse private key") {
+        return Error::msg("The client key's type isn't supported (use RSA, ECDSA or Ed25519)");
+    }
+    if let Some(alert) = detail.split("received fatal alert: ").nth(1) {
+        let alert = alert.split_whitespace().next().unwrap_or_default();
+        const REJECTED: [&str; 9] = [
+            "BadCertificate",
+            "UnsupportedCertificate",
+            "CertificateRevoked",
+            "CertificateExpired",
+            "CertificateUnknown",
+            "UnknownCA",
+            "AccessDenied",
+            "CertificateRequired",
+            "DecryptError",
+        ];
+        if REJECTED.contains(&alert) {
+            return Error::msg(format!("The server rejected the client certificate ({alert})"));
+        }
+    }
+    e.into()
+}
+
 // ---- value conversion ------------------------------------------------------
 
 fn text(v: Value) -> Option<String> {
@@ -979,7 +1210,11 @@ macro_rules! cascade {
                 return v.map($conv).unwrap_or(Value::Null);
             }
         )+
-        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i) {
+        // Raw bytes read as text: only if they are text (a binary value, e.g. an array of a type
+        // listed nowhere, is valid UTF-8 full of NULs).
+        if let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i)
+            && v.as_deref().is_none_or(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace()))
+        {
             return v.map(Value::String).unwrap_or(Value::Null);
         }
         if let Ok(v) = row.try_get_unchecked::<Option<Vec<u8>>, _>(i) {
@@ -1015,6 +1250,9 @@ fn mysql_cell(row: &MySqlRow, i: usize) -> Value {
 }
 
 fn pg_cell(row: &PgRow, i: usize) -> Value {
+    if let Some(array) = pg_array(row, i) {
+        return array.map(Value::String).unwrap_or(Value::Null);
+    }
     cascade!(row, i;
         bool => Value::Bool,
         i16 => |v| int(v as i128),
@@ -1034,6 +1272,55 @@ fn pg_cell(row: &PgRow, i: usize) -> Value {
     )
 }
 
+/// A one-dimensional array column, as Postgres writes it in text (`{a,"b c",NULL}`, valid input
+/// for the same array type): `None` if the column isn't one, `Some(None)` for a NULL array.
+/// sqlx reads arrays in the binary format, which the generic fallbacks can't make sense of.
+pub(crate) fn pg_array(row: &PgRow, i: usize) -> Option<Option<String>> {
+    macro_rules! arrays {
+        ($($t:ty => $text:expr),+ $(,)?) => {
+            $(
+                if let Ok(v) = row.try_get::<Option<Vec<Option<$t>>>, _>(i) {
+                    return Some(v.map(|items| pg_array_literal(items, $text)));
+                }
+            )+
+        };
+    }
+    arrays!(
+        String => |s| s,
+        i64 => |n| n.to_string(),
+        i32 => |n| n.to_string(),
+        i16 => |n| n.to_string(),
+        f64 => |n| n.to_string(),
+        f32 => |n| n.to_string(),
+        bool => |b| if b { "t".into() } else { "f".into() },
+        Decimal => |d| d.to_string(),
+        uuid::Uuid => |u| u.to_string(),
+        NaiveDate => |d| d.to_string(),
+        NaiveDateTime => |d| d.to_string(),
+        DateTime<Utc> => |d| d.to_rfc3339(),
+        NaiveTime => |d| d.to_string(),
+        serde_json::Value => |j| j.to_string(),
+    );
+    None
+}
+
+fn pg_array_literal<T>(items: Vec<Option<T>>, text: impl Fn(T) -> String) -> String {
+    let items: Vec<String> = items
+        .into_iter()
+        .map(|item| match item {
+            None => "NULL".into(),
+            Some(v) => {
+                let s = text(v);
+                let plain = !s.is_empty()
+                    && !s.eq_ignore_ascii_case("null")
+                    && !s.chars().any(|c| c.is_whitespace() || matches!(c, '{' | '}' | ',' | '"' | '\\'));
+                if plain { s } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
+            }
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
 fn quote_mysql(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
@@ -1045,6 +1332,14 @@ fn quote_ansi(ident: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_array_literals() {
+        let items = ["a", "", "b c", r#"q"\{"#, "NULL"].map(|s| Some(s.to_owned()));
+        let v = pg_array_literal([vec![items[0].clone(), None], items[1..].to_vec()].concat(), |s| s);
+        assert_eq!(v, r#"{a,NULL,"","b c","q\"\\{","NULL"}"#);
+        assert_eq!(pg_array_literal::<i32>(vec![], |n| n.to_string()), "{}");
+    }
 
     pub(super) fn sqlite_cfg(path: &std::path::Path) -> ConnectionConfig {
         ConnectionConfig {
@@ -1059,6 +1354,11 @@ mod tests {
             ssh: None,
             color: None,
             docker_container: None,
+            ssl_mode: Default::default(),
+            ssl_ca: None,
+            ssl_cert: None,
+            ssl_key: None,
+            folder: None,
         }
     }
 
@@ -1280,5 +1580,147 @@ mod edit_tests {
 
         s.close().await;
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn integers_beyond_js_safe_range_become_strings() {
+        let safe = (1i128 << 53) - 1;
+        assert_eq!(int(safe), Value::from(safe as i64));
+        assert_eq!(int(-safe), Value::from(-safe as i64));
+        assert_eq!(int(safe + 1), Value::from("9007199254740992"));
+        assert_eq!(int(-safe - 1), Value::from("-9007199254740992"));
+        assert_eq!(int(u64::MAX as i128), Value::from("18446744073709551615"));
+    }
+
+    #[test]
+    fn non_finite_floats_become_strings() {
+        assert_eq!(float(1.25), Value::from(1.25));
+        assert_eq!(float(f64::NAN), Value::from("NaN"));
+        assert_eq!(float(f64::INFINITY), Value::from("inf"));
+    }
+
+    #[test]
+    fn blobs_show_as_text_or_hex() {
+        assert_eq!(blob(b"hello\nworld".to_vec()), Value::from("hello\nworld"), "printable UTF-8 stays text");
+        assert_eq!(blob(vec![0, 1, 0xFF]), Value::from("0x0001FF (3 bytes)"));
+        let long = blob(vec![0xAB; 40]);
+        assert_eq!(long, Value::String(format!("0x{}… (40 bytes)", "AB".repeat(32))), "hex capped at 32 bytes");
+    }
+
+    #[test]
+    fn text_of_json_values() {
+        assert_eq!(text(Value::Null), None);
+        assert_eq!(text(Value::from("a")), Some("a".into()));
+        assert_eq!(text(Value::from(42)), Some("42".into()));
+        assert_eq!(text(Value::from(true)), Some("true".into()));
+    }
+
+    #[test]
+    fn tls_settings() {
+        let mut cfg = super::tests::sqlite_cfg(std::path::Path::new("x.db"));
+        assert_eq!(cfg.ssl_mode, SslMode::Prefer, "connections saved before TLS settings keep the old behaviour");
+        cfg.ssl_mode = SslMode::VerifyFull;
+        assert_eq!(tls_mode(&cfg, false).unwrap(), SslMode::VerifyFull);
+        assert!(tls_mode(&cfg, true).unwrap_err().to_string().contains("Verify CA"));
+        cfg.ssl_mode = SslMode::VerifyCa;
+        assert_eq!(tls_mode(&cfg, true).unwrap(), SslMode::VerifyCa);
+        assert_eq!(ssl_ca(&cfg), None);
+        cfg.ssl_ca = Some("  ".into());
+        assert_eq!(ssl_ca(&cfg), None);
+        cfg.ssl_ca = Some(" /etc/ca.pem ".into());
+        assert_eq!(ssl_ca(&cfg), Some("/etc/ca.pem"));
+        let parsed: ConnectionConfig =
+            serde_json::from_str(r#"{"name":"p","kind":"postgres","sslMode":"verify-full"}"#).unwrap();
+        assert_eq!(parsed.ssl_mode, SslMode::VerifyFull);
+    }
+
+    #[test]
+    fn client_certificates() {
+        let dir = std::env::temp_dir().join(format!("rustgrip-mtls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let cert = file("client.crt", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
+        let key = file("client.key", "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n");
+        let mut cfg = super::tests::sqlite_cfg(std::path::Path::new("x.db"));
+        cfg.kind = DbKind::Postgres;
+        assert!(client_identity(&cfg).unwrap().is_none(), "no client certificate by default");
+
+        cfg.ssl_cert = Some(cert.clone());
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("choose the client key too"));
+        cfg.ssl_cert = Some(" ".into());
+        cfg.ssl_key = Some(key.clone());
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("choose the client certificate too"));
+        cfg.ssl_cert = Some(format!(" {cert} "));
+        let id = client_identity(&cfg).unwrap().unwrap();
+        assert!(id.cert.starts_with(b"-----BEGIN CERTIFICATE-----"));
+        assert!(id.key.starts_with(b"-----BEGIN PRIVATE KEY-----"));
+
+        // Option building, for both server kinds: the PEM goes inline, read once here.
+        let pg = format!("{:?}", pg_options(&cfg, "db", 5432, "", None, false).unwrap());
+        assert!(pg.contains("ssl_client_cert: Some(Inline(") && pg.contains("ssl_client_key: Some(Inline("), "{pg}");
+        cfg.kind = DbKind::Mariadb;
+        cfg.ssl_mode = SslMode::VerifyCa;
+        let my = mysql_options(&cfg, "db", 3306, "", Some("app"), true).unwrap();
+        assert!(matches!(my.get_ssl_mode(), MySqlSslMode::VerifyCa));
+        let my = format!("{my:?}");
+        assert!(my.contains("ssl_client_cert: Some(Inline(") && my.contains("ssl_client_key: Some(Inline("), "{my}");
+        cfg.ssl_mode = SslMode::Disable;
+        assert!(client_identity(&cfg).unwrap().is_none(), "nothing to send without TLS");
+        let my = format!("{:?}", mysql_options(&cfg, "db", 3306, "", None, false).unwrap());
+        assert!(my.contains("ssl_client_cert: None"), "{my}");
+        cfg.ssl_mode = SslMode::Require;
+
+        // Files rustls can't use get a clear message before connecting.
+        cfg.ssl_key = Some(dir.join("missing.key").to_string_lossy().into_owned());
+        assert!(client_identity(&cfg).err().unwrap().to_string().starts_with("Can't read the client key "));
+        cfg.ssl_key =
+            Some(file("enc.key", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIF\n-----END ENCRYPTED PRIVATE KEY-----\n"));
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("protected by a passphrase"));
+        cfg.ssl_key = Some(file(
+            "legacy.key",
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nMIIE\n-----END RSA PRIVATE KEY-----\n",
+        ));
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("protected by a passphrase"));
+        cfg.ssl_key = Some(cert.clone());
+        assert!(
+            client_identity(&cfg).err().unwrap().to_string().ends_with("isn't a PEM private key (PKCS#8, RSA or EC)")
+        );
+        cfg.ssl_key = Some(key.clone());
+        cfg.ssl_cert = Some(key.clone());
+        assert!(client_identity(&cfg).err().unwrap().to_string().contains("isn't a PEM certificate"));
+        cfg.ssl_cert = Some(cert);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // TLS failures caused by the certificate are put into words.
+        let mismatch = sqlx::Error::Tls("keys may not be consistent: KeyMismatch".into());
+        assert_eq!(tls_error(&cfg, mismatch).to_string(), "The client key doesn't match the client certificate");
+        let alert =
+            sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, "received fatal alert: UnknownCA"));
+        assert_eq!(tls_error(&cfg, alert).to_string(), "The server rejected the client certificate (UnknownCA)");
+        let other = sqlx::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "received fatal alert: HandshakeFailure",
+        ));
+        assert!(tls_error(&cfg, other).to_string().ends_with("received fatal alert: HandshakeFailure"));
+        cfg.ssl_cert = None;
+        let mismatch = sqlx::Error::Tls("keys may not be consistent: KeyMismatch".into());
+        assert!(tls_error(&cfg, mismatch).to_string().contains("KeyMismatch"), "no client certificate, no rewording");
+    }
+
+    #[test]
+    fn identifiers_are_quoted_and_escaped() {
+        assert_eq!(quote_mysql("users"), "`users`");
+        assert_eq!(quote_mysql("we`ird"), "`we``ird`");
+        assert_eq!(quote_ansi("users"), "\"users\"");
+        assert_eq!(quote_ansi("say \"hi\""), "\"say \"\"hi\"\"\"");
     }
 }

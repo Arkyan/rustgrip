@@ -18,7 +18,7 @@ env:
 
 jobs:
   frontend:
-    name: Frontend (typecheck, build, audit)
+    name: Frontend (typecheck, tests, build, audit)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -32,6 +32,7 @@ jobs:
       # No install scripts: a compromised dependency can't run code at install time.
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high

@@ -3,11 +3,13 @@ mod db;
 mod docker;
 mod error;
 mod tunnel;
+mod ui_state;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 
@@ -18,11 +20,35 @@ use error::{Error, Result};
 struct AppState {
     store: Mutex<Store>,
     sessions: RwLock<HashMap<String, Arc<Session>>>,
+    /// Files the user chose in a dialog opened by `pick_file`, and what for. The file
+    /// commands only touch these, so script running in the WebView can't name its own paths.
+    files: std::sync::Mutex<HashSet<(PathBuf, Access)>>,
+    /// Consoles, history, favorites, preferences (see ui_state.rs).
+    ui: ui_state::UiState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Access {
+    Read,
+    Write,
 }
 
 impl AppState {
     async fn session(&self, id: &str) -> Result<Arc<Session>> {
         self.sessions.read().await.get(id).cloned().ok_or_else(|| Error::msg("Not connected"))
+    }
+
+    fn grant(&self, path: PathBuf, access: Access) {
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).insert((path, access));
+    }
+
+    fn check(&self, path: &str, access: Access) -> Result<()> {
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        if files.contains(&(Path::new(path).to_path_buf(), access)) {
+            Ok(())
+        } else {
+            Err(Error::msg("RustGrip only reads and writes files chosen in its file dialogs"))
+        }
     }
 }
 
@@ -39,13 +65,21 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
     let mut tunnel_port = None;
     let tunnel = match &cfg.ssh {
         Some(ssh) => {
-            let key = format!("{}:{}", ssh.host, ssh.port);
-            let known = state.store.lock().await.known_host(&key);
+            let (server_id, jump_id) = tunnel::known_host_ids(ssh);
+            let known = {
+                let store = state.store.lock().await;
+                tunnel::HostKeys {
+                    server: store.known_host(&server_id),
+                    jump: jump_id.as_deref().and_then(|id| store.known_host(id)),
+                }
+            };
             let remote_port = if cfg.port == 0 { cfg.kind.default_port() } else { cfg.port };
-            let (t, fingerprint) =
-                tunnel::open(ssh, secrets.ssh_secret.as_deref(), known.clone(), &cfg.host, remote_port).await?;
-            if known.is_none() && !fingerprint.is_empty() {
-                state.store.lock().await.trust_host(key, fingerprint)?;
+            let (t, seen) = tunnel::open(ssh, secrets, known.clone(), &cfg.host, remote_port).await?;
+            let mut store = state.store.lock().await;
+            for (id, known, seen) in [(Some(server_id), known.server, seen.server), (jump_id, known.jump, seen.jump)] {
+                if let (Some(id), None, Some(fingerprint)) = (id, known, seen) {
+                    store.trust_host(id, fingerprint)?;
+                }
             }
             tunnel_port = Some(t.local_port);
             Some(t)
@@ -54,6 +88,64 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
     };
     let session = Session::open(cfg, secrets.password.as_deref(), tunnel).await?;
     Ok((session, tunnel_port))
+}
+
+/// The client certificate and key are read when connecting: like the file commands, only
+/// files the user picked in a file dialog, or that a saved connection already uses.
+/// The files a connection reads (TLS CA, client certificate and key, SSH keys) must have been
+/// picked in a file dialog, or be used by a saved connection already. An SSH key may also be
+/// typed when it's in the user's `~/.ssh` folder.
+async fn check_client_files(state: &AppState, cfg: &ConnectionConfig) -> Result<()> {
+    let store = state.store.lock().await;
+    for file in config::client_files(cfg) {
+        if store.has_client_file(file.path) || (file.ssh_key && in_ssh_folder(file.path)) {
+            continue;
+        }
+        state.check(file.path, Access::Read).map_err(|e| {
+            if file.ssh_key {
+                Error::msg(format!("Choose the SSH key {} with Browse (or put it in your .ssh folder)", file.path))
+            } else {
+                e
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether `path` names a file inside `~/.ssh` (links and `..` resolved).
+fn in_ssh_folder(path: &str) -> bool {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return false;
+    };
+    inside(&Path::new(&home).join(".ssh"), &tunnel::expand_home(path))
+}
+
+/// Whether the existing file `file` is inside the existing folder `dir`.
+fn inside(dir: &Path, file: &Path) -> bool {
+    let (Ok(dir), Ok(file)) = (dir.canonicalize(), file.canonicalize()) else {
+        return false;
+    };
+    file.starts_with(&dir) && file != dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_ssh_key_must_be_inside_the_ssh_folder() {
+        let root = std::env::temp_dir().join(format!("rustgrip-ssh-{}", uuid::Uuid::new_v4()));
+        let ssh = root.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(ssh.join("id_ed25519"), "key").unwrap();
+        std::fs::write(root.join("secret.txt"), "not a key").unwrap();
+        assert!(inside(&ssh, &ssh.join("id_ed25519")));
+        assert!(!inside(&ssh, &ssh.join("../secret.txt")), "`..` leaves the folder");
+        assert!(!inside(&ssh, &root.join("secret.txt")));
+        assert!(!inside(&ssh, &ssh), "the folder itself");
+        assert!(!inside(&ssh, &ssh.join("missing")), "a file that doesn't exist");
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 fn secrets_for(cfg: &ConnectionConfig, given: Secrets) -> Secrets {
@@ -71,6 +163,7 @@ async fn save_connection(
     config: ConnectionConfig,
     secrets: Secrets,
 ) -> Result<ConnectionConfig> {
+    check_client_files(&state, &config).await?;
     state.store.lock().await.upsert(config, &secrets)
 }
 
@@ -83,7 +176,43 @@ async fn delete_connection(state: State<'_, AppState>, id: String) -> Result<()>
 }
 
 #[tauri::command]
+async fn load_ui_state(state: State<'_, AppState>) -> Result<Option<String>> {
+    state.ui.load().await
+}
+
+#[tauri::command]
+async fn save_ui_state(state: State<'_, AppState>, data: String) -> Result<()> {
+    state.ui.save(&data).await
+}
+
+#[tauri::command]
+async fn list_folders(state: State<'_, AppState>) -> Result<Vec<String>> {
+    Ok(state.store.lock().await.folders())
+}
+
+#[tauri::command]
+async fn add_folder(state: State<'_, AppState>, name: String) -> Result<String> {
+    state.store.lock().await.add_folder(&name)
+}
+
+#[tauri::command]
+async fn rename_folder(state: State<'_, AppState>, from: String, to: String) -> Result<String> {
+    state.store.lock().await.rename_folder(&from, &to)
+}
+
+#[tauri::command]
+async fn delete_folder(state: State<'_, AppState>, name: String) -> Result<()> {
+    state.store.lock().await.delete_folder(&name)
+}
+
+#[tauri::command]
+async fn move_connection(state: State<'_, AppState>, id: String, folder: Option<String>) -> Result<ConnectionConfig> {
+    state.store.lock().await.move_connection(&id, folder.as_deref())
+}
+
+#[tauri::command]
 async fn test_connection(state: State<'_, AppState>, config: ConnectionConfig, secrets: Secrets) -> Result<String> {
+    check_client_files(&state, &config).await?;
     let secrets = secrets_for(&config, secrets);
     let (session, _) = open_session(&state, &config, &secrets).await?;
     let version = session.version.clone();
@@ -143,6 +272,21 @@ async fn execute(
     Ok(state.session(&id).await?.execute(sql, namespace).await)
 }
 
+/// The next rows of a console result that stopped at the row cap.
+#[tauri::command]
+async fn fetch_rows(state: State<'_, AppState>, id: String, cursor: u64, max: usize) -> Result<db::paging::ResultPage> {
+    state.session(&id).await?.fetch_rows(cursor, max).await
+}
+
+/// Lets go of a console result's remaining rows (its console was closed).
+#[tauri::command]
+async fn release_rows(state: State<'_, AppState>, id: String, cursor: u64) -> Result<()> {
+    if let Some(s) = state.sessions.read().await.get(&id) {
+        s.release_rows(cursor);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn fetch_table(state: State<'_, AppState>, id: String, query: TableQuery) -> Result<TablePage> {
     state.session(&id).await?.fetch_table(query).await
@@ -170,8 +314,34 @@ async fn table_meta(state: State<'_, AppState>, id: String, namespace: String, t
 }
 
 #[tauri::command]
+async fn table_ddl(state: State<'_, AppState>, id: String, namespace: String, table: String) -> Result<String> {
+    state.session(&id).await?.table_ddl(&namespace, &table).await
+}
+
+#[tauri::command]
+async fn schema_snapshot(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+) -> Result<db::snapshot::SchemaSnapshot> {
+    state.session(&id).await?.schema_snapshot(&namespace).await
+}
+
+#[tauri::command]
 async fn run_ddl(state: State<'_, AppState>, id: String, statements: Vec<String>) -> Result<()> {
     state.session(&id).await?.run_ddl(statements).await
+}
+
+#[tauri::command]
+async fn sqlite_rebuild(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+    table: String,
+    spec: db::rebuild::RebuildSpec,
+    apply: bool,
+) -> Result<db::rebuild::RebuildPlan> {
+    state.session(&id).await?.sqlite_rebuild(&namespace, &table, spec, apply).await
 }
 
 #[tauri::command]
@@ -181,6 +351,7 @@ async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
 
 #[tauri::command]
 async fn export_table(state: State<'_, AppState>, id: String, request: db::transfer::ExportRequest) -> Result<u64> {
+    state.check(&request.path, Access::Write)?;
     state.session(&id).await?.export_table(request).await
 }
 
@@ -192,11 +363,17 @@ async fn dump_schema(
     path: String,
     include_data: bool,
 ) -> Result<u64> {
+    state.check(&path, Access::Write)?;
     state.session(&id).await?.dump_schema(&namespace, &path, include_data).await
 }
 
 #[tauri::command]
-async fn preview_csv(path: String, delimiter: Option<String>) -> Result<db::transfer::CsvPreview> {
+async fn preview_csv(
+    state: State<'_, AppState>,
+    path: String,
+    delimiter: Option<String>,
+) -> Result<db::transfer::CsvPreview> {
+    state.check(&path, Access::Read)?;
     tokio::task::spawn_blocking(move || db::transfer::preview_csv(&path, delimiter))
         .await
         .map_err(|e| Error::msg(e.to_string()))?
@@ -204,12 +381,14 @@ async fn preview_csv(path: String, delimiter: Option<String>) -> Result<db::tran
 
 #[tauri::command]
 async fn import_csv(state: State<'_, AppState>, id: String, request: db::transfer::CsvImport) -> Result<u64> {
+    state.check(&request.path, Access::Read)?;
     state.session(&id).await?.import_csv(request).await
 }
 
 /// Reads a text file the user picked (e.g. a .sql script to open in a console).
 #[tauri::command]
-async fn read_text_file(path: String) -> Result<String> {
+async fn read_text_file(state: State<'_, AppState>, path: String) -> Result<String> {
+    state.check(&path, Access::Read)?;
     const LIMIT: u64 = 50 * 1024 * 1024;
     if tokio::fs::metadata(&path).await?.len() > LIMIT {
         return Err(Error::msg("File is larger than 50 MB"));
@@ -220,12 +399,58 @@ async fn read_text_file(path: String) -> Result<String> {
 
 /// Writes a file the user picked in a save dialog (exported query results).
 #[tauri::command]
-async fn save_text_file(path: String, contents: String) -> Result<()> {
-    if !std::path::Path::new(&path).is_absolute() {
-        return Err(Error::msg("Path must be absolute"));
-    }
+async fn save_text_file(state: State<'_, AppState>, path: String, contents: String) -> Result<()> {
+    state.check(&path, Access::Write)?;
     tokio::fs::write(&path, contents).await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileFilter {
+    name: String,
+    extensions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PickFile {
+    /// Save dialog (the file will be written) rather than open (read).
+    save: bool,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    default_name: Option<String>,
+    #[serde(default)]
+    filters: Vec<FileFilter>,
+}
+
+/// Native open / save dialog. The chosen path is granted to the file commands.
+#[tauri::command]
+async fn pick_file(app: tauri::AppHandle, state: State<'_, AppState>, request: PickFile) -> Result<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = app.dialog().file();
+    if let Some(title) = &request.title {
+        dialog = dialog.set_title(title);
+    }
+    if let Some(name) = &request.default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    for f in &request.filters {
+        let extensions: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter(&f.name, &extensions);
+    }
+    let save = request.save;
+    let picked =
+        tokio::task::spawn_blocking(
+            move || if save { dialog.blocking_save_file() } else { dialog.blocking_pick_file() },
+        )
+        .await
+        .map_err(|e| Error::msg(e.to_string()))?;
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| Error::msg(e.to_string()))?;
+    state.grant(path.clone(), if save { Access::Write } else { Access::Read });
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -236,21 +461,30 @@ async fn docker_discover() -> Result<Vec<docker::DockerCandidate>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let dir = app.path().app_config_dir()?;
-            let store = Store::load(dir)?;
-            app.manage(AppState { store: Mutex::new(store), sessions: RwLock::new(HashMap::new()) });
+            let store = Store::load(dir.clone())?;
+            app.manage(AppState {
+                store: Mutex::new(store),
+                sessions: RwLock::new(HashMap::new()),
+                files: Default::default(),
+                ui: ui_state::UiState::new(dir),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             list_connections,
             save_connection,
             delete_connection,
+            list_folders,
+            add_folder,
+            rename_folder,
+            delete_folder,
+            move_connection,
             test_connection,
             connect,
             disconnect,
@@ -259,19 +493,27 @@ pub fn run() {
             list_columns,
             execute,
             cancel_query,
+            fetch_rows,
+            release_rows,
             fetch_table,
             apply_changes,
             run_ddl,
+            sqlite_rebuild,
             table_meta,
+            table_ddl,
             schema_graph,
+            schema_snapshot,
             export_table,
             dump_schema,
             preview_csv,
             import_csv,
             read_text_file,
             save_text_file,
+            pick_file,
             docker_discover,
+            load_ui_state,
+            save_ui_state,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Rustgrip");
+        .expect("error while running RustGrip");
 }

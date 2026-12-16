@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCopy, Eye, KeyRound, LayoutGrid, Link2, LoaderCircle, Maximize, RefreshCw, Search, Table, TableProperties, X } from "lucide-react";
 import { api, errorMessage, type DbKind, type ForeignKey, type GraphTable, type SchemaGraph } from "../api";
 import { defaultFkName, FK_ACTIONS, generateDdl, type ColumnDraft, type FkDraft } from "../ddl";
+import { applyDdl, shownStatements, useRebuildPreview } from "../rebuild";
 import { schema } from "../schema";
 import { openMenu } from "./ContextMenu";
 import { toast } from "./Toasts";
+import { t, tn } from "../i18n";
 
 const W = 230;
 const HEAD = 32;
@@ -290,11 +292,13 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
   if (!graph)
     return (
       <div className="results-empty">
-        <LoaderCircle size={18} className="spin" /> Loading schema…
+        <LoaderCircle size={18} className="spin" /> {t("Loading schema…")}
       </div>
     );
 
   const linkFrom = link && anchor(link.table, link.col, "r");
+  // The dot is drawn between the two halves of the sentence.
+  const dragHint = t("drag a column's {dot} onto another column to link them").split("{dot}");
 
   return (
     <div className="er">
@@ -302,7 +306,7 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
         <div className="search small-search er-search">
           <Search size={13} />
           <input
-            placeholder="Find table"
+            placeholder={t("Find table")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && matches[0] && focusTable(matches[0].name)}
@@ -314,20 +318,22 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
           )}
         </div>
         <label className="check small">
-          <input type="checkbox" checked={keysOnly} onChange={(e) => setKeysOnly(e.target.checked)} /> Keys only
+          <input type="checkbox" checked={keysOnly} onChange={(e) => setKeysOnly(e.target.checked)} /> {t("Keys only")}
         </label>
         <div className="grow" />
         <span className="muted small">
-          {graph.tables.length} tables · {graph.foreignKeys.length} relations · drag a column's <span className="er-dot-inline" /> onto another column to link them
+          {tn(graph.tables.length, "{n} table", "{n} tables")} · {tn(graph.foreignKeys.length, "{n} relation", "{n} relations")} · {dragHint[0]}
+          <span className="er-dot-inline" />
+          {dragHint[1]}
         </span>
         <span className="muted small mono">{Math.round(view.z * 100)}%</span>
-        <button className="icon-btn" title="Fit to screen" onClick={() => fit(pos, graph)}>
+        <button className="icon-btn" title={t("Fit to screen")} onClick={() => fit(pos, graph)}>
           <Maximize size={14} />
         </button>
-        <button className="icon-btn" title="Auto layout" onClick={relayout}>
+        <button className="icon-btn" title={t("Auto layout")} onClick={relayout}>
           <LayoutGrid size={14} />
         </button>
-        <button className="icon-btn" title="Reload" onClick={load}>
+        <button className="icon-btn" title={t("Reload")} onClick={load}>
           <RefreshCw size={14} />
         </button>
       </div>
@@ -339,10 +345,10 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
         onContextMenu={(e) =>
           !(e.target as HTMLElement).closest(".er-card") &&
           openMenu(e, [
-            { label: "Fit to screen", icon: <Maximize size={13} />, run: () => fit(pos, graph) },
-            { label: "Auto layout", icon: <LayoutGrid size={13} />, run: relayout },
-            { label: keysOnly ? "Show all columns" : "Show keys only", icon: <KeyRound size={13} />, run: () => setKeysOnly(!keysOnly) },
-            { label: "Reload", icon: <RefreshCw size={13} />, run: load },
+            { label: t("Fit to screen"), icon: <Maximize size={13} />, run: () => fit(pos, graph) },
+            { label: t("Auto layout"), icon: <LayoutGrid size={13} />, run: relayout },
+            { label: keysOnly ? t("Show all columns") : t("Show keys only"), icon: <KeyRound size={13} />, run: () => setKeysOnly(!keysOnly) },
+            { label: t("Reload"), icon: <RefreshCw size={13} />, run: load },
           ])
         }
       >
@@ -379,44 +385,44 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
             {link && linkFrom && <path className="er-edge hot dashed" d={`M ${linkFrom.x} ${linkFrom.y} L ${link.x} ${link.y}`} />}
           </svg>
 
-          {graph.tables.map((t) => {
-            const p = pos[t.name];
+          {graph.tables.map((tb) => {
+            const p = pos[tb.name];
             if (!p) return null;
-            const cols = visibleCols(t);
-            const hidden = t.columns.length - cols.length;
-            const found = matches.some((m) => m.name === t.name);
+            const cols = visibleCols(tb);
+            const hidden = tb.columns.length - cols.length;
+            const found = matches.some((m) => m.name === tb.name);
             return (
               <div
-                key={t.name}
-                className={`er-card ${hover === t.name ? "hot" : ""} ${found ? "found" : ""} ${t.kind === "view" ? "view" : ""}`}
+                key={tb.name}
+                className={`er-card ${hover === tb.name ? "hot" : ""} ${found ? "found" : ""} ${tb.kind === "view" ? "view" : ""}`}
                 style={{ left: p.x, top: p.y, width: W }}
-                onPointerEnter={() => setHover(t.name)}
-                onPointerLeave={() => setHover((h) => (h === t.name ? null : h))}
+                onPointerEnter={() => setHover(tb.name)}
+                onPointerLeave={() => setHover((h) => (h === tb.name ? null : h))}
                 onContextMenu={(e) =>
                   openMenu(e, [
-                    { label: "Open data", icon: <Table size={13} />, run: () => onOpenTable(namespace, t.name, "data") },
-                    { label: "Edit structure", icon: <TableProperties size={13} />, run: () => onOpenTable(namespace, t.name, "structure") },
-                    { label: "Copy name", icon: <ClipboardCopy size={13} />, run: () => navigator.clipboard.writeText(t.name).then(() => toast.success("Copied")) },
+                    { label: t("Open data"), icon: <Table size={13} />, run: () => onOpenTable(namespace, tb.name, "data") },
+                    { label: t("Edit structure"), icon: <TableProperties size={13} />, run: () => onOpenTable(namespace, tb.name, "structure") },
+                    { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => navigator.clipboard.writeText(tb.name).then(() => toast.success(t("Copied"))) },
                   ])
                 }
               >
-                <div className="er-head" onPointerDown={(e) => cardDrag(e, t.name)} onDoubleClick={() => onOpenTable(namespace, t.name, "data")}>
-                  {t.kind === "view" ? <Eye size={13} className="ic-view" /> : <Table size={13} className="ic-table" />}
-                  <span className="er-name">{t.name}</span>
-                  <span className="er-count">{t.columns.length}</span>
+                <div className="er-head" onPointerDown={(e) => cardDrag(e, tb.name)} onDoubleClick={() => onOpenTable(namespace, tb.name, "data")}>
+                  {tb.kind === "view" ? <Eye size={13} className="ic-view" /> : <Table size={13} className="ic-table" />}
+                  <span className="er-name">{tb.name}</span>
+                  <span className="er-count">{tb.columns.length}</span>
                 </div>
                 {cols.map((c) => {
-                  const isFk = fkCols.has(`${t.name}.${c.name}`) && !c.primaryKey;
+                  const isFk = fkCols.has(`${tb.name}.${c.name}`) && !c.primaryKey;
                   return (
-                    <div key={c.name} className="er-col" data-table={t.name} data-col={c.name}>
+                    <div key={c.name} className="er-col" data-table={tb.name} data-col={c.name}>
                       {c.primaryKey ? <KeyRound size={11} className="ic-key" /> : isFk ? <Link2 size={11} className="er-fk-ic" /> : <span className="er-col-pad" />}
                       <span className={`er-col-name ${c.nullable ? "" : "nn"}`}>{c.name}</span>
                       <span className="er-col-type">{c.dataType.toLowerCase()}</span>
-                      {t.kind !== "view" && <span className="er-dot" title="Drag onto the column this one references" onPointerDown={(e) => linkStart(e, t.name, c.name)} />}
+                      {tb.kind !== "view" && <span className="er-dot" title={t("Drag onto the column this one references")} onPointerDown={(e) => linkStart(e, tb.name, c.name)} />}
                     </div>
                   );
                 })}
-                {hidden > 0 && <div className="er-more">+{hidden} columns</div>}
+                {hidden > 0 && <div className="er-more">{tn(hidden, "+{n} column", "+{n} columns")}</div>}
               </div>
             );
           })}
@@ -485,18 +491,22 @@ function NewRelationDialog(p: {
     };
     return generateDdl(p.kind, p.namespace, p.table, drafts, [fk]);
   }, [p, child, onDelete, onUpdate]);
+  // SQLite: a relation on an existing column rebuilds the table.
+  const rebuild = useRebuildPreview(p.connId, p.namespace, p.table, plan.rebuild);
+  const statements = shownStatements(plan, rebuild);
+  const problems = rebuild?.error ? [...plan.problems, rebuild.error] : plan.problems;
 
   const norm = (t: string) => t.toLowerCase().replace(/\(\d+\)/, "").trim();
   const warnings = [
-    norm(c.dataType) !== norm(r.dataType) && `Types differ (${c.dataType} vs ${r.dataType}): the database may refuse it.`,
-    !r.primaryKey && `${p.refTable}.${p.refCol} isn't a primary key: it needs a UNIQUE index.`,
+    norm(c.dataType) !== norm(r.dataType) && t("Types differ ({a} vs {b}): the database may refuse it.", { a: c.dataType, b: r.dataType }),
+    !r.primaryKey && t("{ref} isn't a primary key: it needs a UNIQUE index.", { ref: `${p.refTable}.${p.refCol}` }),
   ].filter(Boolean) as string[];
 
   const create = async () => {
     setBusy(true);
     try {
-      await api.runDdl(p.connId, plan.statements);
-      toast.success(`Relation ${p.table}.${p.col} → ${p.refTable}.${p.refCol} created`);
+      await applyDdl(p.connId, p.namespace, p.table, plan);
+      toast.success(t("Relation {from} → {to} created", { from: `${p.table}.${p.col}`, to: `${p.refTable}.${p.refCol}` }));
       p.onCreated();
     } catch (e) {
       toast.error(errorMessage(e));
@@ -511,7 +521,7 @@ function NewRelationDialog(p: {
       <div className="modal small-modal" onKeyDown={(e) => e.key === "Escape" && p.onClose()}>
         <div className="modal-head">
           <h2>
-            <Link2 size={15} className="accent" /> New relation
+            <Link2 size={15} className="accent" /> {t("New relation")}
           </h2>
           <button className="icon-btn" onClick={p.onClose}>
             <X size={16} />
@@ -523,7 +533,7 @@ function NewRelationDialog(p: {
           </div>
           <div className="form-grid">
             <label>
-              On delete
+              {t("On delete")}
               <select className="select" value={onDelete} onChange={(e) => setOnDelete(e.target.value)}>
                 {actions.map((a) => (
                   <option key={a}>{a}</option>
@@ -531,7 +541,7 @@ function NewRelationDialog(p: {
               </select>
             </label>
             <label>
-              On update
+              {t("On update")}
               <select className="select" value={onUpdate} onChange={(e) => setOnUpdate(e.target.value)}>
                 {actions.map((a) => (
                   <option key={a}>{a}</option>
@@ -539,20 +549,20 @@ function NewRelationDialog(p: {
               </select>
             </label>
           </div>
-          {[...warnings, ...plan.problems].map((w) => (
+          {[...warnings, ...problems, ...(rebuild?.plan?.warnings ?? [])].map((w) => (
             <div key={w} className="warn-line">
               {w}
             </div>
           ))}
-          {plan.statements.length > 0 && <pre className="ddl-sql">{plan.statements.join(";\n")};</pre>}
+          {statements.length > 0 && <pre className="ddl-sql">{statements.join(";\n")};</pre>}
         </div>
         <div className="modal-foot">
           <div className="grow" />
           <button className="btn btn-ghost" onClick={p.onClose}>
-            Cancel
+            {t("Cancel")}
           </button>
-          <button className="btn btn-primary" disabled={busy || !!plan.problems.length || !plan.statements.length} onClick={create}>
-            {busy && <LoaderCircle size={13} className="spin" />} Create relation
+          <button className="btn btn-primary" disabled={busy || !!problems.length || !statements.length || !!rebuild?.loading} onClick={create}>
+            {busy && <LoaderCircle size={13} className="spin" />} {t("Create relation")}
           </button>
         </div>
       </div>

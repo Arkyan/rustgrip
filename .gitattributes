@@ -2,3 +2,5 @@
 *.png binary
 *.ico binary
 *.icns binary
+# Third-party logo files are kept byte for byte as published.
+src/brands/*.svg binary

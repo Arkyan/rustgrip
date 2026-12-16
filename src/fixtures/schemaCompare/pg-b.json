@@ -1,0 +1,267 @@
+{
+  "tables": [
+    {
+      "name": "big_orders",
+      "kind": "view",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "checks": [],
+      "definition": " SELECT id\n   FROM rustgrip_cmp_b.\"order\"\n  WHERE (qty > 5);"
+    },
+    {
+      "name": "customer",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": "identity"
+        },
+        {
+          "name": "email",
+          "dataType": "character varying(100)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "name",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "legacy_code",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "created_at",
+          "dataType": "timestamp with time zone",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "now()",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "customer_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX customer_pkey ON rustgrip_cmp_b.customer USING btree (id)"
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "old_stuff",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "label",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "old_stuff_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX old_stuff_pkey ON rustgrip_cmp_b.old_stuff USING btree (id)"
+        }
+      ],
+      "checks": [
+        {
+          "name": "old_stuff_label_check",
+          "definition": "CHECK ((label <> ''::text))"
+        }
+      ],
+      "definition": null
+    },
+    {
+      "name": "order",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "nextval('rustgrip_cmp_b.order_id_seq'::regclass)",
+          "extra": null
+        },
+        {
+          "name": "customer_id",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "qty",
+          "dataType": "smallint",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "1",
+          "extra": null
+        },
+        {
+          "name": "note",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "order_customer_id_fkey",
+          "namespace": "rustgrip_cmp_b",
+          "table": "order",
+          "columns": [
+            "customer_id"
+          ],
+          "refNamespace": "rustgrip_cmp_b",
+          "refTable": "customer",
+          "refColumns": [
+            "id"
+          ],
+          "onUpdate": "NO ACTION",
+          "onDelete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "order_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX order_pkey ON rustgrip_cmp_b.\"order\" USING btree (id)"
+        },
+        {
+          "name": "order_qty_idx",
+          "columns": [
+            "qty"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": "CREATE INDEX order_qty_idx ON rustgrip_cmp_b.\"order\" USING btree (qty)"
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "product",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "integer",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "nextval('rustgrip_cmp_b.product_id_seq'::regclass)",
+          "extra": null
+        },
+        {
+          "name": "sku",
+          "dataType": "character varying(20)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "price",
+          "dataType": "numeric(12,2)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "product_pkey",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": "CREATE UNIQUE INDEX product_pkey ON rustgrip_cmp_b.product USING btree (id)"
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "stale",
+      "kind": "view",
+      "columns": [
+        {
+          "name": "one",
+          "dataType": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "checks": [],
+      "definition": " SELECT 1 AS one;"
+    }
+  ]
+}

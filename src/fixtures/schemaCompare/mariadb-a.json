@@ -1,0 +1,339 @@
+{
+  "tables": [
+    {
+      "name": "audit",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "bigint(20)",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": "auto_increment"
+        },
+        {
+          "name": "at",
+          "dataType": "datetime",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "NULL",
+          "extra": null
+        },
+        {
+          "name": "what",
+          "dataType": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "NULL",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "PRIMARY",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": null
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "big_orders",
+      "kind": "view",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "int(11)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "0",
+          "extra": null
+        },
+        {
+          "name": "qty",
+          "dataType": "int(11)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "1",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "checks": [],
+      "definition": "select `rustgrip_cmp_a`.`orders`.`id` AS `id`,`rustgrip_cmp_a`.`orders`.`qty` AS `qty` from `rustgrip_cmp_a`.`orders` where `rustgrip_cmp_a`.`orders`.`qty` > 10"
+    },
+    {
+      "name": "customer",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "bigint(20)",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": "auto_increment"
+        },
+        {
+          "name": "email",
+          "dataType": "varchar(200)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "name",
+          "dataType": "varchar(80)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "'anon'",
+          "extra": null
+        },
+        {
+          "name": "created_at",
+          "dataType": "datetime",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "current_timestamp()",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "customer_email_key",
+          "columns": [
+            "email"
+          ],
+          "unique": true,
+          "primary": false,
+          "constraint": false,
+          "definition": null
+        },
+        {
+          "name": "PRIMARY",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": null
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "huge_orders",
+      "kind": "view",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "int(11)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "0",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "checks": [],
+      "definition": "select `big_orders`.`id` AS `id` from `rustgrip_cmp_a`.`big_orders` where `big_orders`.`qty` > 100"
+    },
+    {
+      "name": "orders",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "int(11)",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": "auto_increment"
+        },
+        {
+          "name": "customer_id",
+          "dataType": "bigint(20)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "product_id",
+          "dataType": "int(11)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "NULL",
+          "extra": null
+        },
+        {
+          "name": "qty",
+          "dataType": "int(11)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": "1",
+          "extra": null
+        },
+        {
+          "name": "note",
+          "dataType": "varchar(50)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "NULL",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "orders_customer_fk",
+          "namespace": "rustgrip_cmp_a",
+          "table": "orders",
+          "columns": [
+            "customer_id"
+          ],
+          "refNamespace": "rustgrip_cmp_a",
+          "refTable": "customer",
+          "refColumns": [
+            "id"
+          ],
+          "onUpdate": "RESTRICT",
+          "onDelete": "CASCADE"
+        },
+        {
+          "name": "orders_product_fk",
+          "namespace": "rustgrip_cmp_a",
+          "table": "orders",
+          "columns": [
+            "product_id"
+          ],
+          "refNamespace": "rustgrip_cmp_a",
+          "refTable": "product",
+          "refColumns": [
+            "id"
+          ],
+          "onUpdate": "RESTRICT",
+          "onDelete": "RESTRICT"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "orders_customer_fk",
+          "columns": [
+            "customer_id"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": null
+        },
+        {
+          "name": "orders_product_fk",
+          "columns": [
+            "product_id"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": null
+        },
+        {
+          "name": "orders_qty",
+          "columns": [
+            "qty",
+            "note"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": null
+        },
+        {
+          "name": "PRIMARY",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": null
+        }
+      ],
+      "checks": [],
+      "definition": null
+    },
+    {
+      "name": "product",
+      "kind": "table",
+      "columns": [
+        {
+          "name": "id",
+          "dataType": "int(11)",
+          "nullable": false,
+          "primaryKey": true,
+          "default": null,
+          "extra": "auto_increment"
+        },
+        {
+          "name": "sku",
+          "dataType": "varchar(40)",
+          "nullable": false,
+          "primaryKey": false,
+          "default": null,
+          "extra": null
+        },
+        {
+          "name": "price",
+          "dataType": "decimal(12,2)",
+          "nullable": true,
+          "primaryKey": false,
+          "default": "NULL",
+          "extra": null
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [
+        {
+          "name": "PRIMARY",
+          "columns": [
+            "id"
+          ],
+          "unique": true,
+          "primary": true,
+          "constraint": true,
+          "definition": null
+        },
+        {
+          "name": "product_sku",
+          "columns": [
+            "sku"
+          ],
+          "unique": false,
+          "primary": false,
+          "constraint": false,
+          "definition": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "product_price_check",
+          "definition": "CHECK (`price` >= 0)"
+        }
+      ],
+      "definition": null
+    }
+  ]
+}

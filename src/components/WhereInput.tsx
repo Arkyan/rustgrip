@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { clearEditorContext, monaco, setEditorContext } from "../monaco";
 import type { DbKind } from "../api";
+import { monacoTheme } from "../theme";
 
 interface Props {
   connId: string;
@@ -28,7 +29,7 @@ export function WhereInput({ connId, kind, namespace, table, value, onChange, on
     setEditorContext(model, connId, namespace, table);
     const ed = monaco.editor.create(host.current!, {
       model,
-      theme: "rustgrip-dark",
+      theme: monacoTheme(),
       automaticLayout: true,
       fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
       fontSize: 12.5,

@@ -1,21 +1,29 @@
-import { useState } from "react";
-import { CircleAlert, CircleCheck, CircleStop, LoaderCircle, Table } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronsDown, CircleAlert, CircleCheck, CircleStop, ListEnd, LoaderCircle, Table } from "lucide-react";
 import type { RunState } from "../App";
+import type { StatementResult } from "../api";
+import type { Paging } from "../paging";
 import { ResultGrid } from "./ResultGrid";
+import { EditableResult, type ConsoleEditing } from "./ResultEditing";
+import { statementsOf } from "../resultEdit";
+import { locale, t, tn } from "../i18n";
 
-export function ResultsPanel({ run }: { run?: RunState }) {
+/** `editing`: console results can be edited in place when they come from one table. */
+export function ResultsPanel({ run, paging, editing }: { run?: RunState; paging?: Paging; editing?: ConsoleEditing }) {
   const [selected, setSelected] = useState(0);
   const result = run?.result;
+  const count = result?.results.length ?? 0;
+  const statements = useMemo(() => statementsOf(run?.sql, count), [run?.sql, count]);
 
   if (!result) {
     return (
       <div className="results-empty">
         {run?.running ? (
           <>
-            <LoaderCircle size={18} className="spin" /> Running…
+            <LoaderCircle size={18} className="spin" /> {t("Running…")}
           </>
         ) : (
-          <span className="muted">Run a query to see results here</span>
+          <span className="muted">{t("Run a query to see results here")}</span>
         )}
       </div>
     );
@@ -32,15 +40,15 @@ export function ResultsPanel({ run }: { run?: RunState }) {
           {sets.map((r, i) => (
             <button key={i} className={`result-tab ${i === idx ? "active" : ""}`} onClick={() => setSelected(i)}>
               {r.columns.length ? <Table size={12} /> : <CircleCheck size={12} />}
-              {r.columns.length ? `Result ${i + 1}` : `${r.rowsAffected} affected`}
+              {r.columns.length ? t("Result {n}", { n: i + 1 }) : t("{n} affected", { n: r.rowsAffected })}
             </button>
           ))}
         </div>
       )}
       {result.error && run?.cancelled ? (
         <div className="info-banner">
-          <CircleStop size={15} /> Query cancelled
-          {sets.length > 0 && ` · ${sets.length} statement${sets.length > 1 ? "s" : ""} finished before`}
+          <CircleStop size={15} /> {t("Query cancelled")}
+          {sets.length > 0 && ` · ${tn(sets.length, "{n} statement finished before", "{n} statements finished before")}`}
         </div>
       ) : (
         result.error && (
@@ -50,24 +58,62 @@ export function ResultsPanel({ run }: { run?: RunState }) {
           </div>
         )
       )}
-      {current && current.columns.length > 0 && <ResultGrid key={idx} result={current} running={run?.running ?? false} />}
+      {current && current.columns.length > 0 &&
+        (editing ? (
+          <EditableResult key={idx} result={current} index={idx} statement={statements?.[idx] ?? null} running={run?.running ?? false} editing={editing} />
+        ) : (
+          <ResultGrid key={idx} result={current} running={run?.running ?? false} />
+        ))}
+      {current && current.cursor != null && paging && !run?.running && <PagingBar result={current} loading={run?.loading} paging={paging} />}
       {current && current.columns.length === 0 && !result.error && (
         <div className="results-empty">
           <CircleCheck size={18} className="ok" />
           <span>
-            {current.rowsAffected} row{current.rowsAffected === 1 ? "" : "s"} affected · {fmtMs(current.elapsedMs)}
+            {tn(current.rowsAffected, "{n} row affected", "{n} rows affected")} · {fmtMs(current.elapsedMs)}
           </span>
         </div>
       )}
       {sets.length === 0 && !result.error && (
         <div className="results-empty">
-          <CircleCheck size={18} className="ok" /> Done · {fmtMs(result.elapsedMs)}
+          <CircleCheck size={18} className="ok" /> {t("Done")} · {fmtMs(result.elapsedMs)}
         </div>
       )}
     </div>
   );
 }
 
+/** Under a result that stopped at the row cap: load the next page, or all the rest. */
+function PagingBar({ result, loading, paging }: { result: StatementResult; loading?: "more" | "all"; paging: Paging }) {
+  const n = result.rows.length;
+  return (
+    <div className="paging-bar">
+      {loading ? (
+        <>
+          <LoaderCircle size={13} className="spin" />
+          <span>{tn(n, "{n} row loaded, loading more…", "{n} rows loaded, loading more…")}</span>
+          {loading === "all" && (
+            <button className="btn btn-ghost" onClick={paging.onStop} title={t("Stop after the page being read; the rest stays available")}>
+              <CircleStop size={13} /> {t("Stop")}
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <span>{tn(n, "{n} row loaded, more available", "{n} rows loaded, more available")}</span>
+          <button className="btn btn-ghost" onClick={() => paging.onLoadMore(false)} title={t("Fetch the next rows of this result")}>
+            <ChevronsDown size={13} /> {t("Load more")}
+          </button>
+          <button className="btn btn-ghost" onClick={() => paging.onLoadMore(true)} title={t("Fetch every remaining row, page by page")}>
+            <ListEnd size={13} /> {t("Load all")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function fmtMs(ms: number) {
-  return ms < 1 ? `${(ms * 1000).toFixed(0)} µs` : ms < 1000 ? `${ms.toFixed(1)} ms` : `${(ms / 1000).toFixed(2)} s`;
+  // Fixed decimals with the locale's separator (no grouping, as with toFixed).
+  const num = (v: number, d: number) => v.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
+  return ms < 1 ? `${num(ms * 1000, 0)} µs` : ms < 1000 ? `${num(ms, 1)} ms` : `${num(ms / 1000, 2)} s`;
 }
