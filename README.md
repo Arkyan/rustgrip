@@ -47,7 +47,39 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   for MySQL / MariaDB / Postgres, with an unencrypted PEM key)
 - **SSH tunnels** (russh, password, private key or SSH agent (OpenSSH agent / Pageant on Windows, `SSH_AUTH_SOCK`
   elsewhere), optional jump host (ProxyJump), host keys *trust-on-first-use* with a mismatch alert, jump host included)
-- **Docker detection**: lists running MySQL/MariaDB/Postgres containers and pre-fills port, user, password and database from their env vars
+- **Redis** (and Valkey): host / port, optional ACL user, password in the keychain, database number, the same TLS
+  modes, CA and client certificates as the SQL databases (no "if available" mode: a Redis port is plain or TLS), SSH
+  tunnel and jump host, Docker detection. The connection tree lists the databases with their key counts.
+  - **Key browser** (a tab per database): filter by text or glob pattern and by type; keys are read with `SCAN`, a
+    thousand at a time with *Load more* (never `KEYS`), grouped by `:` in folders with the count of loaded keys, each
+    with its type, TTL and memory size (`MEMORY USAGE` when the server allows it). Virtualized, so large key spaces
+    stay smooth.
+  - **Key view**: type, TTL, size, encoding and memory, then the value page by page: strings as text, pretty JSON or
+    hex dump; hashes (`HSCAN`, with a field filter), lists (`LRANGE`), sets (`SSCAN`), sorted sets with their scores
+    (`ZRANGE`), streams (`XRANGE`). Keys and values are carried byte for byte: binary data shows escaped
+    (`\x00`, like redis-cli) or in hex, and stays read-only.
+  - **Editing**: set a string (in the JSON-aware value editor), set / delete hash fields, set / push / remove list
+    elements, add / remove set members, add / remove sorted set members and change scores, add / delete stream
+    entries, set or remove the TTL, rename (refused when the new name exists), delete (after a confirmation),
+    create a key of any type with its first value and an optional TTL. Each edit checks first that the key still
+    has the type (and the list element the value) that was shown, in a `WATCH` / `MULTI` transaction, so a
+    concurrent change makes it fail instead of writing over it.
+  - **Console**: one command per line with redis-cli quoting, highlighting, completion of command names with their
+    syntax, `Ctrl+Enter` runs the line under the cursor (or the selection), `Ctrl+Shift+Enter` every line. Replies
+    read like redis-cli (nil, integers, nested arrays, RESP3 maps, binary strings escaped, errors in red) with their
+    timing. The console has its own connection, so `SELECT`, `CLIENT SETNAME` and `MULTI` ... `EXEC` carry from
+    one run to the next. `SUBSCRIBE`, `MONITOR` and blocking commands without a timeout are refused (they'd never
+    return); `FLUSHALL`, `FLUSHDB`, `SHUTDOWN`, `DEBUG`, `CONFIG SET` / `REWRITE`, `SCRIPT` / `FUNCTION FLUSH`,
+    cluster changes and the like ask first; `KEYS` warns that it blocks the server and points to the key browser.
+    *Stop* drops the connection (it reconnects on the next command). Commands go to the query history with their
+    secrets masked (`AUTH`, `HELLO ... AUTH`, `CONFIG SET requirepass` / `masterauth`, `ACL SETUSER >password`,
+    `MIGRATE ... AUTH` / `AUTH2`).
+  - SQL-only features (SQL consoles, tables, ER diagram, query builder, schema compare, dumps, CSV import / export,
+    DDL view) aren't offered on Redis connections.
+  - Not supported yet: Redis Cluster and Sentinel, Pub/Sub and `MONITOR`, a Lua script editor, import / export /
+    dumps of keys, consumer group management, module types (RedisJSON, RediSearch...: listed with their type name,
+    readable in the console).
+- **Docker detection**: lists running MySQL/MariaDB/Postgres/Redis containers and pre-fills port, user, password and database from their env vars
 - **Connection folders** (one per project): drag connections between folders, rename / delete a folder (its
   connections stay). *Duplicate* a connection to reach the same server with another user or database.
 - **English / French** interface (follows the system language, switch with the language button or the command palette)
@@ -192,6 +224,14 @@ columns, editable results, schema compare round trip) run on each server named b
 `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`. The mutual TLS test also needs
 `RUSTGRIP_TEST_MY_MTLS_CERTS`: see `mysql_client_certificates` in `src-tauri/src/my_live_tests.rs`.
 
+Redis tests (`src-tauri/src/redis_live_tests.rs`: databases, SCAN pages, reading each type by pages, every edit,
+binary values byte for byte, the console's session, refusals and confirmations, Stop) run when `RUSTGRIP_TEST_REDIS`
+names a server without a password, e.g. `RUSTGRIP_TEST_REDIS=127.0.0.1:6379`. They only touch keys under
+`rustgrip_test:` in databases 0 and 15, and delete them. The TLS test (modes, CA, wrong password, client
+certificates) needs a TLS-only server with a password: `RUSTGRIP_TEST_REDIS_TLS=127.0.0.1:6380`,
+`RUSTGRIP_TEST_REDIS_TLS_PASSWORD` and `RUSTGRIP_TEST_REDIS_CA` (the CA file; a `client.crt` / `client.key` signed by
+it and a `rogue.crt` / `rogue.key` signed by another CA are expected next to it for the client certificate checks).
+
 ## CI/CD
 
 - **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck, Vitest, build, `npm audit`,
@@ -229,6 +269,8 @@ src-tauri/src/
   pgdump.rs   Postgres schema dumps: types, functions, views, triggers, dependency order
   tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
   docker.rs   container detection (bollard)
+  redis_db.rs Redis sessions: connection (TLS, tunnel), SCAN, reads by page, guarded edits, the console
+  redis_cmd.rs  Redis console lines (redis-cli quoting), refused / confirmed commands, replies for the UI
 src/
   App.tsx                 global state, consoles, shortcuts
   components/Sidebar      connection folders + schema tree
@@ -252,8 +294,12 @@ src/
   rowEdits.ts, resultEdit.ts   pending grid edits -> changes; when a console result is editable (ResultEditing)
   queryBuilder.ts         query builder model -> SQL (joins, WHERE / GROUP BY / HAVING)
   i18n.ts, i18n/fr/*.ts   UI language: English text is the key, French dictionaries per area
-  dev/tauriMock.ts        mocked backend for `npm run dev` (demo shop schema, used for the screenshots)
-  monaco.ts / monaco-core.ts   minimal Monaco (SQL only) + autocompletion
+  components/RedisBrowser, RedisKeyView, RedisConsole   Redis key browser, key view and edits, console
+  redis.ts                Redis API, byte-safe values (text or base64), formatting, key tree by ":"
+  redisCommands.ts, redisConsole.ts   Redis command table (completion), line splitting; console log
+  dev/tauriMock.ts        mocked backend for `npm run dev` (demo shop schema, used for the screenshots;
+                          dev/redisMock.ts: a demo Redis)
+  monaco.ts / monaco-core.ts   minimal Monaco (SQL, Redis) + autocompletion
 ```
 
 ## Roadmap
@@ -272,7 +318,8 @@ src/
 - [x] SSH agent / ProxyJump
 - [x] TLS client certificates
 - [x] Pagination of large results (server-side cursor) instead of the 10k cap
-- [ ] Redis, MongoDB, ClickHouse
+- [x] Redis (key browser, editing, console)
+- [ ] MongoDB, ClickHouse
 
 ## Security
 
@@ -292,5 +339,9 @@ Database marks are shown only to identify the database a connection uses, follow
 - **MariaDB**: the symbol of its [official logo](https://mariadb.com/about-us/logos/), in its own white (black on the light theme). MariaDB
   is a trademark of MariaDB plc.
 - **SQLite**: the feather from [Simple Icons](https://simpleicons.org) (CC0).
+- **Redis**: a neutral icon. Redis Ltd.'s [trademark policy](https://redis.io/legal/trademark-policy/) lets third
+  parties use the name to truthfully identify Redis, but not its logo or visual identity, so RustGrip uses neither.
+  RustGrip is not endorsed by or affiliated with Redis Ltd.; it is tested with Redis® 7.4.
+  Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd.
 - **MySQL** and **Docker**: neutral icons. Oracle reserves the MySQL logo to companies with a written agreement,
   and Docker's whale needs Docker's authorization; MySQL is a trademark of Oracle, Docker of Docker, Inc.

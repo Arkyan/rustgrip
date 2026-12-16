@@ -27,8 +27,15 @@ Only the latest release receives security fixes.
   `CREATE USER / ALTER USER ... IDENTIFIED BY`, `SET PASSWORD`, `GRANT ... IDENTIFIED BY`,
   Postgres `CREATE / ALTER ROLE | USER ... PASSWORD`, user mappings and `CREATE SERVER` options,
   replication credentials and `password=` in a subscription's connection string are stored as
-  `'***'`. The console keeps the text you typed; running such a query again from the history
-  needs the password retyped.
+  `'***'`. Redis console commands are masked too: the password of `AUTH`, `HELLO ... AUTH`,
+  `MIGRATE ... AUTH` / `AUTH2`, the values of `CONFIG SET requirepass` / `masterauth`, and the
+  `>password` / `#hash` rules of `ACL SETUSER` become `***`. The console keeps the text you typed;
+  running such a query again from the history needs the password retyped.
+- Redis: TLS has no "if available" mode (a Redis port speaks plain text or TLS, nothing is
+  negotiated), so a connection is either unencrypted or uses one of the required modes. The
+  key browser edits keys inside `WATCH` / `MULTI` after checking their type, so it never writes
+  over a key another client changed meanwhile; the console refuses commands that would never
+  return and asks before those that delete data in bulk or change the server.
 - Cell edits and inserts are sent as bound parameters, never concatenated into SQL.
 - The WHERE filter and the SQL console execute what you type, by design: only connect with
   an account whose privileges match what you intend to do. Values the app writes into SQL
