@@ -84,6 +84,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
 [profile.release]
-lto = true
+# Thin LTO: most of fat LTO's gain in size and speed, for a fraction of its link time
+# (release builds start from a clean state, without cache).
+lto = "thin"
 codegen-units = 1
 strip = true
