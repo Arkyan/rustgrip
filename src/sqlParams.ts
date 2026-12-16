@@ -64,6 +64,18 @@ export function findParams(sql: string, dialect: Dialect, firstPositional = 1): 
   return out;
 }
 
+/** `PREPARE p(int) AS ... $1` and routine bodies (`CREATE FUNCTION ... BEGIN ATOMIC ... $1`): their
+ *  placeholders are their own parameters, not the console's. */
+function definesParams(text: string, dialect: Dialect): boolean {
+  const words = tokenize(text, dialect, 0, Math.min(text.length, 400))
+    .filter((t) => t.type === "word")
+    .slice(0, 6)
+    .map((t) => t.text.toUpperCase());
+  if (words[0] === "PREPARE") return true;
+  if (words[0] !== "CREATE") return false;
+  return words.slice(1).some((w) => ["FUNCTION", "PROCEDURE", "TRIGGER", "RULE"].includes(w));
+}
+
 export interface StatementParams {
   start: number;
   end: number;
@@ -77,7 +89,8 @@ export function scriptParams(sql: string, dialect: Dialect): { statements: State
   const keys: string[] = [];
   let positional = 1;
   for (const s of splitStatements(sql)) {
-    const refs = findParams(sql.slice(s.start, s.end), dialect, positional).map((r) => ({ ...r, start: r.start + s.start, end: r.end + s.start }));
+    const text = sql.slice(s.start, s.end);
+    const refs = definesParams(text, dialect) ? [] : findParams(text, dialect, positional).map((r) => ({ ...r, start: r.start + s.start, end: r.end + s.start }));
     positional += refs.filter((r) => r.kind === "positional").length;
     for (const r of refs) if (!keys.includes(r.key)) keys.push(r.key);
     statements.push({ start: s.start, end: s.end, refs });

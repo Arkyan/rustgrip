@@ -84,6 +84,12 @@ describe("scriptParams and bindScript", () => {
     ]);
   });
 
+  it("leaves the parameters of PREPARE and routine bodies alone", () => {
+    expect(scriptParams("PREPARE p(int) AS SELECT $1; EXECUTE p(1)", "postgres").keys).toEqual([]);
+    expect(scriptParams("CREATE FUNCTION f(int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT $1; END", "postgres").keys).toEqual([]);
+    expect(scriptParams("CREATE OR REPLACE PROCEDURE p(a int) LANGUAGE sql AS $$ SELECT $1 $$; SELECT :x", "postgres").keys).toEqual([":x"]);
+  });
+
   it("binds a missing value as NULL", () => {
     const sql = "SELECT ?";
     const { statements } = scriptParams(sql, "sqlite");
