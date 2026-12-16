@@ -218,7 +218,7 @@ export function RedisBrowser({ connId, db, state, onEnsureConnected, onDb, onOpe
                 );
               })}
             </div>
-            {!loading && !keys.length && !error && connected && <div className="results-empty muted">{applied || kind ? t("No key matches") : t("This database is empty")}</div>}
+            {!loading && !keys.length && !error && connected && <div className="results-empty muted">{cursor ? t("Nothing matches in what was read so far: Load more reads further") : applied || kind ? t("No key matches") : t("This database is empty")}</div>}
           </div>
           {cursor && (
             <div className="paging-bar">

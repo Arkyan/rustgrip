@@ -115,13 +115,13 @@ export function RedisConsole(p: Props) {
         <button className="btn btn-ghost" onClick={p.onHistory} title={t("Query history ({shortcut})", { shortcut: "Ctrl+Shift+H" })}>
           <History size={14} /> {t("History")}
         </button>
-        <button className="btn btn-ghost" onClick={p.onSaveFavorite} title={t("Save the query (or the selection) to favorites ({shortcut})", { shortcut: "Ctrl+Shift+S" })}>
+        <button className="btn btn-ghost" onClick={p.onSaveFavorite} title={t("Save the query (or the selection) to favorites ({shortcut})", { shortcut: "Ctrl+Shift+S" })} aria-label={t("Save to favorites")}>
           <StarPlus size={14} />
         </button>
-        <button className="btn btn-ghost" onClick={p.onFavorites} title={t("Favorite queries")}>
+        <button className="btn btn-ghost" onClick={p.onFavorites} title={t("Favorite queries")} aria-label={t("Favorite queries")}>
           <Star size={14} />
         </button>
-        <button className="btn btn-ghost" disabled={!entries.length} onClick={p.onClear} title={t("Clear the output")}>
+        <button className="btn btn-ghost" disabled={!entries.length} onClick={p.onClear} title={t("Clear the output")} aria-label={t("Clear the output")}>
           <Eraser size={14} />
         </button>
         <div className="grow" />

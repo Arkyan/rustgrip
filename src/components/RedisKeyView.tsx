@@ -45,6 +45,8 @@ const binaryReadOnly = () => t("Binary values are read-only here (editing them a
 /** One key: its type, TTL, size and encoding, its content page by page, and the edits its type allows. */
 export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
   const [meta, setMeta] = useState<KeyMeta | null>(null);
+  /** When `meta` was read: its TTL counts down from there. */
+  const [metaAt, setMetaAt] = useState(0);
   const [rows, setRows] = useState<Rows | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
         const m = await redisApi.keyMeta(connId, db, name);
         if (!latest()) return;
         setMeta(m);
+        setMetaAt(Date.now());
         if (!m.exists) return setRows(null);
         const page = await readPage(connId, db, name, m.kind, more, filter);
         if (latest()) setRows((prev) => merge(more ? prev : null, page));
@@ -153,7 +156,7 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
           <div className="rk-meta">
             <span className={`rk-type rk-${meta.kind}`}>{meta.kind}</span>
             <span title={t("Time to live")}>
-              <Clock size={12} /> {formatTtl(meta.ttlMs, t("no expiry"))}
+              <Clock size={12} /> <LiveTtl key={metaAt} ms={meta.ttlMs} onExpired={() => load()} />
             </span>
             {meta.length !== null && <span>{lengthText(meta.kind, meta.length)}</span>}
             {meta.memory !== null && <span title={t("Memory used (MEMORY USAGE)")}>{formatBytes(meta.memory)}</span>}
@@ -188,6 +191,15 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
                 value={filterInput}
                 onChange={(e) => setFilterInput(e.target.value)}
               />
+            </div>
+          )}
+          {filter.trim() && !loading && ((rows.type === "hash" && !rows.entries.length) || (rows.type === "set" && !rows.members.length)) && (
+            <div className="rk-none muted small">
+              {rows.cursor !== "0"
+                ? t("Nothing matches in what was read so far: Load more reads further")
+                : rows.type === "hash"
+                  ? t("No field matches")
+                  : t("No member matches")}
             </div>
           )}
           {rows.type === "hash" && <HashView rows={rows} busy={busy} edit={edit} tryEdit={tryEdit} open={setEditing} />}
@@ -227,6 +239,25 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
       )}
     </div>
   );
+}
+
+/** The TTL read with the key, counting down: a key's expiry moves on even when nothing is read again. */
+function LiveTtl({ ms, onExpired }: { ms: number; onExpired: () => void }) {
+  const [since] = useState(() => Date.now());
+  const [now, setNow] = useState(since);
+  const expired = useRef(onExpired);
+  expired.current = onExpired;
+  const left = ms < 0 ? ms : Math.max(0, ms - (now - since));
+  useEffect(() => {
+    if (ms < 0) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ms]);
+  useEffect(() => {
+    // Read the key again once it should be gone: the view then says it no longer exists.
+    if (ms >= 0 && left === 0) expired.current();
+  }, [ms, left]);
+  return <>{formatTtl(left, t("no expiry"))}</>;
 }
 
 async function readPage(connId: string, db: number, key: RBytes, kind: string, more: Rows | undefined, filter: string): Promise<ReadPage | null> {
