@@ -63,6 +63,11 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   names inserted as `u.id`), then the dialect's functions (with their signature), then the keywords valid there;
   `alias.` / `schema.table.` → columns, names quoted when needed; after `JOIN x ON` the join condition from the foreign keys;
   `SELECT *` expands to the column list (completion or `Ctrl+.`); nothing inside strings and comments
+- **SQL formatting** (*Format* button, `Shift+Alt+F`, Format Selection, or the command palette) per dialect, with
+  [sql-formatter](https://github.com/sql-formatter-org/sql-formatter): the script or the selection, in one undo step,
+  the cursor staying on its token. Keyword case as typed (default), UPPER or lower (right-click the button). Every
+  result is checked token by token against the original: if anything but the layout would change (or the SQL can't be
+  parsed, or it's a MySQL `DELIMITER` script) the text is left as it is, with a message
 - **Virtualized grid**: 10k rows smooth, sorting, filtering, resizable columns, keyboard navigation, TSV/CSV copy
 - **Large results**: a console result shows its first 10 000 rows, then *Load more* (next 10 000) or *Load all*
   (page by page, asks before going past 200 000 rows; Stop keeps the rest available). The query's row stream stays

@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
-import { monaco, setEditorContext } from "../monaco";
+import { monaco, setEditorContext, setEditorKind } from "../monaco";
 import { statementAt } from "../sql";
 import type { DbKind } from "../api";
 import type { ConsoleTab } from "../App";
@@ -12,6 +12,8 @@ export interface SqlEditorHandle {
   insert: (sql: string) => void;
   /** The selected text, or the whole console when nothing is selected. */
   selectionOrAll: () => string;
+  /** Formats the selection, or the whole console when nothing is selected (one undoable edit). */
+  format: () => void;
 }
 
 interface Props {
@@ -29,7 +31,9 @@ const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
 
 export function disposeModel(tabId: string) {
-  models.get(tabId)?.dispose();
+  const model = models.get(tabId);
+  if (model) setEditorKind(model, null);
+  model?.dispose();
   models.delete(tabId);
   viewStates.delete(tabId);
 }
@@ -89,8 +93,17 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     return sel && !sel.isEmpty() ? model.getValueInRange(sel) : model.getValue();
   };
 
-  const actions = useRef({ runCurrent, runAll, insert, selectionOrAll });
-  actions.current = { runCurrent, runAll, insert, selectionOrAll };
+  const format = () => {
+    const ed = editor.current;
+    if (!ed?.getModel()) return;
+    ed.focus();
+    const sel = ed.getSelection();
+    // Monaco's own actions (Shift+Alt+F / Format Selection), backed by the providers in monaco.ts.
+    void ed.getAction(sel && !sel.isEmpty() ? "editor.action.formatSelection" : "editor.action.formatDocument")?.run();
+  };
+
+  const actions = useRef({ runCurrent, runAll, insert, selectionOrAll, format });
+  actions.current = { runCurrent, runAll, insert, selectionOrAll, format };
   useImperativeHandle(
     ref,
     () => ({
@@ -98,6 +111,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
       runAll: () => actions.current.runAll(),
       insert: (sql: string) => actions.current.insert(sql),
       selectionOrAll: () => actions.current.selectionOrAll(),
+      format: () => actions.current.format(),
     }),
     [],
   );
@@ -169,6 +183,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     if (!model) return;
     monaco.editor.setModelLanguage(model, language(kind));
     setEditorContext(model, tab.connId, tab.namespace);
+    setEditorKind(model, kind);
   }, [tab.id, tab.connId, tab.namespace, kind]);
 
   return <div className="editor-host" ref={host} />;
