@@ -13,9 +13,9 @@ use serde::Serialize;
 use sqlx::mysql::MySqlRow;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{AssertSqlSafe, Column, Database, Encode, Executor, IntoArguments, Row, Type};
+use sqlx::{AssertSqlSafe, Column, Executor, IntoArguments, Row};
 
-use super::params::BoundStatement;
+use super::params::{BindValues, BoundStatement};
 use super::{Backend, Session, mysql_cell, pg_cell, sqlite_cell, text};
 use crate::error::{Error, Result};
 
@@ -368,19 +368,15 @@ async fn pg_rolled_back(c: &mut PgConnection, query: &str, binds: &[Option<Strin
 /// The rows of `query`: as it is, or as a prepared statement with `binds` bound.
 async fn fetch<'c, DB, E>(c: E, query: &str, binds: &[Option<String>]) -> std::result::Result<Vec<DB::Row>, sqlx::Error>
 where
-    DB: Database,
+    DB: BindValues,
     E: Executor<'c, Database = DB>,
     DB::Arguments: IntoArguments<DB>,
-    for<'t> Option<String>: Encode<'t, DB> + Type<DB>,
 {
     if binds.is_empty() {
         return c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.to_owned()))).await;
     }
-    let mut q = sqlx::query::<DB>(AssertSqlSafe(query.to_owned()));
-    for v in binds {
-        q = q.bind(v.clone());
-    }
-    c.fetch_all(q).await
+    let args = DB::arguments(binds).map_err(|e| sqlx::Error::Encode(e.into()))?;
+    c.fetch_all(sqlx::query_with::<DB, _>(AssertSqlSafe(query.to_owned()), args)).await
 }
 
 /// One line per row; with several columns, a header line and tab-separated values.

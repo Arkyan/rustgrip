@@ -15,10 +15,10 @@ use futures_util::TryStreamExt;
 use futures_util::stream::BoxStream;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Column, Database, Either, Encode, Executor, IntoArguments, Row, Type, TypeInfo};
+use sqlx::{AssertSqlSafe, Column, Database, Either, Executor, IntoArguments, Row, TypeInfo};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use super::params::{BoundStatement, Prepare};
+use super::params::{BindValues, BoundStatement, Prepare};
 use super::{ColumnMeta, MAX_ROWS, ScriptResult, StatementResult};
 use crate::error::{Error, Result};
 
@@ -324,10 +324,9 @@ pub async fn run_bound<C, DB>(
 ) -> ScriptResult
 where
     C: Prepare + Send + 'static,
-    DB: Database,
+    DB: BindValues,
     for<'c> &'c mut C: Executor<'c, Database = DB>,
     DB::Arguments: IntoArguments<DB>,
-    for<'t> Option<String>: Encode<'t, DB> + Type<DB>,
 {
     let mut guard = conn.clone().lock_owned().await;
     drop(waiting);
@@ -344,7 +343,7 @@ where
                     Ok(()) => Ok((stmt.parts.concat(), vec![])),
                     Err(e) => Err(e),
                 };
-                let (sql, values) = match prepared {
+                let (sql, args) = match prepared.and_then(|(sql, values)| Ok((sql, DB::arguments(&values)?))) {
                     Ok(p) => p,
                     Err(e) => {
                         let _ = tx.send(Err(e)).await;
@@ -352,11 +351,7 @@ where
                     }
                 };
                 let stream: Rows<'_, DB> = if stmt.has_params() {
-                    let mut q = sqlx::query::<DB>(AssertSqlSafe(sql));
-                    for v in values {
-                        q = q.bind(v);
-                    }
-                    (&mut *guard).fetch_many(q)
+                    (&mut *guard).fetch_many(sqlx::query_with::<DB, _>(AssertSqlSafe(sql), args))
                 } else {
                     sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard)
                 };

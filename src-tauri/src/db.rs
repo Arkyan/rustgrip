@@ -433,7 +433,12 @@ impl Session {
 
     /// Runs a script; with `bound`, its statements one by one with their query parameters
     /// bound (see params.rs; `sql` is then ignored).
-    pub async fn execute_with(&self, sql: String, bound: Option<Vec<params::BoundStatement>>, namespace: Option<String>) -> ScriptResult {
+    pub async fn execute_with(
+        &self,
+        sql: String,
+        bound: Option<Vec<params::BoundStatement>>,
+        namespace: Option<String>,
+    ) -> ScriptResult {
         // A result left open holds the console connection: finish it first.
         let waiting = self.cursors.wait();
         if let Err(e) = self.cursors.release_for_query().await {
@@ -444,7 +449,8 @@ impl Session {
         }
         let mut result = match (&self.backend, bound) {
             (Backend::Sqlite { console, .. }, Some(b)) => {
-                paging::run_bound(&self.cursors, waiting, console, b, sqlite_cell, SqliteQueryResult::rows_affected).await
+                paging::run_bound(&self.cursors, waiting, console, b, sqlite_cell, SqliteQueryResult::rows_affected)
+                    .await
             }
             (Backend::MySql { console, .. }, Some(b)) => {
                 paging::run_bound(&self.cursors, waiting, console, b, mysql_cell, MySqlQueryResult::rows_affected).await
