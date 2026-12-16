@@ -96,6 +96,7 @@ export default {
   "Open SQL file…": "Ouvrir un fichier SQL…",
   Disconnect: "Se déconnecter",
   Connect: "Se connecter",
+  "{name} is disconnected": "{name} est déconnectée",
   "Refresh schema": "Actualiser le schéma",
   "Duplicate (other user / database)…": "Dupliquer (autre utilisateur / base)…",
   "via SSH": "via SSH",

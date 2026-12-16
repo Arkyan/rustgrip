@@ -50,6 +50,8 @@ export interface ConnState {
   status: "idle" | "connecting" | "connected" | "error";
   info?: ConnectInfo;
   error?: string;
+  /** The user disconnected: the tabs on the connection don't connect it again by themselves. */
+  byUser?: boolean;
 }
 
 export interface RunState {
@@ -129,10 +131,10 @@ export default function App() {
     }
   }, []);
 
-  const disconnect = useCallback(async (id: string) => {
+  const disconnect = useCallback(async (id: string, byUser = false) => {
     await api.disconnect(id).catch(() => {});
     schema.clear(id);
-    setConn((s) => ({ ...s, [id]: { status: "idle" } }));
+    setConn((s) => ({ ...s, [id]: { status: "idle", ...(byUser ? { byUser } : {}) } }));
   }, []);
 
   const openConsole = useCallback(
@@ -632,7 +634,7 @@ export default function App() {
         folders={folders}
         conn={conn}
         onConnect={connect}
-        onDisconnect={disconnect}
+        onDisconnect={(id) => disconnect(id, true)}
         onNew={(preset) => setDialog({ editing: null, preset })}
         onFoldersChanged={setFolders}
         onConnectionChanged={(c) => setConnections((list) => list.map((x) => (x.id === c.id ? c : x)))}

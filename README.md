@@ -195,11 +195,14 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   materialized views in dependency order, triggers (after the data, so restoring doesn't fire them), comments,
   owners and grants (table, column, sequence, function, type and schema privileges, revoked defaults such as
   PUBLIC's EXECUTE included), then row-level security (`ENABLE` / `FORCE ROW LEVEL SECURITY` and the policies, after
-  the data). Each statement naming a role only runs where that role exists (an owner also needs the restoring user
+  the data), the schema's default privileges (`ALTER DEFAULT PRIVILEGES ... IN SCHEMA`) and, on Postgres 15+, the
+  publications whose tables are all in the schema (created, or set to the dumped tables, row filters, column lists
+  and options when one of that name exists; a user without the right to gets a warning). Each statement naming a role only runs where that role exists (an owner also needs the restoring user
   to be a member of it), so the dump restores on a server without those roles and skips what it can't give; a
   policy keeps the roles that exist and is skipped when none do. The dump first drops what it recreates, so it can
-  be restored again over itself. Not included: default privileges (`ALTER DEFAULT PRIVILEGES`), who granted a
-  privilege (the owner does, on restore), rules, aggregates, operators, foreign tables. CSV import with preview, delimiter / header
+  be restored again over itself. Not included: database-wide default privileges, publications `FOR ALL TABLES` or
+  naming other schemas, who granted a privilege (the owner does, on restore), rules, aggregates, operators, foreign
+  tables. CSV import with preview, delimiter / header
   detection and column mapping, in one transaction; open a `.sql` file in a new console.
 - **Visual query builder** (schema menu, the icon on a schema in the tree, or the command palette): pick tables
   (click or drag them onto the canvas), they're joined through their foreign keys; drag a column onto another to join
