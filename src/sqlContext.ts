@@ -163,6 +163,8 @@ export interface SqlContext {
   stars: Star[];
   /** Aliases of the select list, in that query's ORDER BY / GROUP BY. */
   aliases: string[];
+  /** Right after `OVER (`: a window definition starts (PARTITION BY / ORDER BY first). */
+  windowStart: boolean;
   statement: { start: number; end: number };
 }
 
@@ -208,6 +210,8 @@ interface Frame {
   cteCols?: string[];
   names: string[];
   target?: TableRef;
+  /** In `INSERT ... ON CONFLICT ... DO UPDATE SET` (Postgres, SQLite): `excluded` is in scope. */
+  conflictUpdate?: boolean;
 }
 
 function frame(kind: Frame["kind"], clause: Clause, start: number, role: Frame["role"] = "plain"): Frame {
@@ -247,7 +251,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
   const ctx: SqlContext = {
     dialect, inString: false, inComment: false, expect: "none", clause: "start", prefix: "", quote: "", replaceStart: offset,
     replaceEnd: offset, qualifier: [], scope: [], outer: [], ctes: [], joinTarget: null, needsOn: false, afterOperand: false,
-    star: null, stars: [], aliases: [], statement: region,
+    star: null, stars: [], aliases: [], windowStart: false, statement: region,
   };
 
   for (const t of all) {
@@ -540,9 +544,11 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
         break;
       case "JOIN": case "STRAIGHT_JOIN": {
         // NATURAL [LEFT | RIGHT | FULL] [OUTER] JOIN takes no ON / USING: the table goes on like in FROM.
+        // Nor does CROSS JOIN on Postgres (MySQL and SQLite accept an ON after it).
         let j = i - 1;
         while (["LEFT", "RIGHT", "FULL", "INNER", "OUTER"].includes(upper(list[j]))) j--;
-        f.clause = upper(list[j]) === "NATURAL" ? "from" : "join";
+        const kind = upper(list[j]);
+        f.clause = kind === "NATURAL" || (kind === "CROSS" && dialect === "postgres") ? "from" : "join";
         f.tableState = "expect";
         f.joinTarget = null;
         break;
@@ -603,6 +609,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
         const p = upper(prev);
         if (p === "KEY" || p === "DO") {
           f.clause = "set";
+          if (p === "DO") f.conflictUpdate = true;
           leaveTables();
         } else if (p === "FOR") {
           f.clause = "other";
@@ -674,6 +681,14 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
     ctx.stars = scopeFrame.stars;
     // The query's own ORDER BY / GROUP BY (not a window's).
     if (k === snapshot.length - 1 && (ctx.clause === "orderBy" || ctx.clause === "groupBy")) ctx.aliases = selectAliases(scopeFrame);
+    // ON CONFLICT ... DO UPDATE SET: the column to set is the target's; its value may use the
+    // target row and the row that was proposed (`excluded`).
+    const target = scopeFrame.target;
+    if (scopeFrame.conflictUpdate && target) {
+      const before = list[cursorIndex - 1];
+      const naming = upper(before) === "SET" || (isPunct(before, ",") && k === snapshot.length - 1);
+      ctx.scope = naming ? [target] : [target, { ...target, alias: "excluded", label: "excluded" }];
+    }
   }
   for (let j = k - 1; j >= 0; j--) if (snapshot[j].kind === "query") ctx.outer.push(...snapshot[j].refs.filter((r) => r.name));
   ctx.ctes = ctes;
@@ -686,6 +701,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
     }
   }
   const prev = list[cursorIndex - 1];
+  ctx.windowStart = !ctx.qualifier.length && isPunct(prev, "(") && upper(list[cursorIndex - 2]) === "OVER";
   if (!ctx.prefix && !ctx.qualifier.length && prev && prev.type === "op" && prev.text === "*")
     ctx.star = ctx.stars.find((s) => s.end === prev.end) ?? null;
   return ctx;

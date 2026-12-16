@@ -504,6 +504,41 @@ describe("completion in context", () => {
     expect(scope("SELECT * FROM users NATURAL JOIN orders WHERE |")).toEqual(["users", "orders"]);
   });
 
+  it("CROSS JOIN takes no ON on Postgres only", () => {
+    const text = "SELECT * FROM users CROSS JOIN orders |";
+    expect(at(text).needsOn).toBe(false);
+    expect(labels(text)[0]).toBe("WHERE");
+    for (const d of ["mysql", "sqlite"] as const) expect(at(text, d).needsOn, d).toBe(true);
+    expect(scope("SELECT * FROM users CROSS JOIN orders WHERE |")).toEqual(["users", "orders"]);
+  });
+
+  it("ON CONFLICT ... DO UPDATE SET: the target row and excluded", () => {
+    for (const d of ["postgres", "sqlite"] as const) {
+      for (const text of [
+        "INSERT INTO users (id, email) VALUES (1, 'a') ON CONFLICT (id) DO UPDATE SET email = |",
+        "INSERT INTO users SELECT * FROM orders ON CONFLICT (id) DO UPDATE SET email = |",
+      ]) {
+        expect(scope(text, d), `${d}: ${text}`).toEqual(["users", "users excluded"]);
+        expect(labels(text, d)).toEqual(expect.arrayContaining(["users.email", "excluded.email"]));
+      }
+      expect(labels("INSERT INTO users (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET email = excluded.|", d), d).toEqual(["id", "email", "name"]);
+    }
+    // The column being set: the target's only.
+    expect(scope("INSERT INTO users SELECT * FROM orders ON CONFLICT (id) DO UPDATE SET |")).toEqual(["users"]);
+    expect(scope("INSERT INTO users (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET email = 'a', |")).toEqual(["users"]);
+    // MySQL's ON DUPLICATE KEY UPDATE has no excluded row.
+    expect(scope("INSERT INTO users (id, email) VALUES (1, 'a') ON DUPLICATE KEY UPDATE email = |", "mysql")).not.toContain("users excluded");
+  });
+
+  it("OVER (|): PARTITION BY and ORDER BY first", () => {
+    for (const d of DIALECTS) {
+      expect(labels("SELECT row_number() OVER (|) FROM users", d).slice(0, 2), d).toEqual(["PARTITION BY", "ORDER BY"]);
+      expect(labels("SELECT row_number() OVER (PA|) FROM users", d)[0], d).toBe("PARTITION BY");
+    }
+    expect(labels("SELECT row_number() OVER (PARTITION BY |) FROM users")).not.toContain("PARTITION BY");
+    expect(labels("SELECT count(|) FROM users")).not.toContain("PARTITION BY");
+  });
+
   it("LEFT JOIN LATERAL (Postgres): outer tables inside, the subquery's columns outside", () => {
     expect(labels("SELECT * FROM users u LEFT JOIN LATERAL (SELECT total FROM orders o WHERE o.user_id = u.|) x ON true")).toEqual(["id", "email", "name"]);
     expect(labels("SELECT x.| FROM users u LEFT JOIN LATERAL (SELECT total FROM orders o) x ON true")).toEqual(["total"]);

@@ -239,6 +239,11 @@ export function buildCompletions(ctx: SqlContext, lookup: SchemaLookup): { items
     return { items, missing };
   }
 
+  // OVER (|): the window's clauses first, then the expression items (a named window, columns...).
+  if (ctx.windowStart) {
+    for (const k of ["PARTITION BY", "ORDER BY"]) items.push({ label: k, kind: "keyword", insertText: k, sortText: "0" });
+  }
+
   // Expressions: columns in scope, then functions, then keywords.
   for (const a of ctx.aliases) {
     items.push({ label: a, kind: "alias", detail: t("Select-list alias"), insertText: name(a), filterText: filter(a), sortText: "0" });
