@@ -80,7 +80,39 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   - Not supported yet: Redis Cluster and Sentinel, Pub/Sub and `MONITOR`, a Lua script editor, import / export /
     dumps of keys, consumer group management, module types (RedisJSON, RediSearch...: listed with their type name,
     readable in the console).
-- **Docker detection**: lists running MySQL/MariaDB/Postgres/Redis containers and pre-fills port, user, password and database from their env vars
+- **MongoDB**: host / port or a `mongodb://` / `mongodb+srv://` connection string (replica sets, options; a pasted
+  password is moved to the keychain and taken out of the saved string), optional user, auth database (`authSource`),
+  default database, the same TLS modes, CA and client certificates as the other databases, SSH tunnel and jump host,
+  Docker detection (`MONGO_INITDB_ROOT_USERNAME` / `_PASSWORD`). *Test* shows the server version. Tested with
+  MongoDB 8.3.
+  - **Tree**: databases, then collections and views with their estimated document counts, then each collection's
+    indexes.
+  - **Collection tab**: filter, sort and projection in mongosh syntax (`{ status: 'paid', total: { $gt: 100 } }`,
+    unquoted keys, `ObjectId('…')`, `ISODate('…')`), 50 documents at a time with *Load more*, shown as a grid of the
+    top-level fields, as expandable trees or as Extended JSON; *Count* runs `countDocuments`. Insert, edit (in a JSON
+    editor) and delete (after a confirmation) by `_id`. A save replaces the document only if it is still the one that
+    was read (same fields, order and values): a change made meanwhile makes it fail with *changed meanwhile* and a
+    *Reload* button instead of writing over it. Indexes are listed, created and dropped from the tab.
+  - **BSON types survive the round trip**: documents travel as Extended JSON v2 (relaxed, except that 64-bit integers
+    keep `$numberLong` and doubles always show a decimal point), read in order, so ObjectIds, dates (any year),
+    Decimal128, Int32 / Int64 / Double, binary and UUIDs, regular expressions, timestamps, MinKey / MaxKey, code,
+    symbols, DBPointers and `undefined` are saved back exactly as they were.
+  - **Console**: mongosh-like statements, read by a parser (not evaluated as JavaScript): `db.coll.find(…)` with
+    `.sort()`, `.limit()`, `.skip()`, `.projection()`..., `findOne`, `aggregate`, `countDocuments`, `distinct`,
+    `insertOne` / `Many`, `updateOne` / `Many`, `replaceOne`, `deleteOne` / `Many`, the `findOneAnd…` methods,
+    `createIndex`, `dropIndex`, `getIndexes`, `db.runCommand(…)` / `adminCommand`, `show dbs`, `show collections`,
+    `use <db>`. Arguments accept relaxed JSON (unquoted keys, single quotes, trailing commas, comments, regex literals)
+    and the shell's constructors (`ObjectId`, `ISODate`, `NumberLong`, `NumberDecimal`, `UUID`, `Timestamp`...).
+    Results show with their timing, documents as trees 50 at a time; syntax errors point at their line and column.
+    `drop`, `dropDatabase`, `deleteMany({})`, `updateMany({}, …)` and dangerous server commands (`shutdown`,
+    `dropUser`, `replSetReconfig`...) ask first; `watch()` is refused. *Stop* kills the running operation on the
+    server (`killOp`). Statements go to the query history with passwords masked (`pwd`, `db.auth`, connection strings).
+  - Through an SSH tunnel, RustGrip talks to one server with `directConnection` (the host given, or the first host of
+    the connection string); `mongodb+srv://` strings can't be tunneled.
+  - SQL-only features aren't offered on MongoDB connections.
+  - Out of scope: a real JavaScript shell (variables, loops, functions), a visual aggregation builder, dumps / import /
+    export, sharding and cluster administration, GridFS browsing, change streams.
+- **Docker detection**: lists running MySQL/MariaDB/Postgres/Redis/MongoDB containers and pre-fills port, user, password and database from their env vars
 - **Connection folders** (one per project): drag connections between folders, rename / delete a folder (its
   connections stay). *Duplicate* a connection to reach the same server with another user or database.
 - **English / French** interface (follows the system language, switch with the language button or the command palette)
@@ -234,6 +266,15 @@ certificates) needs a TLS-only server with a password: `RUSTGRIP_TEST_REDIS_TLS=
 it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, are used from the same folder for the client
 certificate checks).
 
+MongoDB tests (`src-tauri/src/mongo_live_tests.rs`: databases, collections, pages, every BSON type round trip, the
+*changed meanwhile* guard, the console's statements, confirmations and refusals, Stop, connection strings and
+credentials) run when `RUSTGRIP_TEST_MONGO` names a server, e.g. `RUSTGRIP_TEST_MONGO=127.0.0.1:27017`, with
+`RUSTGRIP_TEST_MONGO_USER` / `RUSTGRIP_TEST_MONGO_PASSWORD` when it requires authentication (root user, auth database
+`admin`). They only touch the database `rustgrip_test`, and drop the collections they create. The TLS test (modes, CA, client certificates)
+needs a server started with `--tlsMode requireTLS` and `--tlsAllowConnectionsWithoutCertificates`:
+`RUSTGRIP_TEST_MONGO_TLS=127.0.0.1:27018` and `RUSTGRIP_TEST_MONGO_CA` (the CA file; a `client.crt` / `client.key`
+signed by it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, are used from the same folder).
+
 ## CI/CD
 
 - **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck, Vitest, build, `npm audit`,
@@ -273,6 +314,10 @@ src-tauri/src/
   docker.rs   container detection (bollard)
   redis_db.rs Redis sessions: connection (TLS, tunnel), SCAN, reads by page, guarded edits, the console
   redis_cmd.rs  Redis console lines (redis-cli quoting), refused / confirmed commands, replies for the UI
+  tls.rs      rustls / ring client setup shared by Redis and MongoDB (modes, CA, client certificates)
+  mongo_db.rs MongoDB sessions (official driver): connection, browsing, find pages, guarded edits, console, Stop
+  mongo_shell.rs  mongosh-like statements and relaxed JSON parser, Extended JSON writer, confirmations
+  mongo_bridge.rs in-process SOCKS5 proxy that does the TLS (tls.rs) and the SSH routing for the driver
 src/
   App.tsx                 global state, consoles, shortcuts
   components/Sidebar      connection folders + schema tree
@@ -299,9 +344,11 @@ src/
   components/RedisBrowser, RedisKeyView, RedisConsole   Redis key browser, key view and edits, console
   redis.ts                Redis API, byte-safe values (text or base64), formatting, key tree by ":"
   redisCommands.ts, redisConsole.ts   Redis command table (completion), line splitting; console log
+  components/MongoCollection, MongoConsole, MongoValue   MongoDB collection tab, console, values / trees / editor
+  mongo.ts                MongoDB API, ordered Extended JSON reading, mongosh-style display, statement splitting
   dev/tauriMock.ts        mocked backend for `npm run dev` (demo shop schema, used for the screenshots;
-                          dev/redisMock.ts: a demo Redis)
-  monaco.ts / monaco-core.ts   minimal Monaco (SQL, Redis) + autocompletion
+                          dev/redisMock.ts: a demo Redis; dev/mongoMock.ts: a demo MongoDB)
+  monaco.ts / monaco-core.ts   minimal Monaco (SQL, Redis, MongoDB) + autocompletion
 ```
 
 ## Roadmap
@@ -321,7 +368,8 @@ src/
 - [x] TLS client certificates
 - [x] Pagination of large results (server-side cursor) instead of the 10k cap
 - [x] Redis (key browser, editing, console)
-- [ ] MongoDB, ClickHouse
+- [x] MongoDB (collections, guarded document edits, console)
+- [ ] ClickHouse
 
 ## Security
 
@@ -346,5 +394,12 @@ Database marks are shown only to identify the database a connection uses, follow
   and asks not to imitate its visual identity, so RustGrip shows the name only.
   RustGrip is not endorsed by or affiliated with Redis Ltd.; it is tested with Redis® 7.4.
   Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd.
+- **MongoDB**: a neutral icon (braces, not the leaf). MongoDB, Inc.'s
+  [trademark standards](https://www.mongodb.com/legal/trademark-usage-guidelines) say "You may use the MongoDB
+  trademarks only to identify and distinguish MongoDB products and services", that you may not "edit, change,
+  distort, recolor, or reconfigure our marks (including our leaf logo)", and that describing "services for MongoDB" is
+  fine "as long as it's true". They don't say whether a client may show the leaf to label its connections, and point
+  to trademark@mongodb.com for uses they don't cover, so RustGrip uses the name only. RustGrip is not endorsed by or
+  affiliated with MongoDB, Inc. MongoDB® is a registered trademark of MongoDB, Inc.
 - **MySQL** and **Docker**: neutral icons. Oracle reserves the MySQL logo to companies with a written agreement,
   and Docker's whale needs Docker's authorization; MySQL is a trademark of Oracle, Docker of Docker, Inc.
