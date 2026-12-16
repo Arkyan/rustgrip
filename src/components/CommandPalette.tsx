@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, TextCursorInput, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -164,6 +164,7 @@ export function CommandPalette(p: Props) {
       [t("Explain the statement at the cursor"), <ListTree size={14} />, () => commands.emit("explain:plain")],
       [t("Explain analyze the statement at the cursor (runs it)"), <Gauge size={14} />, () => commands.emit("explain:analyze")],
       [t("Format the console's SQL"), <WandSparkles size={14} />, () => commands.emit("console:format"), "Shift+Alt+F"],
+      [t("Live templates…"), <TextCursorInput size={14} />, () => commands.emit("templates:open")],
       [
         t("New query builder"),
         <Workflow size={14} />,

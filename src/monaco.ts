@@ -14,6 +14,7 @@ import type { FormatDialect } from "./sqlFormat";
 import { inspect, type Problem } from "./sqlInspect";
 import { definitionAt, type Definition } from "./sqlDefinition";
 import { editorNav } from "./editorNav";
+import { matchingTemplates, preview } from "./liveTemplates";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
@@ -156,7 +157,7 @@ const KIND: Record<SuggestionKind, monaco.languages.CompletionItemKind> = {
   function: K.Function,
   keyword: K.Keyword,
   join: K.Reference,
-  star: K.Snippet,
+  star: K.Value,
   alias: K.Variable,
   cte: K.Class,
 };
@@ -240,6 +241,24 @@ for (const lang of ["sql", "mysql", "pgsql"]) {
       const { items } = await withSchema(c.connId, c.namespace, (l) => buildCompletions(c.sql, l));
       const end = c.at(c.sql.replaceEnd);
       const suggestions: monaco.languages.CompletionItem[] = [];
+      // Live templates: by abbreviation, anywhere a word starts (not in the WHERE box, not after `x.`).
+      if (!c.table && !c.sql.qualifier.length && !c.sql.quote && c.sql.expect !== "name") {
+        const start = c.at(c.sql.replaceStart);
+        for (const tpl of matchingTemplates(c.sql.prefix)) {
+          if (start.lineNumber !== position.lineNumber) break;
+          const exact = tpl.abbr.toLowerCase() === c.sql.prefix.toLowerCase();
+          suggestions.push({
+            label: { label: tpl.abbr, description: tpl.builtin ? t(tpl.description) : tpl.description },
+            kind: K.Snippet,
+            detail: t("Live template"),
+            documentation: { value: "```sql\n" + preview(tpl.body) + "\n```" },
+            insertText: tpl.body,
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            filterText: tpl.abbr,
+            sortText: exact ? "!" : "~" + tpl.abbr,
+            range: new monaco.Range(position.lineNumber, start.column, position.lineNumber, end.column),
+          });
+        }
       }
       for (const it of items) {
         const start = c.at(it.from ?? c.sql.replaceStart);

@@ -10,6 +10,7 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { ImportHost } from "./components/ImportDialog";
 import { DialogHost } from "./components/Dialogs";
 import { ParamsHost } from "./components/ParamsDialog";
+import { TemplatesHost } from "./components/TemplatesDialog";
 import { prepareExplain, prepareRun } from "./consoleRun";
 import { editorNav } from "./editorNav";
 import { CreateTableHost } from "./components/TableOps";
@@ -765,6 +766,7 @@ export default function App() {
       <CompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openCompare} />
       <DialogHost />
       <ParamsHost />
+      <TemplatesHost />
       <UpdateBanner />
     </div>
   );
