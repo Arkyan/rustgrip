@@ -16,6 +16,25 @@ export function MongoScalar({ v, deep = false }: { v: BVal; deep?: boolean }) {
   );
 }
 
+/** A closed document on one line, its first fields shown (`{ _id: ObjectId('…'), status: 'paid', … }`), so the
+ *  documents of a list can be told apart without opening them. */
+function DocPreview({ v }: { v: Extract<BVal, { k: "doc" }> }) {
+  const shown = v.e.slice(0, 8);
+  return (
+    <span className="mt-preview" title={typeName(v)}>
+      {"{ "}
+      {shown.map(([k, x], i) => (
+        <span key={k}>
+          {i > 0 && ", "}
+          <span className="mt-key">{k}</span>: <MongoScalar v={x} />
+        </span>
+      ))}
+      {v.e.length > shown.length && ", …"}
+      {" }"}
+    </span>
+  );
+}
+
 /** A document or a value as an expandable tree: nested documents and arrays open on click. */
 export function MongoTree({ v, name, depth = 0, open: initiallyOpen = depth === 0 }: { v: BVal; name?: string; depth?: number; open?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
@@ -27,7 +46,13 @@ export function MongoTree({ v, name, depth = 0, open: initiallyOpen = depth === 
         {nested ? open ? <ChevronDown size={12} className="chev" /> : <ChevronRight size={12} className="chev" /> : <span className="mt-chev-space" />}
         {name !== undefined && <span className={v.k === "arr" || /^\d+$/.test(name) ? "mt-key mt-index" : "mt-key"}>{name}</span>}
         {name !== undefined && <span className="mt-colon">:</span>}
-        {nested && open ? <span className="mv muted">{v.k === "doc" ? `{ ${typeName(v)} }` : `[ ${children.length} ]`}</span> : <MongoScalar v={v} />}
+        {nested && open ? (
+          <span className="mv muted">{v.k === "doc" ? `{ ${typeName(v)} }` : `[ ${children.length} ]`}</span>
+        ) : v.k === "doc" && v.e.length ? (
+          <DocPreview v={v} />
+        ) : (
+          <MongoScalar v={v} />
+        )}
         {!nested && <span className="mt-type">{typeName(v)}</span>}
       </div>
       {nested && open && children.map(([k, x]) => <MongoTree key={k} v={x} name={k} depth={depth + 1} open={false} />)}
