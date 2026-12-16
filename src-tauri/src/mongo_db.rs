@@ -459,7 +459,9 @@ impl MongoSession {
             None => None,
         };
         if let Some(b) = &bridge {
-            opts.socks5_proxy = Some(Socks5Proxy::builder().host("127.0.0.1").port(b.port).build());
+            let mut proxy = Socks5Proxy::builder().host("127.0.0.1").port(b.port).build();
+            proxy.authentication = Some(b.credentials.clone());
+            opts.socks5_proxy = Some(proxy);
         }
         opts.server_selection_timeout = Some(SELECTION_TIMEOUT);
         opts.connect_timeout = Some(CONNECT_TIMEOUT);
