@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, Braces, CircleSlash, ClipboardCopy, Columns3, KeyRound, Link2, LoaderCircle, Pencil, Plus, Rows3, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, Braces, CircleSlash, ClipboardCopy, Columns3, KeyRound, Link2, LoaderCircle, PanelRight, Pencil, Plus, Rows3, Search, Trash2 } from "lucide-react";
 import { openMenu } from "./ContextMenu";
 import { exportResult } from "../transfer";
 import type { Cell, StatementResult } from "../api";
@@ -10,6 +10,20 @@ import { toast } from "./Toasts";
 import { ValueEditor, looksLikeJson } from "./ValueEditor";
 import { t, tn } from "../i18n";
 import { editKey, type Edits } from "../rowEdits";
+import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths } from "../gridWidths";
+import { ValuePanel } from "./ValuePanel";
+
+const PANEL_KEY = "rustgrip.valuePanel";
+function readPanel() {
+  try {
+    return localStorage.getItem(PANEL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+/** Rough width of a cell's text, to tell whether the cell cuts it (then it gets a tooltip). */
+const CHAR_W = 7.6;
+const TIP_MAX = 600;
 
 const ROW_H = 26;
 const NUM_W = 56;
@@ -81,11 +95,22 @@ export function ResultGrid(p: Props) {
   const anchor = useRef<number | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [valueEd, setValueEd] = useState<{ row: number; col: number } | null>(null);
-  const [widths, setWidths] = useState<number[]>(() => initialWidths(result));
+  /** Header icons before a column's name (primary key, foreign key): part of its fitted width. */
+  const iconsOf = (c: number) => (p.keyColumns?.has(c) ? 1 : 0) + (p.link?.(c) ? 1 : 0);
+  const [widths, setWidths] = useState<number[]>(() => initialWidths(columns, rows, canvasMeasure, iconsOf));
   const scroller = useRef<HTMLDivElement>(null);
   const canEdit = (row: number, c: number) => !!p.onEdit && !!p.editable?.(row, c);
+  const [panel, setPanel] = useState(readPanel);
+  const togglePanel = () => {
+    setPanel(!panel);
+    try {
+      localStorage.setItem(PANEL_KEY, panel ? "0" : "1");
+    } catch {
+      /* ignore */
+    }
+  };
 
-  useEffect(() => setWidths(initialWidths(result)), [result.columns]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setWidths(initialWidths(columns, rows, canvasMeasure, iconsOf)), [result.columns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value = (r: number, c: number): Cell => {
     const k = editKey(r, c);
@@ -145,7 +170,18 @@ export function ResultGrid(p: Props) {
     else setLocalSort(next);
   };
 
+  /** Double-click on a column's edge: fit it to its header and the values of the rows shown. */
+  const fitColumn = (c: number) => {
+    function* values() {
+      const n = Math.min(FIT_ROWS, view.length);
+      for (let i = 0; i < n; i++) yield value(view[i], c);
+    }
+    const w = fitWidth({ ...columns[c], icons: iconsOf(c) }, values(), canvasMeasure);
+    setWidths((ws) => ws.map((v, i) => (i === c ? w : v)));
+  };
+
   const startResize = (e: React.PointerEvent, c: number) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     const x0 = e.clientX;
@@ -371,6 +407,15 @@ export function ResultGrid(p: Props) {
             <ArrowDownToLine size={13} /> {t("Save")}
           </button>
         )}
+        <button
+          className={`btn btn-ghost btn-icon btn-toggle ${panel ? "on" : ""}`}
+          onClick={togglePanel}
+          aria-pressed={panel}
+          title={t("Value panel: the selected cell's value, JSON indented")}
+          aria-label={t("Value panel")}
+        >
+          <PanelRight size={14} />
+        </button>
         <div className="grow" />
         {p.actions}
         {p.running && <LoaderCircle size={13} className="spin muted" />}
@@ -383,22 +428,41 @@ export function ResultGrid(p: Props) {
           </span>
         )}
       </div>
+      <div className="grid-body">
       <div className="grid" ref={scroller} tabIndex={0} onKeyDown={onKey}>
         <div style={{ width: total, minWidth: "100%" }}>
           <div className="grid-head" style={{ width: total }}>
             <div className="gh num" style={{ width: NUM_W }} />
             {columns.map((c, i) => (
-              <div key={i} className="gh" style={{ width: widths[i] }} onClick={() => toggleSort(i)} title={[`${c.name} · ${c.typeName}`, p.columnNote?.(i)].filter(Boolean).join("\n")}>
-                {p.keyColumns?.has(i) && <KeyRound size={11} className="ic-key" />}
-                {p.link?.(i) && (
-                  <span className="fk-head" title={t("References {target}", { target: p.link(i)! })}>
-                    <Link2 size={11} />
-                  </span>
-                )}
-                <span className="gh-name">{c.name}</span>
-                <span className="gh-type">{c.typeName.toLowerCase()}</span>
-                {sort?.col === i && (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
-                <span className="gh-resize" onPointerDown={(e) => startResize(e, i)} onClick={(e) => e.stopPropagation()} />
+              <div
+                key={i}
+                className={`gh ${sort?.col === i ? "sorted" : ""}`}
+                style={{ width: widths[i] }}
+                onClick={() => toggleSort(i)}
+                title={[c.typeName ? `${c.name} · ${c.typeName}` : c.name, p.columnNote?.(i)].filter(Boolean).join("\n")}
+              >
+                {/* Name first; the type follows when the column is wide enough for all of it, else it wraps out of sight. */}
+                <span className="gh-main">
+                  {p.keyColumns?.has(i) && <KeyRound size={11} className="ic-key" />}
+                  {p.link?.(i) && (
+                    <span className="fk-head" title={t("References {target}", { target: p.link(i)! })}>
+                      <Link2 size={11} />
+                    </span>
+                  )}
+                  <span className="gh-name">{c.name}</span>
+                  {sort?.col === i && (sort.dir === 1 ? <ArrowUp size={12} className="gh-sort" /> : <ArrowDown size={12} className="gh-sort" />)}
+                </span>
+                {c.typeName && <span className="gh-type">{c.typeName.toLowerCase()}</span>}
+                <span
+                  className="gh-resize"
+                  title={t("Drag to resize, double-click to fit")}
+                  onPointerDown={(e) => startResize(e, i)}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    fitColumn(i);
+                  }}
+                />
               </div>
             ))}
           </div>
@@ -478,11 +542,15 @@ export function ResultGrid(p: Props) {
                     const v = value(ri, ci);
                     const edited = edits?.has(editKey(ri, ci));
                     const json = typeof v === "string" && (v[0] === "{" || v[0] === "[");
+                    const text = isDef || v === null ? "" : cellText(v);
+                    // Values the cell cuts get a tooltip with (the start of) the whole text.
+                    const cut = text.length * CHAR_W + (json ? 34 : 18) > widths[ci] || text.includes("\n");
                     return (
                       <div
                         key={ci}
                         className={`gc ${isDef ? "def" : cellClass(v)} ${edited ? "edited" : ""} ${sel?.r === vr.index && sel.c === ci ? "sel" : ""}`}
                         style={{ width: widths[ci] }}
+                        title={cut ? (text.length > TIP_MAX ? `${text.slice(0, TIP_MAX)}…` : text) : undefined}
                         onMouseDown={(e) => e.button === 0 && pick(vr.index, ci, e)}
                         onDoubleClick={() => openCell(vr.index, ci)}
                         onContextMenu={(e) => onContextMenu(e, vr.index, ci)}
@@ -512,6 +580,19 @@ export function ResultGrid(p: Props) {
         </div>
       </div>
 
+      {panel && (
+        <ValuePanel
+          column={sel && view[sel.r] !== undefined ? columns[sel.c] : null}
+          value={sel && view[sel.r] !== undefined ? (p.isDefault?.(view[sel.r], sel.c) ? null : value(view[sel.r], sel.c)) : null}
+          isDefault={!!sel && view[sel.r] !== undefined && !!p.isDefault?.(view[sel.r], sel.c)}
+          editable={!!sel && view[sel.r] !== undefined && canEdit(view[sel.r], sel.c)}
+          onOpen={() => sel && view[sel.r] !== undefined && setValueEd({ row: view[sel.r], col: sel.c })}
+          onCopy={(text) => copy(text, t("Copied cell"))}
+          onClose={togglePanel}
+        />
+      )}
+      </div>
+
       {valueEd && (
         <ValueEditor
           column={columns[valueEd.col].name}
@@ -530,18 +611,6 @@ export function ResultGrid(p: Props) {
       )}
     </div>
   );
-}
-
-function initialWidths({ columns, rows }: StatementResult): number[] {
-  const sample = rows.slice(0, 60);
-  return columns.map((c, i) => {
-    let chars = Math.max(c.name.length + 2, c.typeName.length * 0.75 + 3);
-    for (const r of sample) {
-      const v = r[i];
-      if (v !== null) chars = Math.max(chars, Math.min(String(v).length, 60));
-    }
-    return Math.round(Math.min(380, Math.max(70, chars * 7.6 + 22)));
-  });
 }
 
 function cellClass(v: Cell) {
