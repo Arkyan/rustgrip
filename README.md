@@ -230,7 +230,8 @@ names a server without a password, e.g. `RUSTGRIP_TEST_REDIS=127.0.0.1:6379`. Th
 `rustgrip_test:` in databases 0 and 15, and delete them. The TLS test (modes, CA, wrong password, client
 certificates) needs a TLS-only server with a password: `RUSTGRIP_TEST_REDIS_TLS=127.0.0.1:6380`,
 `RUSTGRIP_TEST_REDIS_TLS_PASSWORD` and `RUSTGRIP_TEST_REDIS_CA` (the CA file; a `client.crt` / `client.key` signed by
-it and a `rogue.crt` / `rogue.key` signed by another CA are expected next to it for the client certificate checks).
+it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, are used from the same folder for the client
+certificate checks).
 
 ## CI/CD
 
