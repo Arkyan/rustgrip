@@ -336,6 +336,8 @@ impl Session {
             }
             // Redis sessions live in redis_db.rs; lib.rs never opens one here.
             DbKind::Redis => return Err(Error::msg("Redis connections don't open SQL sessions")),
+            // MongoDB sessions live in mongo_db.rs.
+            DbKind::Mongo => return Err(Error::msg("MongoDB connections don't open SQL sessions")),
         };
 
         let mut session = Session {
@@ -349,7 +351,7 @@ impl Session {
         let version_sql = match cfg.kind {
             DbKind::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbKind::Mysql | DbKind::Mariadb => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
-            DbKind::Postgres | DbKind::Redis => "SELECT version()",
+            DbKind::Postgres | DbKind::Redis | DbKind::Mongo => "SELECT version()",
         };
         session.version =
             session.meta_strings(version_sql, &[]).await?.into_iter().flatten().flatten().next().unwrap_or_default();
@@ -1373,6 +1375,8 @@ mod tests {
             ssl_cert: None,
             ssl_key: None,
             folder: None,
+            uri: None,
+            auth_source: None,
         }
     }
 

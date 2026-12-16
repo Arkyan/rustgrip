@@ -1,5 +1,6 @@
 import type { DbKind } from "./api";
 import { splitRedisLine } from "./redisCommands";
+import { redactMongo } from "./mongo";
 
 /** Passwords written in SQL (`CREATE USER ... IDENTIFIED BY 'pw'`, `ALTER ROLE ... PASSWORD 'pw'`,
  *  `SET PASSWORD = 'pw'`, `CREATE SERVER ... OPTIONS (PASSWORD 'pw')`...) replaced by `'***'`, so the
@@ -17,6 +18,7 @@ interface Token {
 
 export function redactSecrets(sql: string, kind?: DbKind): string {
   if (kind === "redis") return redactRedis(sql);
+  if (kind === "mongo") return redactMongo(sql);
   const tokens = tokenize(sql, kind);
   const edits: { start: number; end: number; text: string }[] = [];
   let stmt: Token[] = [];

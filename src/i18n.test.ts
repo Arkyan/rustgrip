@@ -73,6 +73,18 @@ describe("i18n", () => {
     expect(translateBackend("WRONGTYPE Operation against a key holding the wrong kind of value")).toBe("WRONGTYPE Operation against a key holding the wrong kind of value");
   });
 
+  it("translates MongoDB errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("The document changed meanwhile: reload it and edit it again")).toBe(
+      "Le document a été modifié entre-temps : rechargez-le et modifiez-le à nouveau",
+    );
+    expect(translateBackend("Line 2, column 14: unexpected '}'")).toBe("Ligne 2, colonne 14 : unexpected '}'");
+    expect(translateBackend("Authentication failed: bad user")).toBe("Échec de l'authentification : bad user");
+    expect(translateBackend("eval() isn't supported (the console isn't a JavaScript shell)")).toBe(
+      "eval() n'est pas pris en charge (la console n'est pas un shell JavaScript)",
+    );
+  });
+
   it("translates TLS client certificate errors", () => {
     setLang("fr", false);
     expect(translateBackend("The server rejected the client certificate (UnknownCA)")).toBe("Le serveur a refusé le certificat client (UnknownCA)");

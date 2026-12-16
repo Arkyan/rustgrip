@@ -3,11 +3,11 @@ import type { RebuildSpec } from "./ddl";
 import { translateBackend } from "./i18n";
 import type { ExplainOutput } from "./plan";
 
-export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres" | "redis";
+export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres" | "redis" | "mongo";
 
 /** SQL databases get the schema tree, SQL consoles, table tabs, dumps...; Redis its key browser
- *  and command console (see redis.ts). */
-export const isSql = (kind: DbKind | null | undefined) => kind !== "redis";
+ *  and command console (see redis.ts), MongoDB its collections and console (see mongo.ts). */
+export const isSql = (kind: DbKind | null | undefined) => kind !== "redis" && kind !== "mongo";
 
 /** "agent": the keys of the user's SSH agent (OpenSSH agent / Pageant, SSH_AUTH_SOCK). */
 export type SshAuth = { type: "password" } | { type: "key"; path: string } | { type: "agent" };
@@ -49,6 +49,10 @@ export interface ConnectionConfig {
   sslKey?: string | null;
   /** Folder (project) the connection is filed under; null = top level. */
   folder?: string | null;
+  /** MongoDB: a mongodb:// or mongodb+srv:// URI used instead of host and port (never with a password). */
+  uri?: string | null;
+  /** MongoDB: the database the user is defined in (authSource); "admin" when empty. */
+  authSource?: string | null;
 }
 
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
@@ -332,6 +336,7 @@ export const KIND_LABEL: Record<DbKind, string> = {
   mariadb: "MariaDB",
   postgres: "PostgreSQL",
   redis: "Redis",
+  mongo: "MongoDB",
 };
 
 export const DEFAULT_PORT: Record<DbKind, number> = {
@@ -340,6 +345,7 @@ export const DEFAULT_PORT: Record<DbKind, number> = {
   mariadb: 3306,
   postgres: 5432,
   redis: 6379,
+  mongo: 27017,
 };
 
 export function quoteIdent(kind: DbKind, name: string): string {

@@ -16,12 +16,13 @@ The [README](../README.md) gives the overview. This page has the details, by top
 - [Export, import and dumps](#export-import-and-dumps)
 - [History and favorites](#history-and-favorites)
 - [Redis](#redis)
+- [MongoDB](#mongodb)
 - [Interface](#interface)
 
 ## Connections
 
 **Databases**: SQLite, MySQL, MariaDB and PostgreSQL, through [sqlx](https://github.com/launchbadge/sqlx). Redis
-(and Valkey) has [its own section](#redis).
+(and Valkey) and MongoDB have their own sections: [Redis](#redis), [MongoDB](#mongodb).
 
 **TLS** (through rustls), for MySQL, MariaDB and Postgres:
 - Modes: off, if available, required, or required with a check of the certificate and the host name.
@@ -34,7 +35,7 @@ The [README](../README.md) gives the overview. This page has the details, by top
 - An optional jump host (like `ProxyJump`).
 - Host keys are trusted the first time, then checked: a changed key raises an alert, for the jump host too.
 
-**Docker detection**: running MySQL, MariaDB, Postgres and Redis containers are listed, and their port, user, password and
+**Docker detection**: running MySQL, MariaDB, Postgres, Redis and MongoDB containers are listed, and their port, user, password and
 database are filled in from the container's environment.
 
 **Folders**: one folder per project. Drag connections from one folder to another; renaming or deleting a folder keeps
@@ -308,6 +309,53 @@ DDL view) aren't offered on Redis connections.
 **Not supported yet**: Redis Cluster and Sentinel, Pub/Sub and `MONITOR`, a Lua script editor, import, export or
 dumps of keys, consumer groups, module types (RedisJSON, RediSearch...: they are listed with their type name, and
 can be read in the console).
+
+## MongoDB
+
+Tested with MongoDB 8.3.
+
+**Connection**: host and port, or a `mongodb://` / `mongodb+srv://` connection string (replica sets, options). A
+password pasted in the string is moved to the keychain and taken out of the saved string. Optional user, auth
+database (`authSource`) and default database; the same TLS modes, CA and client certificates as the other databases;
+SSH tunnel and jump host; Docker detection (`MONGO_INITDB_ROOT_USERNAME` / `_PASSWORD`). *Test* shows the server
+version.
+
+Through an SSH tunnel, RustGrip talks to one server with `directConnection` (the host given, or the first host of the
+connection string): `mongodb+srv://` strings can't be tunneled.
+
+**Tree**: databases, then collections and views with their estimated document counts, then each collection's indexes.
+
+**Collection tab**:
+- Filter, sort and projection in mongosh syntax: `{ status: 'paid', total: { $gt: 100 } }`, unquoted keys,
+  `ObjectId('…')`, `ISODate('…')`.
+- 50 documents at a time with *Load more*, shown as a grid of the top-level fields, as trees (a closed document shows
+  its first fields) or as Extended JSON. *Count* runs `countDocuments`.
+- Insert, edit (in a JSON editor) and delete (after a confirmation) by `_id`.
+- A save replaces the document only if it is still the one that was read (same fields, order and values). A change
+  made meanwhile makes it fail with *changed meanwhile* and a *Reload* button, instead of writing over it.
+- Indexes are listed, created and dropped from the tab.
+
+**Types survive the round trip**: documents travel as Extended JSON v2, read in order. ObjectIds, dates (any year),
+Decimal128, Int32 / Int64 / Double, binary data and UUIDs, regular expressions, timestamps, MinKey / MaxKey, code,
+symbols, DBPointers and `undefined` are saved back exactly as they were.
+
+**Console**: mongosh-like statements, read by a parser (not run as JavaScript):
+- `db.coll.find(…)` with `.sort()`, `.limit()`, `.skip()`, `.projection()`...; `findOne`, `aggregate`,
+  `countDocuments`, `distinct`, `insertOne` / `Many`, `updateOne` / `Many`, `replaceOne`, `deleteOne` / `Many`, the
+  `findOneAnd…` methods, `createIndex`, `dropIndex`, `getIndexes`, `db.runCommand(…)` / `adminCommand`, `show dbs`,
+  `show collections`, `use <db>`.
+- Arguments accept relaxed JSON (unquoted keys, single quotes, trailing commas, comments, regex literals) and the
+  shell's constructors (`ObjectId`, `ISODate`, `NumberLong`, `NumberDecimal`, `UUID`, `Timestamp`...).
+- Results show with their timing, documents as trees 50 at a time. Syntax errors point at their line and column.
+- Asked first: `drop`, `dropDatabase`, `deleteMany({})`, `updateMany({}, …)` and dangerous server commands
+  (`shutdown`, `dropUser`, `replSetReconfig`...). `watch()` is refused.
+- *Stop* kills the running operation on the server (`killOp`).
+- Statements go to the query history with passwords masked (`pwd`, `db.auth`, connection strings).
+
+The SQL features aren't offered on MongoDB connections.
+
+**Not supported yet**: a real JavaScript shell (variables, loops, functions), a visual aggregation builder, dumps,
+import and export, sharding and cluster administration, GridFS browsing, change streams.
 
 ## Interface
 

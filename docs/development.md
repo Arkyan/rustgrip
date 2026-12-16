@@ -19,6 +19,8 @@ variable names one; without it, they are skipped.
 | `RUSTGRIP_TEST_MARIADB=127.0.0.1:3307`               | MariaDB, user `root`                                       |
 | `RUSTGRIP_TEST_REDIS=127.0.0.1:6379`                 | Redis, without a password                                  |
 | `RUSTGRIP_TEST_REDIS_TLS=127.0.0.1:6380`             | Redis, TLS only, with a password                           |
+| `RUSTGRIP_TEST_MONGO=127.0.0.1:27017`                | MongoDB                                                    |
+| `RUSTGRIP_TEST_MONGO_TLS=127.0.0.1:27018`            | MongoDB, TLS only                                          |
 
 Passwords go in `RUSTGRIP_TEST_PG_PASSWORD`, `RUSTGRIP_TEST_MYSQL_PASSWORD` and `RUSTGRIP_TEST_MARIADB_PASSWORD`.
 
@@ -46,6 +48,16 @@ The TLS test (modes, CA, wrong password, client certificates) also needs `RUSTGR
 `RUSTGRIP_TEST_REDIS_CA`, the CA file. A `client.crt` / `client.key` signed by that CA, and optionally a
 `rogue.crt` / `rogue.key` signed by another one, are taken from the same folder for the client certificate checks.
 
+**MongoDB** (`src-tauri/src/mongo_live_tests.rs`): databases, collections, pages, every BSON type round trip, the
+*changed meanwhile* guard, the console's statements, confirmations and refusals, Stop, connection strings and
+credentials. Set `RUSTGRIP_TEST_MONGO_USER` / `RUSTGRIP_TEST_MONGO_PASSWORD` when the server requires authentication
+(root user, auth database `admin`). The tests only touch the database `rustgrip_test`, and drop the collections they
+create.
+
+The TLS test (modes, CA, client certificates) needs a server started with `--tlsMode requireTLS` and
+`--tlsAllowConnectionsWithoutCertificates`, and `RUSTGRIP_TEST_MONGO_CA`, the CA file. A `client.crt` / `client.key`
+signed by it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, are used from the same folder.
+
 ## Project layout
 
 **Backend** (`src-tauri/src/`)
@@ -68,6 +80,10 @@ The TLS test (modes, CA, wrong password, client certificates) also needs `RUSTGR
 | `docker.rs`        | Docker container detection (bollard)                                                     |
 | `redis_db.rs`      | Redis sessions: connection (TLS, tunnel), `SCAN`, reads by page, guarded edits, console   |
 | `redis_cmd.rs`     | Redis console lines (redis-cli quoting), refused and confirmed commands, replies         |
+| `tls.rs`           | rustls setup shared by Redis and MongoDB (modes, CA, client certificates)                |
+| `mongo_db.rs`      | MongoDB sessions (official driver): connection, browsing, pages, guarded edits, console   |
+| `mongo_shell.rs`   | mongosh-like statements and relaxed JSON parser, Extended JSON writer, confirmations     |
+| `mongo_bridge.rs`  | in-process SOCKS5 proxy doing the TLS and the SSH routing for the driver                 |
 
 **Frontend** (`src/`)
 
@@ -91,6 +107,8 @@ The TLS test (modes, CA, wrong password, client certificates) also needs `RUSTGR
 | `sqlFormat.ts`, `formatPrefs.ts`                          | SQL formatting, checked token by token; keyword case            |
 | `components/RedisBrowser`, `RedisKeyView`, `RedisConsole` | Redis key browser, key view and edits, console                  |
 | `redis.ts`, `redisCommands.ts`, `redisConsole.ts`         | Redis API and byte-safe values; command table; console log      |
+| `components/MongoCollection`, `MongoConsole`, `MongoValue` | MongoDB collection tab, console, values, trees and editor      |
+| `mongo.ts`                                                | MongoDB API, ordered Extended JSON, statement splitting         |
 | `sqlContext.ts`, `sqlCompletion.ts`, `sqlFunctions.ts`    | completion: cursor context, suggestions, functions per dialect  |
 | `history.ts`, `favorites.ts`, `redact.ts`                 | history, favorites, passwords masked before saving              |
 | `uiState.ts`                                              | the interface's storage, loaded from and saved to disk          |
@@ -98,8 +116,8 @@ The TLS test (modes, CA, wrong password, client certificates) also needs `RUSTGR
 | `rowEdits.ts`, `resultEdit.ts`                            | pending grid edits; whether a console result is editable        |
 | `theme.ts`                                                | dark, light and system themes                                   |
 | `i18n.ts`, `i18n/fr/*.ts`                                 | languages: the English text is the key, French dictionaries     |
-| `monaco.ts`, `monaco-core.ts`                             | a minimal Monaco (SQL, Redis), and the autocompletion           |
-| `dev/tauriMock.ts`, `dev/redisMock.ts`                    | the fake backend of `npm run dev` (demo data, screenshots)      |
+| `monaco.ts`, `monaco-core.ts`                             | a minimal Monaco (SQL, Redis, MongoDB), and autocompletion     |
+| `dev/tauriMock.ts`, `dev/redisMock.ts`, `dev/mongoMock.ts` | the fake backend of `npm run dev` (demo data, screenshots)      |
 
 ## CI
 

@@ -18,6 +18,7 @@ Built with **Tauri 2** (a Rust backend) and **React** + **Monaco**.
 | MariaDB    | TLS (with your own CA and client certificates), SSH tunnel, Docker detection  |
 | PostgreSQL | TLS (with your own CA and client certificates), SSH tunnel, Docker detection  |
 | Redis      | TLS (with your own CA and client certificates), SSH tunnel, Docker detection; Valkey too |
+| MongoDB    | host or `mongodb://` / `mongodb+srv://` string, TLS, SSH tunnel, Docker detection |
 
 Passwords are kept in the system keychain, never in a file.
 
@@ -50,6 +51,11 @@ Passwords are kept in the system keychain, never in a file.
 - A key browser: keys read with `SCAN`, grouped by `:` into folders, filtered by pattern and type.
 - A view and an editor for each type: strings (text, JSON, hex), hashes, lists, sets, sorted sets, streams.
 - A console with completion of the commands; dangerous commands ask first.
+
+**MongoDB**
+- Collections with filter, sort and projection in mongosh syntax, as a grid, trees or Extended JSON.
+- Insert, edit and delete documents; a save never overwrites a change made meanwhile.
+- A console for the mongosh statements (`find`, `aggregate`, `insertOne`...); dangerous ones ask first.
 
 **Everyday comfort**
 - Command palette (`Ctrl+K`): every table, tab, connection and action.
@@ -136,9 +142,9 @@ Tests against real database servers, the project layout, CI and releases are des
 
 Done: query cancellation, table editing, ER diagram, export / import and dumps, query history, connection folders,
 French, favorites, DDL view, SQLite table rebuilds, full Postgres dumps, TLS and client certificates, SSH agent and
-jump hosts, paging of large results, execution plans, SQL formatting, Redis.
+jump hosts, paging of large results, execution plans, SQL formatting, Redis, MongoDB.
 
-Next: MongoDB, ClickHouse.
+Next: ClickHouse.
 
 ## Security
 
@@ -162,5 +168,12 @@ Database logos are shown only to say which database a connection uses, following
   and asks not to imitate its visual identity, so RustGrip shows the name only. RustGrip is not endorsed by or
   affiliated with Redis Ltd.; it is tested with Redis® 7.4. Redis is a registered trademark of Redis Ltd. Any rights
   therein are reserved to Redis Ltd.
+- **MongoDB**: a neutral icon (braces, not the leaf). MongoDB, Inc.'s
+  [trademark standards](https://www.mongodb.com/legal/trademark-usage-guidelines) say "You may use the MongoDB
+  trademarks only to identify and distinguish MongoDB products and services", that you may not "edit, change,
+  distort, recolor, or reconfigure our marks (including our leaf logo)", and that describing "services for MongoDB" is
+  fine "as long as it's true". They don't say whether a client may show the leaf to label its connections, and point
+  to trademark@mongodb.com for uses they don't cover, so RustGrip uses the name only. RustGrip is not endorsed by or
+  affiliated with MongoDB, Inc. MongoDB® is a registered trademark of MongoDB, Inc.
 - **MySQL** and **Docker**: neutral icons. Oracle keeps the MySQL logo for companies with a written agreement, and
   Docker's whale needs Docker's permission. MySQL is a trademark of Oracle, Docker of Docker, Inc.

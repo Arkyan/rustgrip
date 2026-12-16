@@ -138,6 +138,15 @@ const BACKEND: [RegExp, string][] = [
     "Connexion perdue : $1. La console se reconnecte à la prochaine commande (SELECT, MULTI et le reste de l'état de session repartent de zéro).",
   ],
   [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
+  // MongoDB
+  [/^Can't reach the MongoDB server: ([\s\S]*)$/, "Impossible de joindre le serveur MongoDB : $1"],
+  [/^Can't reach the MongoDB server \(([\s\S]*)\)$/, "Impossible de joindre le serveur MongoDB ($1)"],
+  [/^Authentication failed: ([\s\S]*)$/, "Échec de l'authentification : $1"],
+  [/^Invalid database name: (.+)$/, "Nom de base invalide : $1"],
+  [/^Invalid port in the URI: (.+)$/, "Port invalide dans l'URI : $1"],
+  [/^Line (\d+), column (\d+): ([\s\S]*)$/, "Ligne $1, colonne $2 : $3"],
+  [/^(\S+)\(\) isn't supported \(the console isn't a JavaScript shell\)$/, "$1() n'est pas pris en charge (la console n'est pas un shell JavaScript)"],
+  [/^(\S+)\(\) isn't supported in the console$/, "$1() n'est pas pris en charge dans la console"],
   // SQLite table rebuild
   [/^Can't rebuild this table: its SQL couldn't be read \(([\s\S]*)\)$/, "Impossible de reconstruire cette table : son SQL n'a pas pu être lu ($1)"],
   [/^Unknown column "(.+)"$/, "Colonne « $1 » inconnue"],
@@ -158,6 +167,24 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // MongoDB
+  "This is a MongoDB connection: SQL features don't apply to it": "C'est une connexion MongoDB : les fonctions SQL ne s'y appliquent pas",
+  "This isn't a MongoDB connection": "Ce n'est pas une connexion MongoDB",
+  "MongoDB connections don't open SQL sessions": "Les connexions MongoDB n'ouvrent pas de session SQL",
+  "The document changed meanwhile: reload it and edit it again": "Le document a été modifié entre-temps : rechargez-le et modifiez-le à nouveau",
+  "The document no longer exists": "Le document n'existe plus",
+  "The document has no _id": "Le document n'a pas de _id",
+  "The _id of a document can't change: insert a copy with the new _id and delete this one":
+    "Le _id d'un document ne peut pas changer : insérez une copie avec le nouveau _id et supprimez celui-ci",
+  "The _id index can't be dropped": "L'index _id ne peut pas être supprimé",
+  "An index needs at least one key": "Un index a besoin d'au moins une clé",
+  "Stopped: the operation was killed on the server": "Arrêté : l'opération a été tuée sur le serveur",
+  "These results are no longer available: run the statement again": "Ces résultats ne sont plus disponibles : exécutez à nouveau l'instruction",
+  "Invalid MongoDB URI": "URI MongoDB invalide",
+  "Set the CA file and the client certificate in the TLS fields, not in the URI": "Indiquez le fichier d'autorité et le certificat client dans les champs TLS, pas dans l'URI",
+  "Proxy options of the URI aren't supported (use an SSH tunnel)": "Les options de proxy de l'URI ne sont pas prises en charge (utilisez un tunnel SSH)",
+  "A mongodb+srv:// URI can't go through an SSH tunnel: give one server's host and port instead":
+    "Une URI mongodb+srv:// ne peut pas passer par un tunnel SSH : indiquez plutôt l'hôte et le port d'un serveur",
   // Redis
   "Timed out connecting to Redis (a server that only accepts TLS does this when TLS is off)":
     "Délai dépassé pour se connecter à Redis (c'est ce que fait un serveur qui n'accepte que TLS quand TLS est désactivé)",

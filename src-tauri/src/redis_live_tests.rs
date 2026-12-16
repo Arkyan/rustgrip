@@ -7,7 +7,7 @@
 //! They only touch keys under `rustgrip_test:*`, in databases 0 and 15, and delete them after.
 
 use super::*;
-use crate::config::DbKind;
+use crate::config::{DbKind, SslMode};
 
 fn cfg(addr: &str) -> ConnectionConfig {
     let (host, port) = addr.rsplit_once(':').unwrap_or((addr, "6379"));
@@ -28,6 +28,8 @@ fn cfg(addr: &str) -> ConnectionConfig {
         ssl_cert: None,
         ssl_key: None,
         folder: None,
+        uri: None,
+        auth_source: None,
     }
 }
 

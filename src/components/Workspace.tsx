@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
+import { ArrowRightToLine, Copy, FileJson, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
 import { isSql, type ConnectionConfig, type StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -15,6 +15,8 @@ import { SchemaCompareView } from "./SchemaCompare";
 import { FavoritesPanel } from "./FavoritesPanel";
 import { RedisConsole } from "./RedisConsole";
 import { RedisBrowser } from "./RedisBrowser";
+import { MongoConsole } from "./MongoConsole";
+import { MongoCollection } from "./MongoCollection";
 import { favorites, type Favorite } from "../favorites";
 import { confirmDialog, promptDialog } from "./Dialogs";
 import { toast } from "./Toasts";
@@ -49,7 +51,10 @@ interface Props {
   onConnect: (id: string) => Promise<unknown>;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure", filter?: string) => void;
   onOpenKeys: (connId: string, db: number) => void;
-  /** Empties a Redis console's output. */
+  onOpenCollection: (connId: string, db: string, collection: string) => void;
+  /** The next page of documents of a MongoDB console's result. */
+  onMongoMore: (tabId: string, entryId: number) => void;
+  /** Empties a Redis or MongoDB console's output. */
   onClearLog: (tabId: string) => void;
 }
 
@@ -84,7 +89,8 @@ export function Workspace(p: Props) {
 
   // A console tab on a Redis connection is a Redis console (both have the editor).
   const redisConsole = !!tab && (tab.kind === "redis" || ((tab.kind ?? "console") === "console" && connection?.kind === "redis"));
-  const isConsole = !!tab && (redisConsole || (tab.kind ?? "console") === "console");
+  const mongoConsole = !!tab && (tab.kind === "mongo" || ((tab.kind ?? "console") === "console" && connection?.kind === "mongo"));
+  const isConsole = !!tab && (redisConsole || mongoConsole || (tab.kind ?? "console") === "console");
   const insertFromHistory = (e: HistoryEntry) => {
     if (isConsole && tab.connId === e.connId) editor.current?.insert(e.sql);
     else p.onOpenConsole(e.connId, e.namespace, e.sql);
@@ -145,7 +151,7 @@ export function Workspace(p: Props) {
 
   // Format (toolbar button, command palette); right-click on the button picks the keyword case.
   const isConsoleRef = useRef(isConsole);
-  isConsoleRef.current = isConsole && !redisConsole;
+  isConsoleRef.current = isConsole && !redisConsole && !mongoConsole;
   useEffect(() => commands.on("console:format", () => isConsoleRef.current && editor.current?.format()), []);
   const formatMenu = (e: React.MouseEvent) =>
     openMenu(
@@ -156,7 +162,7 @@ export function Workspace(p: Props) {
   const [analyze, setAnalyze] = useState(() => readFlag(ANALYZE_KEY));
   const canAnalyze = connection?.kind !== "sqlite";
   const explainCurrent = (withAnalyze = analyze) => {
-    if (!isConsole || redisConsole || !tab.connId || run?.running) return;
+    if (!isConsole || redisConsole || mongoConsole || !tab.connId || run?.running) return;
     const sql = editor.current?.currentStatement();
     if (sql?.trim()) p.onExplain(tab.id, sql, withAnalyze && canAnalyze);
   };
@@ -254,6 +260,8 @@ export function Workspace(p: Props) {
                 <Table size={14} className="ic-table" />
               ) : tb.kind === "keys" ? (
                 <KeySquare size={14} className="accent" />
+              ) : tb.kind === "collection" ? (
+                <FileJson size={14} className="ic-collection" />
               ) : tb.kind === "diagram" ? (
                 <Network size={14} className="accent" />
               ) : tb.kind === "builder" ? (
@@ -333,6 +341,33 @@ export function Workspace(p: Props) {
             p.onUpdate(tab.id, { namespace: String(db), title: `${c?.name ?? "Redis"} · db${db}` });
           }}
           onOpenConsole={(text) => p.onOpenConsole(tab.connId, tab.namespace, text)}
+        />
+      ) : tab.kind === "collection" && tab.connId && tab.table ? (
+        <MongoCollection
+          key={tab.id}
+          connId={tab.connId}
+          db={tab.namespace ?? ""}
+          collection={tab.table}
+          state={state}
+          onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onOpenConsole={(text) => p.onOpenConsole(tab.connId, tab.namespace, text)}
+        />
+      ) : mongoConsole ? (
+        <MongoConsole
+          key={tab.id}
+          tab={tab}
+          editor={editor}
+          connections={p.connections}
+          state={state}
+          run={run}
+          onUpdate={(patch) => p.onUpdate(tab.id, patch)}
+          onRun={(text) => p.onRun(tab.id, text)}
+          onCancel={() => p.onCancel(tab.id)}
+          onClear={() => p.onClearLog(tab.id)}
+          onMore={(entryId) => p.onMongoMore(tab.id, entryId)}
+          onHistory={() => setHistoryOpen(true)}
+          onFavorites={() => setFavoritesOpen(true)}
+          onSaveFavorite={saveFavorite}
         />
       ) : redisConsole ? (
         <RedisConsole
@@ -540,7 +575,7 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
     <div className="welcome">
       <Logo size={72} tile />
       <h1>RustGrip</h1>
-      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · Redis · SSH · Docker</p>
+      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · Redis · MongoDB · SSH · Docker</p>
       <div className="welcome-actions">
         <button className="btn btn-primary" onClick={p.onNewConnection}>
           <Plus size={14} /> {t("New connection")}

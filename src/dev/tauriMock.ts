@@ -5,6 +5,7 @@
 import pgPlanSample from "../fixtures/explain/pg-plain.json?raw";
 import pgAnalyzeSample from "../fixtures/explain/pg-analyze-nested.json?raw";
 import { redisHandlers } from "./redisMock";
+import { mongoDatabases, mongoHandlers } from "./mongoMock";
 
 type Row = (string | number | null)[];
 type Col = { name: string; typeName: string; dataType: string; primaryKey: boolean; extra: string | null };
@@ -103,6 +104,8 @@ let connections: (typeof connection)[] = [
   { ...connection, id: "mysql-legacy", name: "Legacy CRM", kind: "mysql", host: "127.0.0.1", port: 3307, user: "crm", filePath: "", color: "#EAB308", folder: "Billing" },
   // Answered by redisMock.ts.
   { ...connection, id: "redis-cache", name: "Cache & queues", kind: "redis", host: "127.0.0.1", port: 6379, user: "", filePath: "", color: "#06B6D4", folder: "Shop" },
+  // Answered by mongoMock.ts.
+  { ...connection, id: "mongo-shop", name: "Shop documents", kind: "mongo", host: "127.0.0.1", port: 27017, user: "", filePath: "", color: "#22C55E", folder: "Shop" },
 ];
 let folders = ["Shop", "Billing", "Empty project"];
 
@@ -147,10 +150,12 @@ const handlers: Record<string, (a: any) => unknown> = {
     if (folder && !folders.includes(folder)) folders.push(folder);
     return c;
   },
-  connect: ({ id }) =>
-    connections.find((c) => c.id === id)?.kind === "redis"
-      ? { version: "Redis 7.4.1 (mock)", namespaces: Array.from({ length: 16 }, (_, i) => String(i)), tunnelPort: null }
-      : { version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null },
+  connect: ({ id }) => {
+    const kind = connections.find((c) => c.id === id)?.kind;
+    if (kind === "redis") return { version: "Redis 7.4.1 (mock)", namespaces: Array.from({ length: 16 }, (_, i) => String(i)), tunnelPort: null };
+    if (kind === "mongo") return { version: "MongoDB 8.0.4 (mock)", namespaces: mongoDatabases(), tunnelPort: null };
+    return { version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null };
+  },
   list_namespaces: () => ["main"],
   list_tables: () => Object.keys(tables).map((name) => ({ name, kind: "table" })),
   list_columns: ({ table }) =>
@@ -363,6 +368,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   read_text_file: () => "-- opened from a file\nSELECT 1;",
   save_text_file: ({ path }) => console.info("[mock] save", path),
   ...redisHandlers,
+  ...mongoHandlers,
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
 

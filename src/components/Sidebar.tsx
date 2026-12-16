@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
+  ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileJson, Hash, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
   FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, KeySquare, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
   SquareTerminal, SunMoon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow,
 } from "lucide-react";
@@ -11,8 +11,9 @@ import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
 import { compareSchema } from "./SchemaCompare";
 import { GitCompareArrows } from "lucide-react";
-import { api, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
+import { api, isSql, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { redisApi, type RedisDb } from "../redis";
+import { compactJson, mongoApi, parseJson, type MongoColl, type MongoDb, type MongoIndex } from "../mongo";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
 import { toast } from "./Toasts";
@@ -48,6 +49,8 @@ interface Props {
   onOpenBuilder: (connId: string, namespace: string) => void;
   /** Redis: the key browser of a database. */
   onOpenKeys: (connId: string, db: number) => void;
+  /** MongoDB: a collection's documents. */
+  onOpenCollection: (connId: string, db: string, collection: string) => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -331,9 +334,11 @@ function ConnectionNode({
   folderMenu: MenuItem[];
 }) {
   const [open, setOpen] = useState(false);
-  // Bumped by "Refresh" on a Redis connection: its databases are read again.
+  // Bumped by "Refresh" on a Redis or MongoDB connection: its databases are read again.
   const [redisRefresh, setRedisRefresh] = useState(0);
   const redis = c.kind === "redis";
+  const mongo = c.kind === "mongo";
+  const sql = isSql(c.kind);
   const status = state?.status ?? "idle";
   const namespaces = state?.info?.namespaces ?? [];
   const sorted = [...namespaces].sort((a, b) => Number(SYSTEM_SCHEMAS.has(a)) - Number(SYSTEM_SCHEMAS.has(b)));
@@ -351,7 +356,7 @@ function ConnectionNode({
     p.onNew({ ...rest, name: t("{name} (copy)", { name: c.name }) });
   };
 
-  const where = c.kind === "sqlite" ? (c.filePath ?? "") : `${c.user ? `${c.user}@` : ""}${c.host}:${c.port}${c.database ? `/${c.database}` : ""}`;
+  const where = c.kind === "sqlite" ? (c.filePath ?? "") : c.uri ? c.uri : `${c.user ? `${c.user}@` : ""}${c.host}:${c.port}${c.database ? `/${c.database}` : ""}`;
 
   return (
     <div className="node">
@@ -364,7 +369,7 @@ function ConnectionNode({
           openMenu(e, [
             { label: t("New console"), icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(c.id) },
             redis && { label: t("Browse keys"), icon: <KeySquare size={13} />, run: () => p.onOpenKeys(c.id, Number(c.database) || 0) },
-            !redis && {
+            sql && {
               label: t("Open SQL file…"),
               icon: <FileCode size={13} />,
               run: async () => {
@@ -376,7 +381,7 @@ function ConnectionNode({
             status === "connected"
               ? { label: t("Disconnect"), icon: <Unplug size={13} />, run: () => p.onDisconnect(c.id) }
               : { label: t("Connect"), icon: <Plug size={13} />, run: () => p.onConnect(c.id) },
-            status === "connected" && redis && {
+            status === "connected" && !sql && {
               label: t("Refresh"),
               icon: <RefreshCw size={13} />,
               run: () => {
@@ -384,7 +389,7 @@ function ConnectionNode({
                 setRedisRefresh((n) => n + 1);
               },
             },
-            status === "connected" && !redis && {
+            status === "connected" && sql && {
               label: t("Refresh schema"),
               icon: <RefreshCw size={13} />,
               run: async () => {
@@ -445,7 +450,12 @@ function ConnectionNode({
           <RedisDatabases c={c} refresh={redisRefresh} onOpenKeys={p.onOpenKeys} onOpenConsole={p.onOpenConsole} />
         </div>
       )}
-      {open && status === "connected" && !redis && (
+      {open && status === "connected" && mongo && (
+        <div className="children">
+          <MongoDatabases c={c} refresh={redisRefresh} onOpenCollection={p.onOpenCollection} onOpenConsole={p.onOpenConsole} />
+        </div>
+      )}
+      {open && status === "connected" && sql && (
         <div className="children">
           {sorted.map((ns) => (
             <NamespaceNode
@@ -513,6 +523,188 @@ function RedisDatabases({ c, refresh, onOpenKeys, onOpenConsole }: { c: Connecti
         </div>
       ))}
     </>
+  );
+}
+
+/** A MongoDB connection's databases; each opens on its collections (with their estimated document
+ *  counts), each collection on its indexes. A click on a collection opens its documents. */
+function MongoDatabases({
+  c,
+  refresh,
+  onOpenCollection,
+  onOpenConsole,
+}: {
+  c: ConnectionConfig;
+  refresh: number;
+  onOpenCollection: Props["onOpenCollection"];
+  onOpenConsole: Props["onOpenConsole"];
+}) {
+  const [dbs, setDbs] = useState<MongoDb[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setError(null);
+    mongoApi.databases(c.id).then(setDbs, (e) => setError(errorMessage(e)));
+  }, [c.id, refresh]);
+  if (error) return <div className="error-line">{error}</div>;
+  if (!dbs)
+    return (
+      <div className="row dim">
+        <LoaderCircle size={13} className="spin" /> {t("Loading…")}
+      </div>
+    );
+  const system = new Set(["admin", "config", "local"]);
+  const sorted = [...dbs].sort((a, b) => Number(system.has(a.name)) - Number(system.has(b.name)));
+  return (
+    <>
+      {sorted.map((d) => (
+        <MongoDbNode
+          key={d.name}
+          c={c}
+          db={d}
+          refresh={refresh}
+          system={system.has(d.name)}
+          defaultOpen={d.name === c.database || sorted.filter((x) => !system.has(x.name)).length === 1}
+          onOpenCollection={onOpenCollection}
+          onOpenConsole={onOpenConsole}
+        />
+      ))}
+    </>
+  );
+}
+
+function MongoDbNode(p: {
+  c: ConnectionConfig;
+  db: MongoDb;
+  refresh: number;
+  system: boolean;
+  defaultOpen: boolean;
+  onOpenCollection: Props["onOpenCollection"];
+  onOpenConsole: Props["onOpenConsole"];
+}) {
+  const [open, setOpen] = useState(p.defaultOpen && !p.system);
+  const [colls, setColls] = useState<MongoColl[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [bump, setBump] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    mongoApi.collections(p.c.id, p.db.name).then(setColls, (e) => setError(errorMessage(e)));
+  }, [open, p.c.id, p.db.name, p.refresh, bump]);
+  return (
+    <div className="node">
+      <div
+        className={`row ${p.system ? "dim" : ""}`}
+        onClick={() => setOpen(!open)}
+        onContextMenu={(e) =>
+          openMenu(e, [
+            { label: t("New console"), icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(p.c.id, p.db.name) },
+            { label: t("Refresh"), icon: <RefreshCw size={13} />, run: () => (setOpen(true), setBump((n) => n + 1)) },
+            { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(p.db.name) },
+          ])
+        }
+      >
+        <Chevron open={open} />
+        <Database size={14} className="muted" />
+        <span className="label">{p.db.name}</span>
+        <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" title={t("New console")} onClick={() => p.onOpenConsole(p.c.id, p.db.name)}>
+            <SquareTerminal size={13} />
+          </button>
+        </span>
+      </div>
+      {open && (
+        <div className="children">
+          {error && <div className="error-line">{error}</div>}
+          {!colls && !error && (
+            <div className="row dim">
+              <LoaderCircle size={13} className="spin" /> {t("Loading…")}
+            </div>
+          )}
+          {colls?.length === 0 && <div className="row dim">{t("No collections")}</div>}
+          {colls?.map((coll) => (
+            <MongoCollNode key={coll.name} c={p.c} db={p.db.name} coll={coll} onOpenCollection={p.onOpenCollection} onOpenConsole={p.onOpenConsole} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MongoCollNode({
+  c,
+  db,
+  coll,
+  onOpenCollection,
+  onOpenConsole,
+}: {
+  c: ConnectionConfig;
+  db: string;
+  coll: MongoColl;
+  onOpenCollection: Props["onOpenCollection"];
+  onOpenConsole: Props["onOpenConsole"];
+}) {
+  const [open, setOpen] = useState(false);
+  const [indexes, setIndexes] = useState<MongoIndex[] | null>(null);
+  useEffect(() => {
+    if (open) mongoApi.indexes(c.id, db, coll.name).then(setIndexes, (e) => toast.error(errorMessage(e)));
+  }, [open, c.id, db, coll.name]);
+  const view = coll.kind === "view";
+  const ref = /^[A-Za-z_][\w]*$/.test(coll.name) ? `db.${coll.name}` : `db.getCollection(${JSON.stringify(coll.name)})`;
+  return (
+    <div className="node">
+      <div
+        className="row"
+        onClick={() => onOpenCollection(c.id, db, coll.name)}
+        title={view ? t("View") : coll.kind === "timeseries" ? t("Time series collection") : undefined}
+        onContextMenu={(e) =>
+          openMenu(e, [
+            { label: t("Open documents"), icon: <FileJson size={13} />, run: () => onOpenCollection(c.id, db, coll.name) },
+            { label: t("New console"), icon: <SquareTerminal size={13} />, run: () => onOpenConsole(c.id, db, `${ref}.find({})`) },
+            { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(coll.name) },
+          ])
+        }
+      >
+        <span
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen(!open);
+          }}
+        >
+          <Chevron open={open} />
+        </span>
+        {view ? <Eye size={14} className="ic-view" /> : <FileJson size={14} className="ic-collection" />}
+        <span className="label">{coll.name}</span>
+        {coll.count !== null && <span className="count">{coll.count.toLocaleString()}</span>}
+      </div>
+      {open && (
+        <div className="children">
+          {!indexes && (
+            <div className="row dim">
+              <LoaderCircle size={13} className="spin" /> {t("Loading…")}
+            </div>
+          )}
+          {indexes?.length === 0 && <div className="row dim">{t("No indexes")}</div>}
+          {indexes?.map((ix) => {
+            let keys = "";
+            try {
+              const n = parseJson(ix.spec);
+              const k = n.t === "obj" ? n.e.find(([x]) => x === "key")?.[1] : undefined;
+              keys = k ? compactJson(k) : "";
+            } catch {
+              /* shown without its keys */
+            }
+            return (
+              <div key={ix.name} className="row" title={ix.spec}>
+                <span style={{ width: 14, flexShrink: 0 }} />
+                <Hash size={12} className="muted" />
+                <span className="label">{ix.name}</span>
+                <span className="type">{keys}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 

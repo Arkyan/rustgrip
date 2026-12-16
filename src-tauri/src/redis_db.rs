@@ -12,24 +12,20 @@ use std::time::{Duration, Instant};
 
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncConnectionConfig, Cmd, Pipeline, ProtocolVersion, RedisConnectionInfo, RedisError, Value};
-use rustls::client::WebPkiServerVerifier;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use rustls::ClientConfig;
+use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
 
-use crate::config::{ConnectionConfig, SslMode};
-use crate::db::{client_certificate_error, client_identity, ssl_ca};
+use crate::config::ConnectionConfig;
 use crate::error::{Error, Result};
 use crate::redis_cmd::{
     Budget, Caution, Check, RBytes, Refusal, Reply, check_reply, check_score, classify, info_field, int_of, items_of,
     keyspace, server_error, split_line, text_of, to_reply, trim_partial_utf8,
 };
+use crate::tls::{client_config, server_name, tls_failure};
 use crate::tunnel::Tunnel;
 
 #[cfg(test)]
@@ -97,11 +93,6 @@ fn redis_error(e: RedisError) -> Error {
     }
 }
 
-/// A client certificate refused during the handshake reads like for the SQL databases.
-fn tls_failure(detail: &str) -> Error {
-    client_certificate_error(detail).unwrap_or_else(|| Error::msg(detail.to_owned()))
-}
-
 fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -121,151 +112,12 @@ pub fn database_index(cfg: &ConnectionConfig) -> Result<i64> {
 // ---- TLS -------------------------------------------------------------------
 
 /// Redis has no TLS negotiation (a TLS port only speaks TLS): "off" and "if available" connect
-/// without it, the other modes with it. The certificate is checked against the host name of the
-/// settings even through an SSH tunnel (the server is the same), which the SQL drivers can't do.
+/// without it, the other modes with it (see tls.rs). The certificate is checked against the host
+/// name of the settings even through an SSH tunnel (the server is the same).
 fn tls_config(cfg: &ConnectionConfig) -> Result<Option<(Arc<ClientConfig>, ServerName<'static>)>> {
-    let verify = match cfg.ssl_mode {
-        SslMode::Disable | SslMode::Prefer => return Ok(None),
-        SslMode::Require => None,
-        SslMode::VerifyCa => Some(false),
-        SslMode::VerifyFull => Some(true),
-    };
-    // ring, as for sqlx and russh (aws-lc-rs needs cmake / nasm to build on Windows). rustls
-    // deprecates it for lacking post-quantum key exchange; the SQL connections share that limit.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| Error::msg(e.to_string()))?;
-    let verifier: Arc<dyn ServerCertVerifier> = match verify {
-        None => Arc::new(AnyCertificate(provider.clone())),
-        Some(full) => {
-            let webpki = WebPkiServerVerifier::builder_with_provider(Arc::new(roots(cfg)?), provider)
-                .build()
-                .map_err(|e| Error::msg(e.to_string()))?;
-            if full { webpki } else { Arc::new(ChainOnly(webpki)) }
-        }
-    };
-    let builder = builder.dangerous().with_custom_certificate_verifier(verifier);
-    let config = match client_identity(cfg)? {
-        Some(id) => {
-            let certs = CertificateDer::pem_slice_iter(&id.cert)
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|e| Error::msg(format!("Can't read the client certificate: {e}")))?;
-            let key = PrivateKeyDer::from_pem_slice(&id.key)
-                .map_err(|_| Error::msg("The client key's type isn't supported (use RSA, ECDSA or Ed25519)"))?;
-            builder.with_client_auth_cert(certs, key).map_err(|e| tls_failure(&format!("{e:?}")))?
-        }
-        None => builder.with_no_client_auth(),
-    };
+    let Some(config) = client_config(cfg)? else { return Ok(None) };
     let host = if cfg.host.trim().is_empty() { "127.0.0.1" } else { cfg.host.trim() };
-    let name =
-        ServerName::try_from(host.to_owned()).map_err(|_| Error::msg(format!("\"{host}\" isn't a valid host name")))?;
-    Ok(Some((Arc::new(config), name)))
-}
-
-/// The CA file of the settings, or else the public roots (webpki-roots, as sqlx uses).
-fn roots(cfg: &ConnectionConfig) -> Result<RootCertStore> {
-    let mut store = RootCertStore::empty();
-    match ssl_ca(cfg) {
-        Some(path) => {
-            let pem =
-                std::fs::read(path).map_err(|e| Error::msg(format!("Can't read the CA certificate {path}: {e}")))?;
-            let certs: Vec<_> = CertificateDer::pem_slice_iter(&pem).filter_map(|c| c.ok()).collect();
-            if certs.is_empty() {
-                return Err(Error::msg(format!("{path} isn't a PEM certificate (-----BEGIN CERTIFICATE-----)")));
-            }
-            for c in certs {
-                store.add(c).map_err(|e| Error::msg(format!("Invalid CA certificate {path}: {e}")))?;
-            }
-        }
-        None => store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-    }
-    Ok(store)
-}
-
-/// "Required (certificate not checked)": encrypts, accepts any certificate. The handshake's
-/// signatures are still checked, so the server must hold the key of the certificate it sent.
-#[derive(Debug)]
-struct AnyCertificate(Arc<CryptoProvider>);
-
-impl ServerCertVerifier for AnyCertificate {
-    fn verify_server_cert(
-        &self,
-        _: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: &ServerName<'_>,
-        _: &[u8],
-        _: UnixTime,
-    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
-}
-
-/// "Verify certificate": the chain must lead to a trusted CA; the host name isn't checked.
-#[derive(Debug)]
-struct ChainOnly(Arc<WebPkiServerVerifier>);
-
-impl ServerCertVerifier for ChainOnly {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        ocsp: &[u8],
-        now: UnixTime,
-    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        match self.0.verify_server_cert(end_entity, intermediates, server_name, ocsp, now) {
-            Err(rustls::Error::InvalidCertificate(
-                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
-            )) => Ok(ServerCertVerified::assertion()),
-            other => other,
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls12_signature(message, cert, dss)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls13_signature(message, cert, dss)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_verify_schemes()
-    }
+    Ok(Some((config, server_name(host)?)))
 }
 
 // ---- types crossing to the frontend -----------------------------------------
