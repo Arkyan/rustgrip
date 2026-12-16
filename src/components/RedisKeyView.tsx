@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronsDown, ClipboardCopy, Clock, Eye, LoaderCircle, Pencil, Plus, RefreshCw, TextCursorInput, Trash2 } from "lucide-react";
 import { errorMessage } from "../api";
 import { escaped, formatBytes, formatTtl, hexDump, isText, prettyJson, redisApi, text, bytesOf, type Edit, type KeyMeta, type RBytes, type ReadPage, type StreamEntry } from "../redis";
@@ -48,25 +48,36 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
   const [rows, setRows] = useState<Rows | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What's typed, and what's read: the key is read again once typing pauses, not at each keystroke.
+  const [filterInput, setFilterInput] = useState("");
   const [filter, setFilter] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setFilter(filterInput), 250);
+    return () => clearTimeout(timer);
+  }, [filterInput]);
+  /** The latest read: an older one that answers after it is dropped. */
+  const reading = useRef(0);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
 
   /** First page (or the next one with `more`) of the key's content. */
   const load = useCallback(
     async (more?: Rows) => {
+      const id = ++reading.current;
+      const latest = () => id === reading.current;
       setLoading(true);
       setError(null);
       try {
         const m = await redisApi.keyMeta(connId, db, name);
+        if (!latest()) return;
         setMeta(m);
         if (!m.exists) return setRows(null);
         const page = await readPage(connId, db, name, m.kind, more, filter);
-        setRows((prev) => merge(more ? prev : null, page));
+        if (latest()) setRows((prev) => merge(more ? prev : null, page));
       } catch (e) {
-        setError(errorMessage(e));
+        if (latest()) setError(errorMessage(e));
       } finally {
-        setLoading(false);
+        if (latest()) setLoading(false);
       }
     },
     [connId, db, name, filter],
@@ -174,8 +185,8 @@ export function RedisKeyView({ connId, db, name, onGone, onChanged }: Props) {
               <input
                 className="text-input"
                 placeholder={rows.type === "hash" ? t("Filter fields (glob pattern)") : t("Filter members (glob pattern)")}
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                value={filterInput}
+                onChange={(e) => setFilterInput(e.target.value)}
               />
             </div>
           )}
