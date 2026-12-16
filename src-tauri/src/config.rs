@@ -17,6 +17,9 @@ pub enum DbKind {
     Mysql,
     Mariadb,
     Postgres,
+    /// Not SQL: its sessions, browsing and console are in redis_db.rs. `database` holds the
+    /// database index, `user` the optional ACL user.
+    Redis,
 }
 
 impl DbKind {
@@ -25,6 +28,7 @@ impl DbKind {
             DbKind::Sqlite => 0,
             DbKind::Mysql | DbKind::Mariadb => 3306,
             DbKind::Postgres => 5432,
+            DbKind::Redis => 6379,
         }
     }
 }
@@ -433,6 +437,10 @@ mod tests {
         assert!(matches!(ssh.auth, SshAuth::Key { ref path } if path == "~/.ssh/id"));
         assert_eq!(DbKind::Mariadb.default_port(), 3306);
         assert_eq!(DbKind::Postgres.default_port(), 5432);
+        assert_eq!(DbKind::Redis.default_port(), 6379);
+        let redis: ConnectionConfig =
+            serde_json::from_str(r#"{"name":"cache","kind":"redis","host":"h","database":"3"}"#).unwrap();
+        assert_eq!((redis.kind, redis.database.as_deref()), (DbKind::Redis, Some("3")));
     }
 
     #[test]
