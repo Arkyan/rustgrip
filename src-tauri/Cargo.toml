@@ -65,7 +65,7 @@ webpki-roots = "1"
 # Binary Redis values cross the IPC boundary as base64.
 base64 = "0.22"
 # MongoDB: the official driver. It needs a TLS backend at build time (rustls); its TLS stays
-# unused: connections with TLS go through mongo_tls.rs (the same rustls / ring setup as Redis),
+# unused: connections with TLS go through mongo_bridge.rs (the same rustls / ring setup as Redis),
 # handed to the driver as a SOCKS5 proxy. dns-resolver reads mongodb+srv:// URIs.
 mongodb = { version = "3.11", default-features = false, features = [
     "compat-3-3-0",
@@ -74,8 +74,8 @@ mongodb = { version = "3.11", default-features = false, features = [
     "dns-resolver",
     "socks5-proxy",
 ] }
-# Documents cross the IPC boundary as Extended JSON v2.
-bson = { version = "3.1", features = ["serde_json-1"] }
+# Documents cross the IPC boundary as Extended JSON v2, written and read by mongo_shell.rs.
+bson = "3.1"
 keyring = "4"
 # Same copy sqlx links (bundled); used for sqlite3_interrupt to cancel queries.
 libsqlite3-sys = "0.40"
