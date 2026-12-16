@@ -26,14 +26,14 @@ variable names one; without it, they are skipped.
 Passwords go in `RUSTGRIP_TEST_PG_PASSWORD`, `RUSTGRIP_TEST_MYSQL_PASSWORD` and `RUSTGRIP_TEST_MARIADB_PASSWORD`.
 
 **What they test**: the DDL view, dumps restored into an empty database (with views, triggers and generated
-columns on MySQL and MariaDB), results past the row cap, editable results, a schema compare round trip, and
-execution plans.
+columns on MySQL and MariaDB), results past the row cap, editable results, a schema compare round trip,
+execution plans, and console transactions.
 
 **What they touch** (created, then dropped):
-- Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, and the databases
+- Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, `rustgrip_tx_test`, and the databases
   `rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`.
 - MySQL and MariaDB: the databases `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`,
-  `rustgrip_explain_live`.
+  `rustgrip_explain_live`, `rustgrip_tx_test`.
 
 **Client certificates** (mutual TLS) need a server set up for them:
 - Postgres: `RUSTGRIP_TEST_PG_MTLS` and `RUSTGRIP_TEST_PG_MTLS_CERTS`; see `postgres_client_certificates` in
@@ -91,6 +91,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `db.rs`            | sessions for each database, running scripts, values to JSON, introspection, edits, Stop  |
 | `explain.rs`       | `EXPLAIN` / `ANALYZE` of one statement on the console's connection (rolled back on Postgres) |
 | `paging.rs`        | console results past the row cap: the paused row stream and its pages                    |
+| `tx.rs`            | console transactions: their state read from the server, Manual mode, Commit / Rollback   |
 | `result_source.rs` | which table a console result comes from (to edit it in place)                            |
 | `transfer.rs`      | export (CSV, JSON, SQL), schema dumps, CSV import                                        |
 | `ddl.rs`           | creation SQL of a table or view (DDL view, Postgres dump structure)                      |
@@ -121,6 +122,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `components/StructureEditor`, `RelationDialog`, `TableOps` | columns, relations, indexes, tables                             |
 | `components/ErDiagram`                                    | ER diagram                                                      |
 | `components/QueryBuilder`, `queryBuilder.ts`              | visual query builder, and its SQL                               |
+| `components/TxControls`, `transactions.ts`                | console transactions: Auto / Manual, Commit, Rollback, guards   |
 | `components/SchemaCompare`, `schemaDiff.ts`               | schema compare: the diff of two snapshots and the migration SQL |
 | `components/CommandPalette`, `HistoryPanel`, `FavoritesPanel`, `ImportDialog`, `UpdateBanner` | panels and dialogs |
 | `components/ErrorBoundary`                                | an error in a tab stays in that tab                             |

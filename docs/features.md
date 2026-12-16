@@ -85,13 +85,44 @@ dumps, CSV import (from a file on this computer), autocompletion, results past t
 
 ## Consoles
 
-- Like DataGrip's: each console has its own connection, so `USE`, `SET`, transactions and temporary tables last from
-  one run to the next. The SQL of each console is kept across restarts.
+- Like DataGrip's: the consoles run on a connection of their own (one per database connection, shared by its
+  consoles), so `USE`, `SET`, transactions and temporary tables last from one run to the next. The SQL of each
+  console is kept across restarts.
 - `Ctrl+Enter` runs the statement under the cursor (or the selection); `Ctrl+Shift+Enter` runs the whole script.
 - A script gives one result tab per statement. If a statement fails, the results before it are kept.
 - **Stop** (`Ctrl+F2`), with a live timer, cancels the query on the server: `KILL QUERY` on MySQL and MariaDB,
   `pg_cancel_backend` on Postgres, `sqlite3_interrupt` on SQLite. The console stays usable.
 - Open a `.sql` file in a new console.
+
+### Transactions
+
+- **Auto / Manual**, per console (in the toolbar; saved with the console). *Auto*: each statement is committed, as
+  usual. *Manual*: the first statement opens a transaction, and nothing is committed until **Commit**
+  (`Ctrl+Alt+Enter`); **Rollback** (`Ctrl+Alt+Z`) undoes it. Right-click the switch (or use the command palette)
+  for the mode of new consoles.
+  - Postgres and SQLite: `BEGIN` before the statements, unless the script starts with its own `BEGIN`, `COMMIT`,
+    `ROLLBACK`... or with a statement that can't run in a transaction (`VACUUM`, `CREATE DATABASE`). A `COMMIT`
+    typed in a script ends the transaction: the statements after it in that run are each committed.
+  - MySQL and MariaDB: `SET autocommit = 0`, so the server opens a new transaction by itself after a `COMMIT`, a
+    `ROLLBACK` or a statement that commits implicitly (DDL), even in the middle of a script. DDL still commits what
+    came before it: MySQL can't undo it.
+  - Back to Auto with a transaction open asks to commit or roll it back first.
+- **The state**, in both modes, comes from the server after each run, so a `BEGIN` or `COMMIT` typed by hand, an
+  error, a deadlock or Stop are seen: *Transaction open · 3 statements* in the status bar, a dot on the tab.
+  - Postgres: the backend's state in `pg_stat_activity` (or, when activity isn't tracked, asked on the console
+    connection). After an error, *Transaction failed: roll back*: Postgres refuses every statement until the
+    transaction ends, and Commit would roll it back anyway.
+  - MariaDB: `@@in_transaction`. MySQL: the console's current transaction in `performance_schema`
+    (`events_transactions_current`, on by default in MySQL 8); with the performance schema off, the state isn't
+    shown. SQLite: `sqlite3_get_autocommit`. SQLite over SSH: an empty `BEGIN`, refused inside a transaction.
+  - Stop: Postgres aborts the transaction; MySQL and MariaDB keep it open; SQLite may roll it back; SQLite over SSH
+    always does (the remote process ends).
+- **The consoles of a connection share its session**, so a transaction opened in one is open in the others (they
+  show it too).
+- **Before losing a transaction**, the app asks to commit or roll it back (or cancel): closing the last console of the
+  connection, disconnecting, or quitting.
+- *Explain Analyze* keeps working in a transaction (Postgres runs it in a savepoint that is rolled back). Commit and
+  Rollback finish a result still loading rows on the session first: it can't load more after that.
 
 ## Autocompletion
 
@@ -152,6 +183,9 @@ selection for its dialect, with [sql-formatter](https://github.com/sql-formatter
   - Editing works like in a table tab (cells, NULL, deleting rows, `Ctrl+S`), across the loaded pages.
   - Changes are saved in one transaction, on the key values as they were read. If a row changed or was deleted in
     the meantime, nothing is saved.
+  - In a console in Manual mode, or while a transaction is open on its session, the changes go into that
+    transaction (in a savepoint, undone alone if a row doesn't match), and are committed with it. Saving them on
+    another connection would wait for the locks the transaction holds, or not see its changes.
   - Running the query again asks before dropping unsaved changes.
 
 ## Data editor

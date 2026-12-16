@@ -7,11 +7,14 @@ import { ResultGrid } from "./ResultGrid";
 import { PendingBar, useSaveShortcut } from "./PendingBar";
 import { toast } from "./Toasts";
 import { t } from "../i18n";
+import { refreshTx, sessionDrained, txApi, txStore } from "../transactions";
 
 /** What a console result needs to be edited in place. */
 export interface ConsoleEditing {
   tabId: string;
   connId: string;
+  /** The console's Manual transaction mode: edits go into its transaction. */
+  manual?: boolean;
   /** Replaces result `index` of the console's run once changes are saved. */
   onPatch: (index: number, set: StatementResult) => void;
 }
@@ -44,8 +47,20 @@ export function EditableResult({ result, index, statement, running, editing }: {
     const changes = buildChanges({ rows: result.rows, columns: source.columns, key: source.key, edits, deleted });
     setSaving(true);
     try {
-      // Every statement must hit exactly one row, or nothing is saved (backend).
-      await api.applyChanges(editing.connId, source.namespace, source.table, changes);
+      // Every statement must hit exactly one row, or nothing is saved (backend). In a transaction
+      // (Manual mode, or one opened by hand), the edits join it, uncommitted until Commit.
+      const tx = txStore.get(editing.connId);
+      if (editing.manual || tx.open) {
+        sessionDrained(editing.connId);
+        try {
+          await txApi.applyConsoleChanges(editing.connId, source.namespace, source.table, changes, !!editing.manual);
+        } finally {
+          await refreshTx(editing.connId);
+        }
+        txStore.update(editing.connId, txStore.get(editing.connId), changes.updates.length + changes.deletes.length + changes.inserts.length);
+      } else {
+        await api.applyChanges(editing.connId, source.namespace, source.table, changes);
+      }
       toast.success(savedSummary(changes));
       editing.onPatch(index, applySaved(result, edits, deleted));
       set(NO_EDITS);

@@ -207,6 +207,13 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // Console transactions
+  "The transaction had failed (an error aborted it), so it was rolled back: nothing was committed":
+    "La transaction avait échoué (une erreur l'a interrompue), elle a donc été annulée : rien n'a été validé",
+  "The console's transaction failed (an error aborted it): roll it back before saving":
+    "La transaction de la console a échoué (une erreur l'a interrompue) : annulez-la avant d'enregistrer",
+  "Couldn't tell whether the console is in a transaction: nothing was saved":
+    "Impossible de savoir si la console est dans une transaction : rien n'a été enregistré",
   // MongoDB
   "This is a MongoDB connection: SQL features don't apply to it": "C'est une connexion MongoDB : les fonctions SQL ne s'y appliquent pas",
   "This isn't a MongoDB connection": "Ce n'est pas une connexion MongoDB",

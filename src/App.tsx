@@ -23,6 +23,7 @@ import { resultEdits } from "./resultEdit";
 import { redisApi } from "./redis";
 import { commandLines } from "./redisCommands";
 import { appendRun, cautionText, runError, toConfirm, type RedisLog } from "./redisConsole";
+import { defaultTxMode, onSessionDrained, ranStatements, refreshTx, settleTransactions, txStore, type TxMode } from "./transactions";
 import { DEFAULT_DB, appendMongoRun, cautionText as mongoCaution, mongoApi, mongoRunError, toConfirm as mongoToConfirm, type MongoLog } from "./mongo";
 
 export interface ConsoleTab {
@@ -45,6 +46,8 @@ export interface ConsoleTab {
   query?: QbQuery;
   /** Target of a "compare" tab. */
   compare?: { targetConnId: string; targetNamespace: string };
+  /** SQL console: Manual transactions (absent: Auto). */
+  txMode?: TxMode;
 }
 
 export interface ConnState {
@@ -104,6 +107,9 @@ export default function App() {
   tabsRef.current = tabs;
   const runsRef = useRef(runs);
   runsRef.current = runs;
+  const connectionsRef = useRef(connections);
+  connectionsRef.current = connections;
+  const connName = (id: string) => connectionsRef.current.find((c) => c.id === id)?.name ?? "?";
 
   useEffect(() => {
     api.listConnections().then(setConnections, (e) => toast.error(errorMessage(e)));
@@ -126,6 +132,8 @@ export default function App() {
     setConn((s) => ({ ...s, [id]: { ...s[id], status: "connecting", error: undefined } }));
     try {
       const info = await api.connect(id);
+      // A session kept by the backend may be in a transaction (errors: not a SQL session).
+      refreshTx(id);
       setConn((s) => ({ ...s, [id]: { status: "connected", info } }));
       return info;
     } catch (e) {
@@ -137,9 +145,13 @@ export default function App() {
   }, []);
 
   const disconnect = useCallback(async (id: string, byUser = false) => {
+    // Closing the session ends its transaction: commit or roll it back first.
+    if (!(await settleTransactions([id], (c) => connName(c), "disconnect"))) return false;
     await api.disconnect(id).catch(() => {});
+    txStore.clear(id);
     schema.clear(id);
     setConn((s) => ({ ...s, [id]: { status: "idle", ...(byUser ? { byUser } : {}) } }));
+    return true;
   }, []);
 
   const openConsole = useCallback(
@@ -158,6 +170,7 @@ export default function App() {
         namespace: namespace ?? (c?.database || (redis ? "0" : mongo ? DEFAULT_DB : null)),
         title: c ? (sameConn ? `${c.name} (${sameConn + 1})` : c.name) : "Console",
         sql,
+        ...(kind === "console" && defaultTxMode() === "manual" ? { txMode: "manual" as const } : {}),
       };
       setTabs((t) => [...t, tab]);
       setActive(tab.id);
@@ -182,9 +195,15 @@ export default function App() {
   );
 
   /** Closes several tabs at once; the active tab moves to the nearest survivor. */
-  const closeTabs = useCallback((ids: string[]) => {
+  const closeTabs = useCallback(async (ids: string[]) => {
     if (!ids.length) return;
     const gone = new Set(ids);
+    // The last console of a connection with a transaction open: commit or roll it back first
+    // (other consoles of the connection share its session, and show the transaction).
+    const sqlConsole = (x: ConsoleTab) => (x.kind ?? "console") === "console" && !!x.connId;
+    const closing = tabsRef.current.filter((x) => gone.has(x.id) && sqlConsole(x)).map((x) => x.connId!);
+    const last = closing.filter((c) => !tabsRef.current.some((x) => !gone.has(x.id) && sqlConsole(x) && x.connId === c));
+    if (!(await settleTransactions(last, connName, "close"))) return;
     ids.forEach(disposeModel);
     ids.forEach(resultEdits.clear);
     // A result left open past the row cap holds its connection: let it go.
@@ -466,7 +485,8 @@ export default function App() {
       cancelledTabs.current.delete(tabId);
       setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt, explaining: undefined } }));
       try {
-        const result = await api.execute(tab.connId, sql, tab.namespace);
+        const result = await api.execute(tab.connId, sql, tab.namespace, tab.txMode === "manual");
+        txStore.update(tab.connId, result.tx, ranStatements(result));
         setRuns((r) => ({ ...r, [tabId]: { running: false, result, sql, cancelled: r[tabId]?.cancelled } }));
         const withRows = result.results.filter((x) => x.columns.length);
         history.add({
@@ -484,6 +504,7 @@ export default function App() {
         if (/^\s*(create|alter|drop|rename)\b/im.test(sql)) schema.clear(tab.connId);
       } catch (e) {
         setRuns((r) => ({ ...r, [tabId]: { running: false, result: { results: [], error: errorMessage(e), elapsedMs: 0 } } }));
+        refreshTx(tab.connId);
       }
     },
     [conn, connect, connections, runRedis, runMongo],
@@ -514,7 +535,9 @@ export default function App() {
       try {
         const out = await api.explain(tab.connId, sql, tab.namespace, analyze);
         setRuns((r) => ({ ...r, [tabId]: { running: false, explain: out, sql } }));
+        refreshTx(tab.connId);
       } catch (e) {
+        refreshTx(tab.connId);
         setRuns((r) => ({
           ...r,
           [tabId]: { running: false, sql, cancelled: r[tabId]?.cancelled, result: { results: [], error: errorMessage(e), elapsedMs: 0 } },
@@ -574,6 +597,8 @@ export default function App() {
     } finally {
       loading.current.delete(tabId);
       update({ loading: undefined });
+      // Once the result is read to its end, the state can be read again.
+      refreshTx(connId);
     }
   }, []);
 
@@ -630,6 +655,48 @@ export default function App() {
       toast.error(errorMessage(e));
     }
   };
+
+  // Commit, Rollback and edits saved in a transaction finish what was paused on the session:
+  // the results reading from it can't load more rows.
+  useEffect(
+    () =>
+      onSessionDrained((connId) =>
+        setRuns((r) => {
+          let next = r;
+          for (const tab of tabsRef.current) {
+            const res = r[tab.id]?.result;
+            if (tab.connId === connId && res && pagedIndex(res) >= 0) next = { ...next, [tab.id]: { ...next[tab.id], result: dropCursor(res) } };
+          }
+          return next;
+        }),
+      ),
+    [],
+  );
+
+  // Quitting with a transaction open asks first (not in the browser's mocked backend).
+  useEffect(() => {
+    if (!(window as any).__TAURI_INTERNALS__?.metadata) return;
+    let off: (() => void) | undefined;
+    let disposed = false;
+    let quitting = false;
+    import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+      const w = getCurrentWindow();
+      const unlisten = await w.onCloseRequested(async (e) => {
+        if (quitting || !txStore.open().length) return;
+        e.preventDefault();
+        if (await settleTransactions(txStore.open(), connName, "quit")) {
+          quitting = true;
+          await w.destroy();
+        }
+      });
+      if (disposed) unlisten();
+      else off = unlisten;
+    });
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => commands.on("palette:open", () => setPaletteOpen(true)), []);

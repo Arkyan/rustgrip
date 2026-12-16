@@ -28,6 +28,7 @@ import { openMenu } from "./ContextMenu";
 import { t } from "../i18n";
 import { getKeywordCase, KEYWORD_CASES, setKeywordCase } from "../formatPrefs";
 import { resultEdits } from "../resultEdit";
+import { TxControls, TxTabMark } from "./TxControls";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -274,6 +275,7 @@ export function Workspace(p: Props) {
                 <SquareTerminal size={14} />
               )}
               <span className="tab-title">{tb.title}</span>
+              {(tb.kind ?? "console") === "console" && isSql(c?.kind) && <TxTabMark connId={tb.connId} />}
               {p.runs[tb.id]?.running && <LoaderCircle size={12} className="spin" />}
               <button
                 className="tab-close"
@@ -458,6 +460,12 @@ export function Workspace(p: Props) {
               </button>
             </div>
             <div className="sep" />
+            {tab.connId && (
+              <>
+                <TxControls connId={tab.connId} connName={connection?.name ?? ""} mode={tab.txMode ?? "auto"} onMode={(txMode) => p.onUpdate(tab.id, { txMode })} />
+                <div className="sep" />
+              </>
+            )}
             <div className="tb-group tb-pickers" role="group" aria-label={t("Connection")}>
               <select
                 className="select"
@@ -526,7 +534,7 @@ export function Workspace(p: Props) {
                 run={run}
                 key={tab.id}
                 paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
-                editing={tab.connId ? { tabId: tab.id, connId: tab.connId, onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
+                editing={tab.connId ? { tabId: tab.id, connId: tab.connId, manual: tab.txMode === "manual", onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
                 onExplainAgain={
                   run?.sql && tab.connId
                     ? (withAnalyze) => {

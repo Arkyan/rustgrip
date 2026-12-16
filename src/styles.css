@@ -683,6 +683,17 @@ mark.hl {
   border-radius: 50%;
   background: var(--accent);
 }
+/* A transaction open on the console's connection. */
+.tab-tx {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.tab-tx.aborted {
+  background: var(--err);
+}
 .tab.dirty .tab-close > svg {
   visibility: hidden;
 }
@@ -827,6 +838,26 @@ mark.hl {
   flex-shrink: 0;
 }
 .cs-item.err {
+  color: var(--err);
+}
+/* An open transaction (TxControls.tsx). */
+.cs-item.warn {
+  color: var(--warn);
+  font-weight: 550;
+}
+.cs-link {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tx-mode button.on.manual {
+  color: var(--warn);
+}
+.tx-controls .tx-urgent:not(:disabled) {
   color: var(--err);
 }
 .cs-conn {

@@ -283,8 +283,25 @@ const handlers: Record<string, (a: any) => unknown> = {
   cancel_query: () => {
     cancelSlow?.();
   },
+  // Transactions (src/transactions.ts): BEGIN / COMMIT / ROLLBACK typed by hand, Manual mode,
+  // and "fail" in a script aborts a transaction on the Postgres demo connection.
+  tx_state: ({ id }) => mockTx[id] ?? CLOSED_TX,
+  end_transaction: ({ id, commit }) => {
+    const was = mockTx[id];
+    mockTx[id] = CLOSED_TX;
+    if (commit && was?.aborted) throw "The transaction had failed (an error aborted it), so it was rolled back: nothing was committed";
+    return CLOSED_TX;
+  },
+  apply_console_changes: (args) => {
+    mockTx[args.id] = { open: true, aborted: false };
+    return handlers.apply_changes(args);
+  },
   // Any script containing SLEEP runs until it's cancelled (or 30 s), to try the Stop button.
-  execute: async ({ sql }) => {
+  execute: async (args) => {
+    const out = (await handlers.runScript(args)) as { error: string | null };
+    return { ...out, tx: mockTxAfter(args.id, args.sql, !!args.manual, !!out.error) };
+  },
+  runScript: async ({ sql }) => {
     if (/sleep/i.test(sql)) {
       const cancelled = await new Promise<boolean>((resolve) => {
         const t = setTimeout(() => resolve(false), 30000);
@@ -381,6 +398,20 @@ const handlers: Record<string, (a: any) => unknown> = {
   ...mongoHandlers,
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
+
+const CLOSED_TX = { open: false, aborted: false };
+const mockTx: Record<string, { open: boolean; aborted: boolean }> = {};
+function mockTxAfter(id: string, sql: string, manual: boolean, failed: boolean) {
+  const last = sql.trim().split(/;\s*/).filter(Boolean).at(-1) ?? "";
+  const was = mockTx[id] ?? CLOSED_TX;
+  let next = was;
+  if (/^(commit|rollback|end)\b/i.test(last)) next = CLOSED_TX;
+  else if (/^(begin|start transaction)\b/i.test(last) || manual) next = { open: true, aborted: false };
+  if (/\bfail\b/i.test(sql) && id === "pg-prod" && next.open) next = { open: true, aborted: true };
+  else if (was.aborted && next.open) next = was;
+  mockTx[id] = next;
+  return failed && !next.open ? was : next;
+}
 
 const MANY_ROWS = 25_000;
 let mockCursor: { id: number; next: number } | null = null;
