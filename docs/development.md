@@ -92,7 +92,8 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `explain.rs`       | `EXPLAIN` / `ANALYZE` of one statement on the console's connection (rolled back on Postgres) |
 | `paging.rs`        | console results past the row cap: the paused row stream and its pages                    |
 | `result_source.rs` | which table a console result comes from (to edit it in place)                            |
-| `transfer.rs`      | export (CSV, JSON, SQL), schema dumps, CSV import                                        |
+| `transfer.rs`      | export (CSV, JSON, SQL, Excel), schema dumps, CSV import                                 |
+| `xlsx.rs`          | Excel workbooks written as they stream (zip parts, sheet XML, typed cells)               |
 | `ddl.rs`           | creation SQL of a table or view (DDL view, Postgres dump structure)                      |
 | `pgdump.rs`        | Postgres dumps: types, functions, views, triggers, privileges, dependency order          |
 | `rebuild.rs`       | SQLite table rebuilds (`CREATE TABLE` parser, 12-step procedure)                         |
@@ -117,6 +118,8 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `components/Workspace`                                    | tabs, toolbar, editor and results                               |
 | `components/SqlEditor`                                    | Monaco (one model per console)                                  |
 | `components/ResultGrid`                                   | the virtualized grid                                            |
+| `components/RecordView`, `GridFooter`                     | the grid's record and transposed views; selection aggregates    |
+| `gridFormats.ts`, `gridAggregate.ts`, `gridPaste.ts`      | copy as (TSV, CSV, SQL, JSON...), aggregates, pasting rows      |
 | `components/TableView`, `DdlView`                         | data editor (pages, filter, cell edits); the DDL tab            |
 | `components/StructureEditor`, `RelationDialog`, `TableOps` | columns, relations, indexes, tables                             |
 | `components/ErDiagram`                                    | ER diagram                                                      |
