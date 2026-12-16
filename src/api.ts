@@ -2,7 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RebuildSpec } from "./ddl";
 import { translateBackend } from "./i18n";
 
-export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
+export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres" | "redis";
+
+/** SQL databases get the schema tree, SQL consoles, table tabs, dumps...; Redis its key browser
+ *  and command console (see redis.ts). */
+export const isSql = (kind: DbKind | null | undefined) => kind !== "redis";
 
 /** "agent": the keys of the user's SSH agent (OpenSSH agent / Pageant, SSH_AUTH_SOCK). */
 export type SshAuth = { type: "password" } | { type: "key"; path: string } | { type: "agent" };
@@ -323,6 +327,7 @@ export const KIND_LABEL: Record<DbKind, string> = {
   mysql: "MySQL",
   mariadb: "MariaDB",
   postgres: "PostgreSQL",
+  redis: "Redis",
 };
 
 export const DEFAULT_PORT: Record<DbKind, number> = {
@@ -330,6 +335,7 @@ export const DEFAULT_PORT: Record<DbKind, number> = {
   mysql: 3306,
   mariadb: 3306,
   postgres: 5432,
+  redis: 6379,
 };
 
 export function quoteIdent(kind: DbKind, name: string): string {

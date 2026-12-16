@@ -2,6 +2,8 @@
 // (`npm run dev`, outside Tauri). Never bundled into the app: main.tsx only
 // imports it in dev mode when the Tauri runtime is absent.
 
+import { redisHandlers } from "./redisMock";
+
 type Row = (string | number | null)[];
 type Col = { name: string; typeName: string; dataType: string; primaryKey: boolean; extra: string | null };
 
@@ -97,6 +99,8 @@ let connections: (typeof connection)[] = [
   { ...connection, id: "pg-prod", name: "Billing (production)", kind: "postgres", host: "db.internal", port: 5432, user: "app", filePath: "", color: "#3B82F6", folder: "Billing" },
   { ...connection, id: "maria-stats", name: "Analytics", kind: "mariadb", host: "127.0.0.1", port: 3306, user: "stats", filePath: "", color: "#A855F7", folder: "Billing" },
   { ...connection, id: "mysql-legacy", name: "Legacy CRM", kind: "mysql", host: "127.0.0.1", port: 3307, user: "crm", filePath: "", color: "#EAB308", folder: "Billing" },
+  // Answered by redisMock.ts.
+  { ...connection, id: "redis-cache", name: "Cache & queues", kind: "redis", host: "127.0.0.1", port: 6379, user: "", filePath: "", color: "#06B6D4", folder: "Shop" },
 ];
 let folders = ["Shop", "Billing", "Empty project"];
 
@@ -141,7 +145,10 @@ const handlers: Record<string, (a: any) => unknown> = {
     if (folder && !folders.includes(folder)) folders.push(folder);
     return c;
   },
-  connect: () => ({ version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null }),
+  connect: ({ id }) =>
+    connections.find((c) => c.id === id)?.kind === "redis"
+      ? { version: "Redis 7.4.1 (mock)", namespaces: Array.from({ length: 16 }, (_, i) => String(i)), tunnelPort: null }
+      : { version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null },
   list_namespaces: () => ["main"],
   list_tables: () => Object.keys(tables).map((name) => ({ name, kind: "table" })),
   list_columns: ({ table }) =>
@@ -331,6 +338,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   read_text_file: () => "-- opened from a file\nSELECT 1;",
   save_text_file: ({ path }) => console.info("[mock] save", path),
+  ...redisHandlers,
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
 

@@ -283,6 +283,8 @@ export const TYPE_SUGGESTIONS: Record<DbKind, string[]> = {
   mariadb: ["int", "bigint", "tinyint(1)", "smallint", "decimal(10,2)", "float", "double", "varchar(255)", "char(36)", "text", "mediumtext", "longtext", "json", "date", "datetime", "timestamp", "time", "blob", "longblob", "enum('a','b')"],
   postgres: ["integer", "bigint", "smallint", "serial", "bigserial", "numeric(10,2)", "real", "double precision", "boolean", "varchar(255)", "text", "uuid", "json", "jsonb", "date", "timestamp", "timestamptz", "time", "bytea", "text[]"],
   sqlite: ["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC", "BOOLEAN", "DATETIME", "DATE"],
+  // No tables on Redis.
+  redis: [],
 };
 
 /** One column of the "New table" dialog. */

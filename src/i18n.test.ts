@@ -60,6 +60,19 @@ describe("i18n", () => {
     );
   });
 
+  it("translates Redis errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("This is a Redis connection: SQL features don't apply to it")).toBe("C'est une connexion Redis : les fonctions SQL ne s'y appliquent pas");
+    expect(translateBackend("The key is now a hash, not a list")).toBe("La clé est maintenant de type hash, pas list");
+    expect(translateBackend('A key named "user:1" already exists')).toBe("Une clé nommée « user:1 » existe déjà");
+    expect(translateBackend('"abc" isn\'t a number')).toBe("« abc » n'est pas un nombre");
+    expect(
+      translateBackend("Connection lost: broken pipe. The console reconnects on the next command (SELECT, MULTI and the other session state start over)."),
+    ).toBe("Connexion perdue : broken pipe. La console se reconnecte à la prochaine commande (SELECT, MULTI et le reste de l'état de session repartent de zéro).");
+    // Server errors pass through.
+    expect(translateBackend("WRONGTYPE Operation against a key holding the wrong kind of value")).toBe("WRONGTYPE Operation against a key holding the wrong kind of value");
+  });
+
   it("translates TLS client certificate errors", () => {
     setLang("fr", false);
     expect(translateBackend("The server rejected the client certificate (UnknownCA)")).toBe("Le serveur a refusé le certificat client (UnknownCA)");

@@ -5,6 +5,7 @@ import { schema } from "./schema";
 import { analyze, dialectOf, quoteName } from "./sqlContext";
 import { buildCompletions, expandStar, type Need, type SchemaLookup, type SuggestionKind } from "./sqlCompletion";
 import { t } from "./i18n";
+import { REDIS_COMMANDS, commandNames, commandOf, splitRedisLine, subcommands } from "./redisCommands";
 import { monacoTheme, onThemeChange } from "./theme";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -243,5 +244,118 @@ monaco.languages.setMonarchTokensProvider("json-lite", {
       [/\b(?:true|false|null)\b/, "keyword"],
       [/[{}[\],:]/, "delimiter"],
     ],
+  },
+});
+
+// ---- Redis console ------------------------------------------------------------
+// One command per line, redis-cli quoting. Command names are keywords, upper-case option words
+// of the command table (EX, NX, MATCH, WITHSCORES...) are predefined words.
+
+const redisHeads = [...new Set(REDIS_COMMANDS.map(([n]) => n.split(" ")[0].toLowerCase()))];
+const redisOptions = [
+  ...new Set(REDIS_COMMANDS.flatMap(([n, args]) => [...n.split(" ").slice(1), ...(args.match(/\b[A-Z][A-Z0-9_-]+\b/g) ?? [])]).map((w) => w.toLowerCase())),
+].filter((w) => !redisHeads.includes(w));
+
+monaco.languages.register({ id: "redis" });
+monaco.languages.setLanguageConfiguration("redis", {
+  comments: { lineComment: "#" },
+  autoClosingPairs: [
+    { open: '"', close: '"', notIn: ["string"] },
+    { open: "'", close: "'", notIn: ["string"] },
+  ],
+});
+monaco.languages.setMonarchTokensProvider("redis", {
+  ignoreCase: true,
+  commands: redisHeads,
+  options: redisOptions,
+  tokenizer: {
+    root: [
+      [/#.*$/, "comment"],
+      [/"/, "string", "@dq"],
+      [/'/, "string", "@sq"],
+      [/-?\d+(?:\.\d+)?(?=\s|$)/, "number"],
+      [/[A-Za-z][\w.-]*(?=\s|$)/, { cases: { "@commands": "keyword", "@options": "predefined", "@default": "identifier" } }],
+      [/[^\s"']+/, "identifier"],
+    ],
+    dq: [
+      [/\\(?:x[0-9a-fA-F]{2}|.)/, "string.escape"],
+      [/[^"\\]+/, "string"],
+      [/"/, "string", "@pop"],
+    ],
+    sq: [
+      [/\\'/, "string.escape"],
+      [/[^'\\]+/, "string"],
+      [/\\/, "string"],
+      [/'/, "string", "@pop"],
+    ],
+  },
+});
+
+monaco.languages.registerCompletionItemProvider("redis", {
+  triggerCharacters: [" "],
+  provideCompletionItems(model, position) {
+    const line = model.getLineContent(position.lineNumber);
+    const before = line.slice(0, position.column - 1);
+    const tokens = splitRedisLine(before);
+    if (tokens.some((t) => t.open)) return { suggestions: [] };
+    // The word being typed (or none, after a space) and the words before it.
+    const typing = /\S$/.test(before) && tokens.length ? tokens[tokens.length - 1] : null;
+    const words = (typing ? tokens.slice(0, -1) : tokens).map((t) => t.value);
+    const range = new monaco.Range(position.lineNumber, typing ? typing.start + 1 : position.column, position.lineNumber, position.column);
+    const upper = typing?.value === typing?.value.toLowerCase() && typing?.value ? (s: string) => s.toLowerCase() : (s: string) => s;
+    if (!words.length) {
+      return {
+        suggestions: commandNames().map((c) => ({
+          label: c.name,
+          kind: monaco.languages.CompletionItemKind.Keyword,
+          detail: `${c.name} ${c.args}`.trim(),
+          documentation: c.summary,
+          insertText: upper(c.name),
+          range,
+        })),
+      };
+    }
+    if (words.length === 1) {
+      const subs = subcommands(words[0]);
+      if (subs.length) {
+        return {
+          suggestions: subs.map((c) => ({
+            label: c.name,
+            kind: monaco.languages.CompletionItemKind.Method,
+            detail: `${words[0].toUpperCase()} ${c.name} ${c.args}`.trim(),
+            documentation: c.summary,
+            insertText: upper(c.name),
+            range,
+          })),
+        };
+      }
+    }
+    // Option words of the command's syntax.
+    const cmd = commandOf(words);
+    const opts = [...new Set(cmd?.args.match(/\b[A-Z][A-Z0-9_-]+\b/g) ?? [])];
+    return {
+      suggestions: opts.map((o) => ({
+        label: o,
+        kind: monaco.languages.CompletionItemKind.Property,
+        detail: `${cmd!.name} ${cmd!.args}`,
+        insertText: upper(o),
+        range,
+      })),
+    };
+  },
+});
+
+monaco.languages.registerHoverProvider("redis", {
+  provideHover(model, position) {
+    const line = model.getLineContent(position.lineNumber);
+    const tokens = splitRedisLine(line);
+    const cmd = commandOf(tokens.slice(0, 2).map((t) => t.value));
+    if (!cmd) return null;
+    const last = cmd.name.includes(" ") ? tokens[1] : tokens[0];
+    if (position.column - 1 < tokens[0].start || position.column - 1 > last.end) return null;
+    return {
+      range: new monaco.Range(position.lineNumber, tokens[0].start + 1, position.lineNumber, last.end + 1),
+      contents: [{ value: `\`${cmd.name} ${cmd.args}\`` }, { value: cmd.summary }],
+    };
   },
 });

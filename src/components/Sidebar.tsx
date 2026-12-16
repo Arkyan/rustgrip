@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
-  FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
+  FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, KeySquare, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
   SquareTerminal, SunMoon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow,
 } from "lucide-react";
 import { openMenu, type MenuItem } from "./ContextMenu";
@@ -12,6 +12,7 @@ import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
 import { compareSchema } from "./SchemaCompare";
 import { GitCompareArrows } from "lucide-react";
 import { api, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
+import { redisApi, type RedisDb } from "../redis";
 import { schema } from "../schema";
 import type { ConnState } from "../App";
 import { toast } from "./Toasts";
@@ -45,6 +46,8 @@ interface Props {
   onTableDropped: (connId: string, namespace: string, table: string) => void;
   onOpenDiagram: (connId: string, namespace: string) => void;
   onOpenBuilder: (connId: string, namespace: string) => void;
+  /** Redis: the key browser of a database. */
+  onOpenKeys: (connId: string, db: number) => void;
 }
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -328,6 +331,9 @@ function ConnectionNode({
   folderMenu: MenuItem[];
 }) {
   const [open, setOpen] = useState(false);
+  // Bumped by "Refresh" on a Redis connection: its databases are read again.
+  const [redisRefresh, setRedisRefresh] = useState(0);
+  const redis = c.kind === "redis";
   const status = state?.status ?? "idle";
   const namespaces = state?.info?.namespaces ?? [];
   const sorted = [...namespaces].sort((a, b) => Number(SYSTEM_SCHEMAS.has(a)) - Number(SYSTEM_SCHEMAS.has(b)));
@@ -357,7 +363,8 @@ function ConnectionNode({
         onContextMenu={(e) =>
           openMenu(e, [
             { label: t("New console"), icon: <SquareTerminal size={13} />, run: () => p.onOpenConsole(c.id) },
-            {
+            redis && { label: t("Browse keys"), icon: <KeySquare size={13} />, run: () => p.onOpenKeys(c.id, Number(c.database) || 0) },
+            !redis && {
               label: t("Open SQL file…"),
               icon: <FileCode size={13} />,
               run: async () => {
@@ -369,7 +376,15 @@ function ConnectionNode({
             status === "connected"
               ? { label: t("Disconnect"), icon: <Unplug size={13} />, run: () => p.onDisconnect(c.id) }
               : { label: t("Connect"), icon: <Plug size={13} />, run: () => p.onConnect(c.id) },
-            status === "connected" && {
+            status === "connected" && redis && {
+              label: t("Refresh"),
+              icon: <RefreshCw size={13} />,
+              run: () => {
+                setOpen(true);
+                setRedisRefresh((n) => n + 1);
+              },
+            },
+            status === "connected" && !redis && {
               label: t("Refresh schema"),
               icon: <RefreshCw size={13} />,
               run: async () => {
@@ -425,7 +440,12 @@ function ConnectionNode({
           </button>
         </span>
       </div>
-      {open && status === "connected" && (
+      {open && status === "connected" && redis && (
+        <div className="children">
+          <RedisDatabases c={c} refresh={redisRefresh} onOpenKeys={p.onOpenKeys} onOpenConsole={p.onOpenConsole} />
+        </div>
+      )}
+      {open && status === "connected" && !redis && (
         <div className="children">
           {sorted.map((ns) => (
             <NamespaceNode
@@ -450,6 +470,51 @@ function ConnectionNode({
   );
 }
 
+
+/** A Redis connection's databases with their key counts (INFO keyspace); a click opens the key browser. */
+function RedisDatabases({ c, refresh, onOpenKeys, onOpenConsole }: { c: ConnectionConfig; refresh: number; onOpenKeys: Props["onOpenKeys"]; onOpenConsole: Props["onOpenConsole"] }) {
+  const [dbs, setDbs] = useState<RedisDb[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setError(null);
+    redisApi.databases(c.id).then(setDbs, (e) => setError(errorMessage(e)));
+  }, [c.id, refresh]);
+  if (error) return <div className="error-line">{error}</div>;
+  if (!dbs)
+    return (
+      <div className="row dim">
+        <LoaderCircle size={13} className="spin" /> {t("Loading…")}
+      </div>
+    );
+  return (
+    <>
+      {dbs.map((d) => (
+        <div
+          key={d.index}
+          className={`row ${d.keys ? "" : "dim"}`}
+          onClick={() => onOpenKeys(c.id, d.index)}
+          title={tn(d.keys, "{n} key", "{n} keys") + (d.expires ? ` · ${t("{n} with a TTL", { n: d.expires })}` : "")}
+          onContextMenu={(e) =>
+            openMenu(e, [
+              { label: t("Browse keys"), icon: <KeySquare size={13} />, run: () => onOpenKeys(c.id, d.index) },
+              { label: t("New console"), icon: <SquareTerminal size={13} />, run: () => onOpenConsole(c.id, String(d.index)) },
+            ])
+          }
+        >
+          <span style={{ width: 14, flexShrink: 0 }} />
+          <Database size={14} className="muted" />
+          <span className="label">db{d.index}</span>
+          {d.keys > 0 && <span className="count">{d.keys.toLocaleString()}</span>}
+          <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+            <button className="icon-btn" title={t("New console")} onClick={() => onOpenConsole(c.id, String(d.index))}>
+              <SquareTerminal size={13} />
+            </button>
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
 
 function NamespaceNode(props: {
   c: ConnectionConfig;
@@ -695,7 +760,7 @@ function TableNode({ c, ns, t: tb, onOpenConsole, onOpenTable, onTableRenamed, o
                 ])
               }
             >
-              <span className="chev-space" />
+              <span style={{ width: 14, flexShrink: 0 }} />
               {col.primaryKey ? <KeyRound size={12} className="ic-key" /> : <span className="col-dot" />}
               <span className="label">{col.name}</span>
               <span className="type">

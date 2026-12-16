@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
-import type { ConnectionConfig, TableInfo } from "../api";
+import { ArrowUpCircle, Eye, GitCompareArrows, History, KeySquare, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
+import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
 import { KindIcon } from "./KindIcon";
@@ -38,6 +38,7 @@ interface Props {
   onNewConnection: () => void;
   onHistory: () => void;
   onOpenBuilder: (connId: string, ns: string | null) => void;
+  onOpenKeys: (connId: string, db: number) => void;
   onCloseAll: () => void;
   quote: (connId: string, name: string) => string;
 }
@@ -74,7 +75,7 @@ export function CommandPalette(p: Props) {
     const found: { connId: string; ns: string; t: TableInfo }[] = [];
     for (const c of p.connections) {
       const info = p.conn[c.id]?.info;
-      if (p.conn[c.id]?.status !== "connected" || !info) continue;
+      if (p.conn[c.id]?.status !== "connected" || !info || !isSql(c.kind)) continue;
       for (const ns of info.namespaces.filter((n) => !SYSTEM_SCHEMAS.has(n)).slice(0, 40)) {
         jobs.push(
           schema.tables(c.id, ns).then(
@@ -111,7 +112,7 @@ export function CommandPalette(p: Props) {
     for (const tab of p.tabs) {
       out.push({
         key: `tab:${tab.id}`,
-        icon: tab.kind === "table" ? <Table size={14} /> : <SquareTerminal size={14} />,
+        icon: tab.kind === "table" ? <Table size={14} /> : tab.kind === "keys" ? <KeySquare size={14} /> : <SquareTerminal size={14} />,
         label: tab.title,
         detail: t("open tab"),
         group: "Tabs",
@@ -142,6 +143,15 @@ export function CommandPalette(p: Props) {
         group: "Connections",
         run: () => (connected ? p.onOpenConsole(c.id) : p.onConnect(c.id)),
       });
+      if (c.kind === "redis")
+        out.push({
+          key: `k:${c.id}`,
+          icon: <KeySquare size={14} />,
+          label: `${c.name} · ${t("Keys")}`,
+          detail: [c.folder, t("browse the keys")].filter(Boolean).join(" · "),
+          group: "Connections",
+          run: () => p.onOpenKeys(c.id, Number(c.database) || 0),
+        });
     }
     const actions: [string, ReactNode, () => void, string?][] = [
       [t("New console"), <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
@@ -153,7 +163,8 @@ export function CommandPalette(p: Props) {
         t("New query builder"),
         <Workflow size={14} />,
         () => {
-          const c = p.connections.find((x) => p.conn[x.id]?.status === "connected") ?? p.connections[0];
+          const sql = p.connections.filter((x) => isSql(x.kind));
+          const c = sql.find((x) => p.conn[x.id]?.status === "connected") ?? sql[0];
           if (c) p.onOpenBuilder(c.id, null);
         },
       ],
@@ -162,7 +173,7 @@ export function CommandPalette(p: Props) {
         <GitCompareArrows size={14} />,
         () => {
           // From the schema of the active tab when it has one.
-          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace);
+          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace && isSql(p.connections.find((c) => c.id === x.connId)?.kind));
           compareSchema(tab ? { connId: tab.connId!, namespace: tab.namespace! } : null);
         },
       ],

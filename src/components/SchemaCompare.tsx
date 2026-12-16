@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { api, errorMessage, KIND_LABEL, type ConnectInfo, type ConnectionConfig, type SchemaSnapshot } from "../api";
+import { api, errorMessage, isSql, KIND_LABEL, type ConnectInfo, type ConnectionConfig, type SchemaSnapshot } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { compareSchemas, countChanges, renderScript, type Change, type DiffItem, type TableDiff } from "../schemaDiff";
 import { monaco } from "../monaco";
@@ -54,7 +54,8 @@ export function CompareHost(p: HostProps) {
     };
   }, []);
   if (!req) return null;
-  return <ComparePicker {...p} initial={req.source} onClose={() => setReq(null)} />;
+  // Schemas are a SQL thing: Redis connections aren't offered.
+  return <ComparePicker {...p} connections={p.connections.filter((c) => isSql(c.kind))} initial={req.source} onClose={() => setReq(null)} />;
 }
 
 /** Same folder as `of` first, then the rest; the connection itself stays in the list (two schemas of one server). */

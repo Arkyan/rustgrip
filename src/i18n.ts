@@ -123,6 +123,20 @@ const BACKEND: [RegExp, string][] = [
   ],
   [/^The server rejected the client certificate \((\w+)\)$/, "Le serveur a refusé le certificat client ($1)"],
   [/^CSV: ([\s\S]*)$/, "CSV : $1"],
+  // Redis
+  [/^The key is now a (\S+), not a (\S+)$/, "La clé est maintenant de type $1, pas $2"],
+  [/^A key named "([\s\S]*)" already exists$/, "Une clé nommée « $1 » existe déjà"],
+  [/^Unknown key type: (.+)$/, "Type de clé inconnu : $1"],
+  [/^Invalid stream id: (.+)$/, "Id de stream invalide : $1"],
+  [/^"(.+)" isn't a number$/, "« $1 » n'est pas un nombre"],
+  [/^"(.+)" isn't a valid host name$/, "« $1 » n'est pas un nom d'hôte valide"],
+  [/^Can't read the CA certificate (.+?): ([\s\S]*)$/, "Impossible de lire le certificat d'autorité $1 : $2"],
+  [/^Invalid CA certificate (.+?): ([\s\S]*)$/, "Certificat d'autorité invalide $1 : $2"],
+  [/^Can't read the client certificate: ([\s\S]*)$/, "Impossible de lire le certificat client : $1"],
+  [
+    /^Connection lost: ([\s\S]*)\. The console reconnects on the next command \(SELECT, MULTI and the other session state start over\)\.$/,
+    "Connexion perdue : $1. La console se reconnecte à la prochaine commande (SELECT, MULTI et le reste de l'état de session repartent de zéro).",
+  ],
   [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
   // SQLite table rebuild
   [/^Can't rebuild this table: its SQL couldn't be read \(([\s\S]*)\)$/, "Impossible de reconstruire cette table : son SQL n'a pas pu être lu ($1)"],
@@ -144,6 +158,23 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // Redis
+  "Timed out connecting to Redis (a server that only accepts TLS does this when TLS is off)":
+    "Délai dépassé pour se connecter à Redis (c'est ce que fait un serveur qui n'accepte que TLS quand TLS est désactivé)",
+  "The Redis database is a number (0 to 15 on a default server)": "La base Redis est un numéro (0 à 15 sur un serveur par défaut)",
+  "This is a Redis connection: SQL features don't apply to it": "C'est une connexion Redis : les fonctions SQL ne s'y appliquent pas",
+  "This isn't a Redis connection": "Ce n'est pas une connexion Redis",
+  "Redis connections don't open SQL sessions": "Les connexions Redis n'ouvrent pas de session SQL",
+  "The key no longer exists": "La clé n'existe plus",
+  "The key name can't be empty": "Le nom de la clé ne peut pas être vide",
+  "The time to live must be more than 0": "La durée de vie doit être supérieure à 0",
+  "The list changed meanwhile: refresh it and try again": "La liste a changé entre-temps : actualisez-la et réessayez",
+  "The key changed meanwhile: refresh it and try again": "La clé a changé entre-temps : actualisez-la et réessayez",
+  "A stream entry needs at least one field": "Une entrée de stream a besoin d'au moins un champ",
+  "Invalid base64 value": "Valeur base64 invalide",
+  "Unbalanced quotes in the command": "Guillemets non refermés dans la commande",
+  "Stopped: the console's connection was closed (it reconnects on the next command)":
+    "Arrêtée : la connexion de la console a été fermée (elle se reconnecte à la prochaine commande)",
   "Not connected": "Non connecté",
   "Unknown connection": "Connexion inconnue",
   "No SQLite file selected": "Aucun fichier SQLite choisi",

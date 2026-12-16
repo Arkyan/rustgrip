@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { DockerIcon, KindIcon } from "./KindIcon";
 import { toast } from "./Toasts";
 
-const KINDS: DbKind[] = ["sqlite", "mysql", "mariadb", "postgres"];
+const KINDS: DbKind[] = ["sqlite", "mysql", "mariadb", "postgres", "redis"];
 const COLORS = ["#F97316", "#EF4444", "#EAB308", "#22C55E", "#06B6D4", "#6366F1", "#A855F7", "#EC4899"];
 
 const blank = (): ConnectionConfig => ({
@@ -53,7 +53,16 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   };
   const setKind = (kind: DbKind) => {
     const portWasDefault = !cfg.port || cfg.port === DEFAULT_PORT[cfg.kind];
-    set({ kind, port: portWasDefault ? DEFAULT_PORT[kind] : cfg.port, user: kind === "postgres" && cfg.user === "root" ? "postgres" : cfg.user });
+    // Default users follow the kind; Redis has none (its ACL user is optional) and no "prefer" TLS
+    // (no negotiation: a Redis port is either plain or TLS).
+    const defaultUser = (k: DbKind) => (k === "postgres" ? "postgres" : k === "redis" ? "" : "root");
+    const userWasDefault = ["", "root", "postgres"].includes(cfg.user);
+    set({
+      kind,
+      port: portWasDefault ? DEFAULT_PORT[kind] : cfg.port,
+      user: userWasDefault ? defaultUser(kind) : cfg.user,
+      ...(kind === "redis" && (cfg.sslMode ?? "prefer") === "prefer" ? { sslMode: "disable" as SslMode } : {}),
+    });
   };
 
   const secrets = (): Secrets => {
@@ -148,7 +157,8 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   const ssh = cfg.ssh;
   const jump = ssh?.jump ?? null;
   const setJump = (patch: Partial<JumpHost>) => ssh && jump && set({ ssh: { ...ssh, jump: { ...jump, ...patch } } });
-  const tls = cfg.sslMode ?? "prefer";
+  const redis = cfg.kind === "redis";
+  const tls = cfg.sslMode ?? (redis ? "disable" : "prefer");
   const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
   const storedHint = editing ? t("•••••• (stored, type to change)") : "";
 
@@ -180,7 +190,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
 
           {docker && (
             <div className="docker-list">
-              {docker.length === 0 && <div className="muted small">{t("No running MySQL / MariaDB / PostgreSQL container found.")}</div>}
+              {docker.length === 0 && <div className="muted small">{t("No running MySQL / MariaDB / PostgreSQL / Redis container found.")}</div>}
               {docker.map((d) => (
                 <button key={d.containerId} className="docker-item" onClick={() => pickCandidate(d)}>
                   <KindIcon kind={d.kind} />
@@ -246,28 +256,43 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
                   <input type="number" value={cfg.port || ""} onChange={(e) => set({ port: Number(e.target.value) })} />
                 </label>
                 <label>
-                  {t("User")}
-                  <input value={cfg.user} onChange={(e) => set({ user: e.target.value })} />
+                  {redis ? (
+                    <span>
+                      {t("ACL user")} <span className="hint">{t("(optional)")}</span>
+                    </span>
+                  ) : (
+                    t("User")
+                  )}
+                  <input value={cfg.user} placeholder={redis ? "default" : undefined} onChange={(e) => set({ user: e.target.value })} />
                 </label>
                 <label>
                   {t("Password")}
                   <input type="password" value={password ?? ""} placeholder={storedHint} onChange={(e) => setPassword(e.target.value)} />
                 </label>
-                <label className="span2">
-                  <span>
-                    {t("Database")} <span className="hint">{t("(optional)")}</span>
-                  </span>
-                  <input
-                    value={cfg.database ?? ""}
-                    placeholder={cfg.kind === "postgres" ? "postgres" : t("all databases")}
-                    onChange={(e) => set({ database: e.target.value })}
-                  />
-                </label>
+                {redis ? (
+                  <label className="span2">
+                    <span>
+                      {t("Database number")} <span className="hint">{t("(opened first, 0 by default)")}</span>
+                    </span>
+                    <input inputMode="numeric" value={cfg.database ?? ""} placeholder="0" onChange={(e) => set({ database: e.target.value })} />
+                  </label>
+                ) : (
+                  <label className="span2">
+                    <span>
+                      {t("Database")} <span className="hint">{t("(optional)")}</span>
+                    </span>
+                    <input
+                      value={cfg.database ?? ""}
+                      placeholder={cfg.kind === "postgres" ? "postgres" : t("all databases")}
+                      onChange={(e) => set({ database: e.target.value })}
+                    />
+                  </label>
+                )}
                 <label>
                   TLS
                   <select className="select" value={tls} onChange={(e) => set({ sslMode: e.target.value as SslMode })}>
                     <option value="disable">{t("Off")}</option>
-                    <option value="prefer">{t("If available (certificate not checked)")}</option>
+                    {!redis && <option value="prefer">{t("If available (certificate not checked)")}</option>}
                     <option value="require">{t("Required (certificate not checked)")}</option>
                     <option value="verify-ca">{t("Required, verify certificate")}</option>
                     <option value="verify-full">{t("Required, verify certificate + host name")}</option>
