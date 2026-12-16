@@ -165,8 +165,9 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
       database: d.database ?? "",
       dockerContainer: d.name,
       ssh: null,
-      // Picked while SQLite was selected: the file is no longer part of the connection.
+      // Picked while SQLite was selected: the file (local or on a server) is no longer part of the connection.
       filePath: null,
+      sqliteSsh: null,
     });
     setPassword(d.password ?? "");
     setDocker(null);
