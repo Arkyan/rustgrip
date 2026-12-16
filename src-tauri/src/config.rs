@@ -102,6 +102,28 @@ pub struct ConnectionConfig {
     pub folder: Option<String>,
 }
 
+/// A file a connection reads when connecting.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClientFile<'a> {
+    pub path: &'a str,
+    /// An SSH private key (of the server or of the jump host).
+    pub ssh_key: bool,
+}
+
+/// The files `cfg` reads: TLS CA, client certificate and key, SSH keys. Trimmed, empty ones left out.
+pub fn client_files(cfg: &ConnectionConfig) -> Vec<ClientFile<'_>> {
+    let tls = [&cfg.ssl_ca, &cfg.ssl_cert, &cfg.ssl_key]
+        .into_iter()
+        .flatten()
+        .map(|p| ClientFile { path: p.trim(), ssh_key: false });
+    let ssh = cfg.ssh.iter().flat_map(|s| std::iter::once(&s.auth).chain(s.jump.as_ref().map(|j| &j.auth)));
+    let keys = ssh.filter_map(|a| match a {
+        SshAuth::Key { path } => Some(ClientFile { path: path.trim(), ssh_key: true }),
+        _ => None,
+    });
+    tls.chain(keys).filter(|f| !f.path.is_empty()).collect()
+}
+
 /// How hard to insist on TLS. `Prefer` (the default, as in libpq and the MySQL client)
 /// encrypts when the server offers it but accepts any certificate: it doesn't stop a
 /// man in the middle. `VerifyCa` checks the certificate chain, `VerifyFull` the host name too.
@@ -171,10 +193,10 @@ impl Store {
         self.data.connections.iter().find(|c| c.id == id).cloned()
     }
 
-    /// Whether a saved connection already uses `path` as its client certificate or key: the
-    /// user picked it in a file dialog back then, so editing or duplicating it may keep it.
+    /// Whether a saved connection already uses `path` as one of its files (see `client_files`):
+    /// the user chose it back then, so editing or duplicating the connection may keep it.
     pub fn has_client_file(&self, path: &str) -> bool {
-        self.data.connections.iter().any(|c| [&c.ssl_cert, &c.ssl_key].into_iter().flatten().any(|p| p.trim() == path))
+        self.data.connections.iter().any(|c| client_files(c).iter().any(|f| f.path == path))
     }
 
     pub fn upsert(&mut self, mut cfg: ConnectionConfig, secrets: &Secrets) -> Result<ConnectionConfig> {
@@ -515,5 +537,30 @@ mod tests {
         assert!(store.has_client_file("C:/certs/client.key"));
         assert!(!store.has_client_file("C:/certs/other.key"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_file_a_connection_reads_is_listed() {
+        let mut c = cfg("all");
+        c.ssl_ca = Some(" /etc/ca.pem ".into());
+        c.ssl_cert = Some("".into());
+        c.ssl_key = Some("/k/client.key".into());
+        let key = |path: &str| SshAuth::Key { path: path.into() };
+        c.ssh = Some(SshConfig {
+            host: "bastion".into(),
+            port: 22,
+            user: "me".into(),
+            auth: key("~/.ssh/id_ed25519"),
+            jump: Some(JumpHost { host: "jump".into(), port: 22, user: "me".into(), auth: key("/keys/jump") }),
+        });
+        let tls = |path| ClientFile { path, ssh_key: false };
+        let ssh = |path| ClientFile { path, ssh_key: true };
+        assert_eq!(
+            client_files(&c),
+            [tls("/etc/ca.pem"), tls("/k/client.key"), ssh("~/.ssh/id_ed25519"), ssh("/keys/jump")]
+        );
+        c.ssh.as_mut().unwrap().auth = SshAuth::Agent;
+        c.ssh.as_mut().unwrap().jump = None;
+        assert_eq!(client_files(&c), [tls("/etc/ca.pem"), tls("/k/client.key")]);
     }
 }

@@ -305,7 +305,7 @@ fn load_key(path: &str, passphrase: Option<&str>) -> Result<PrivateKey> {
     })
 }
 
-fn expand_home(path: &str) -> std::path::PathBuf {
+pub(crate) fn expand_home(path: &str) -> std::path::PathBuf {
     if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
         && let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
     {

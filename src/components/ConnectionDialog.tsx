@@ -278,12 +278,12 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
                     {t("CA certificate")} <span className="hint">{t("(optional, PEM)")}</span>
                   </span>
                   <div className="input-btn">
-                    <input
-                      value={cfg.sslCa ?? ""}
-                      placeholder={t("system roots")}
-                      disabled={!tls.startsWith("verify")}
-                      onChange={(e) => set({ sslCa: e.target.value })}
-                    />
+                    <input value={cfg.sslCa ?? ""} placeholder={t("system roots")} readOnly disabled={!tls.startsWith("verify")} title={cfg.sslCa || undefined} />
+                    {cfg.sslCa && (
+                      <button className="btn" disabled={!tls.startsWith("verify")} onClick={() => set({ sslCa: null })} title={t("Clear")}>
+                        <X size={14} />
+                      </button>
+                    )}
                     <button className="btn" disabled={!tls.startsWith("verify")} onClick={browseCa} title={t("Browse")}>
                       <FolderOpen size={14} />
                     </button>

@@ -92,14 +92,60 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
 
 /// The client certificate and key are read when connecting: like the file commands, only
 /// files the user picked in a file dialog, or that a saved connection already uses.
+/// The files a connection reads (TLS CA, client certificate and key, SSH keys) must have been
+/// picked in a file dialog, or be used by a saved connection already. An SSH key may also be
+/// typed when it's in the user's `~/.ssh` folder.
 async fn check_client_files(state: &AppState, cfg: &ConnectionConfig) -> Result<()> {
     let store = state.store.lock().await;
-    for path in [&cfg.ssl_cert, &cfg.ssl_key].into_iter().flatten().map(|p| p.trim()).filter(|p| !p.is_empty()) {
-        if !store.has_client_file(path) {
-            state.check(path, Access::Read)?;
+    for file in config::client_files(cfg) {
+        if store.has_client_file(file.path) || (file.ssh_key && in_ssh_folder(file.path)) {
+            continue;
         }
+        state.check(file.path, Access::Read).map_err(|e| {
+            if file.ssh_key {
+                Error::msg(format!("Choose the SSH key {} with Browse (or put it in your .ssh folder)", file.path))
+            } else {
+                e
+            }
+        })?;
     }
     Ok(())
+}
+
+/// Whether `path` names a file inside `~/.ssh` (links and `..` resolved).
+fn in_ssh_folder(path: &str) -> bool {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return false;
+    };
+    inside(&Path::new(&home).join(".ssh"), &tunnel::expand_home(path))
+}
+
+/// Whether the existing file `file` is inside the existing folder `dir`.
+fn inside(dir: &Path, file: &Path) -> bool {
+    let (Ok(dir), Ok(file)) = (dir.canonicalize(), file.canonicalize()) else {
+        return false;
+    };
+    file.starts_with(&dir) && file != dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_ssh_key_must_be_inside_the_ssh_folder() {
+        let root = std::env::temp_dir().join(format!("rustgrip-ssh-{}", uuid::Uuid::new_v4()));
+        let ssh = root.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(ssh.join("id_ed25519"), "key").unwrap();
+        std::fs::write(root.join("secret.txt"), "not a key").unwrap();
+        assert!(inside(&ssh, &ssh.join("id_ed25519")));
+        assert!(!inside(&ssh, &ssh.join("../secret.txt")), "`..` leaves the folder");
+        assert!(!inside(&ssh, &root.join("secret.txt")));
+        assert!(!inside(&ssh, &ssh), "the folder itself");
+        assert!(!inside(&ssh, &ssh.join("missing")), "a file that doesn't exist");
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 fn secrets_for(cfg: &ConnectionConfig, given: Secrets) -> Secrets {

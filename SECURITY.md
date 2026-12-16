@@ -39,7 +39,8 @@ Only the latest release receives security fixes.
   (optionally with your own CA file), or an SSH tunnel, for servers reached over a network.
   A client certificate and key are kept as file paths in `connections.json` (never their
   contents) and read only when connecting; the key must be unencrypted, so protect that file.
-  The backend accepts only files picked in its file dialog (or already used by a saved connection).
+  The backend accepts only files picked in its file dialog (or already used by a saved connection),
+  for the CA file and SSH keys as well; an SSH key may also be typed when it's in `~/.ssh`.
 - File access: the WebView can't name files itself. Open / save dialogs are shown by the
   backend, and the file commands (export, dumps, CSV import, opening a `.sql` file) only
   read or write paths the user picked there.
