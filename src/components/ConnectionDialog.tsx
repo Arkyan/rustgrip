@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { FolderOpen, LoaderCircle, ShieldCheck, X, Zap } from "lucide-react";
+import { FolderOpen, HardDrive, LoaderCircle, Server, ShieldCheck, X, Zap } from "lucide-react";
 import {
   api, DEFAULT_PORT, KIND_LABEL, errorMessage, type ConnectionConfig, type DbKind, type DockerCandidate, type FileFilter, type JumpHost, type Secrets,
-  type SshAuth, type SslMode,
+  type SqliteSsh, type SshAuth, type SslMode,
 } from "../api";
-import { t } from "../i18n";
+import { t, translateBackend } from "../i18n";
 import { DockerIcon, KindIcon } from "./KindIcon";
 import { toast } from "./Toasts";
 
@@ -53,8 +53,18 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   };
   const setKind = (kind: DbKind) => {
     const portWasDefault = !cfg.port || cfg.port === DEFAULT_PORT[cfg.kind];
-    set({ kind, port: portWasDefault ? DEFAULT_PORT[kind] : cfg.port, user: kind === "postgres" && cfg.user === "root" ? "postgres" : cfg.user });
+    set({
+      kind,
+      port: portWasDefault ? DEFAULT_PORT[kind] : cfg.port,
+      user: kind === "postgres" && cfg.user === "root" ? "postgres" : cfg.user,
+      // A server's SQLite file isn't a MySQL / PostgreSQL connection: its SSH settings become a tunnel.
+      sqliteSsh: kind === "sqlite" ? cfg.sqliteSsh : null,
+    });
   };
+  const newSsh = (user = "") => ({ host: "", port: 22, user, auth: { type: "password" } as SshAuth });
+  /** SQLite: a file on this computer, or on a server through its sqlite3 over SSH. */
+  const setSqliteRemote = (on: boolean) =>
+    set(on ? { sqliteSsh: cfg.sqliteSsh ?? { binary: null, create: false }, ssh: cfg.ssh ?? newSsh() } : { sqliteSsh: null, ssh: null });
 
   const secrets = (): Secrets => {
     // A stored secret the SSH setup no longer uses (now agent auth, jump host removed) is deleted from the keychain.
@@ -71,6 +81,10 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
     name: cfg.name.trim() || defaultName(cfg),
     database: cfg.database?.trim() || null,
     folder: cfg.folder?.trim() || null,
+    filePath: cfg.kind === "sqlite" ? cfg.filePath?.trim() || null : cfg.filePath,
+    // A local SQLite file has no SSH settings.
+    ssh: cfg.kind === "sqlite" && !cfg.sqliteSsh ? null : cfg.ssh,
+    sqliteSsh: cfg.kind === "sqlite" && cfg.sqliteSsh ? { binary: cfg.sqliteSsh.binary?.trim() || null, create: cfg.sqliteSsh.create } : null,
   });
 
   const test = async () => {
@@ -78,7 +92,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
     setTestResult(null);
     try {
       const v = await api.testConnection(finalCfg(), secrets());
-      setTestResult({ ok: true, text: v });
+      setTestResult({ ok: true, text: translateBackend(v) });
     } catch (e) {
       setTestResult({ ok: false, text: errorMessage(e) });
     } finally {
@@ -153,6 +167,8 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   const tls = cfg.sslMode ?? "prefer";
   const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
   const storedHint = editing ? t("•••••• (stored, type to change)") : "";
+  const sqliteRemote = cfg.kind === "sqlite" ? cfg.sqliteSsh : null;
+  const setSqliteSsh = (patch: Partial<SqliteSsh>) => sqliteRemote && set({ sqliteSsh: { ...sqliteRemote, ...patch } });
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -220,7 +236,50 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
               </datalist>
             </label>
 
-            {cfg.kind === "sqlite" ? (
+            {cfg.kind === "sqlite" && (
+              <div className="span2 seg" role="radiogroup" aria-label={t("Where the database file is")}>
+                <button className={`btn ${sqliteRemote ? "" : "active"}`} role="radio" aria-checked={!sqliteRemote} onClick={() => setSqliteRemote(false)}>
+                  <HardDrive size={14} /> {t("Local file")}
+                </button>
+                <button className={`btn ${sqliteRemote ? "active" : ""}`} role="radio" aria-checked={!!sqliteRemote} onClick={() => setSqliteRemote(true)}>
+                  <Server size={14} /> {t("On a server, over SSH")}
+                </button>
+              </div>
+            )}
+            {cfg.kind === "sqlite" && sqliteRemote ? (
+              <>
+                <label className="span2">
+                  <span>
+                    {t("Database file on the server")} <span className="hint">{t("(absolute, or relative to the SSH user's home)")}</span>
+                  </span>
+                  <input
+                    value={cfg.filePath ?? ""}
+                    placeholder="/var/www/app/database/database.sqlite"
+                    onChange={(e) => set({ filePath: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>
+                    {t("sqlite3 binary")} <span className="hint">{t("(optional)")}</span>
+                  </span>
+                  <input
+                    value={sqliteRemote.binary ?? ""}
+                    placeholder="sqlite3"
+                    onChange={(e) => setSqliteSsh({ binary: e.target.value })}
+                    title={t("The server's sqlite3 command-line tool (3.28 or later) runs the queries: the file is never copied.")}
+                  />
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={sqliteRemote.create} onChange={(e) => setSqliteSsh({ create: e.target.checked })} />
+                  {t("Create the database file if it doesn't exist")}
+                </label>
+                <div className="muted small span2">
+                  {t(
+                    "Queries run in the server's sqlite3 (sudo apt install sqlite3 if it's missing). Writing needs write access to the file and to its folder (journal, -wal and -shm files sit next to the database). Other programs can keep using the database: a locked database is waited for up to 5 s.",
+                  )}
+                </div>
+              </>
+            ) : cfg.kind === "sqlite" ? (
               <label className="span2">
                 {t("Database file")}
                 <div className="input-btn">
@@ -333,16 +392,18 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
             )}
           </div>
 
-          {cfg.kind !== "sqlite" && (
+          {(cfg.kind !== "sqlite" || sqliteRemote) && (
             <div className={`section ${ssh ? "on" : ""}`}>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={!!ssh}
-                  onChange={(e) => set({ ssh: e.target.checked ? { host: "", port: 22, user: "", auth: { type: "password" } } : null })}
-                />
-                <ShieldCheck size={15} /> {t("SSH tunnel")}
-              </label>
+              {sqliteRemote ? (
+                <div className="check">
+                  <ShieldCheck size={15} /> {t("SSH server")}
+                </div>
+              ) : (
+                <label className="check">
+                  <input type="checkbox" checked={!!ssh} onChange={(e) => set({ ssh: e.target.checked ? newSsh() : null })} />
+                  <ShieldCheck size={15} /> {t("SSH tunnel")}
+                </label>
+              )}
               {ssh && (
                 <div className="form-grid">
                   <label>
@@ -481,7 +542,10 @@ function SshAuthFields({ auth, onAuth, secret, onSecret, storedHint }: SshAuthPr
 
 /** Includes the user, so two connections to the same server with different accounts read apart. */
 function defaultName(c: ConnectionConfig) {
-  if (c.kind === "sqlite") return c.filePath?.split(/[\\/]/).pop() || "SQLite";
+  if (c.kind === "sqlite") {
+    const file = c.filePath?.trim().split(/[\\/]/).pop() || "SQLite";
+    return c.sqliteSsh && c.ssh?.host ? `${file} (ssh ${c.ssh.host})` : file;
+  }
   const user = c.user.trim() ? `${c.user.trim()}@` : "";
   const where = c.ssh?.host ? `${c.host || "localhost"} (ssh ${c.ssh.host})` : `${c.host || "localhost"}:${c.port}`;
   return `${KIND_LABEL[c.kind]} · ${user}${where}${c.database?.trim() ? `/${c.database.trim()}` : ""}`;

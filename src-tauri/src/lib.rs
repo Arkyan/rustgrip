@@ -60,27 +60,63 @@ struct ConnectInfo {
     tunnel_port: Option<u16>,
 }
 
+/// The host keys remembered for an SSH server and its jump host.
+async fn known_hosts(state: &AppState, ssh: &config::SshConfig) -> (tunnel::HostKeys, String, Option<String>) {
+    let (server_id, jump_id) = tunnel::known_host_ids(ssh);
+    let store = state.store.lock().await;
+    let known = tunnel::HostKeys {
+        server: store.known_host(&server_id),
+        jump: jump_id.as_deref().and_then(|id| store.known_host(id)),
+    };
+    (known, server_id, jump_id)
+}
+
+/// Trust on first use: remembers the host keys seen for hosts not known yet.
+async fn trust_hosts(
+    state: &AppState,
+    (known, server_id, jump_id): (tunnel::HostKeys, String, Option<String>),
+    seen: tunnel::HostKeys,
+) -> Result<()> {
+    let mut store = state.store.lock().await;
+    for (id, known, seen) in [(Some(server_id), known.server, seen.server), (jump_id, known.jump, seen.jump)] {
+        if let (Some(id), None, Some(fingerprint)) = (id, known, seen) {
+            store.trust_host(id, fingerprint)?;
+        }
+    }
+    Ok(())
+}
+
+/// SQLite over SSH: connects and checks the remote file (see db/sqlite_ssh.rs).
+async fn open_remote(
+    state: &AppState,
+    cfg: &ConnectionConfig,
+    secrets: &Secrets,
+    test: bool,
+) -> Result<db::sqlite_ssh::Opened> {
+    let ssh = cfg.ssh.as_ref().ok_or_else(|| Error::msg("SQLite over SSH needs the SSH server's settings"))?;
+    let hosts = known_hosts(state, ssh).await;
+    let opened = db::sqlite_ssh::Remote::open(cfg, secrets, hosts.0.clone(), test).await?;
+    trust_hosts(state, hosts, opened.seen.clone()).await?;
+    Ok(opened)
+}
+
 /// Opens the SSH tunnel if configured, then the DB session.
 async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secrets) -> Result<(Session, Option<u16>)> {
+    if cfg.is_remote_sqlite() {
+        let opened = open_remote(state, cfg, secrets, false).await?;
+        if opened.created {
+            state.store.lock().await.sqlite_created(&cfg.id)?;
+        }
+        let remote = opened.remote.ok_or_else(|| Error::msg("The remote database wasn't opened"))?;
+        return Ok((Session::from_remote(remote), None));
+    }
     let mut tunnel_port = None;
     let tunnel = match &cfg.ssh {
         Some(ssh) => {
-            let (server_id, jump_id) = tunnel::known_host_ids(ssh);
-            let known = {
-                let store = state.store.lock().await;
-                tunnel::HostKeys {
-                    server: store.known_host(&server_id),
-                    jump: jump_id.as_deref().and_then(|id| store.known_host(id)),
-                }
-            };
+            let hosts = known_hosts(state, ssh).await;
             let remote_port = if cfg.port == 0 { cfg.kind.default_port() } else { cfg.port };
-            let (t, seen) = tunnel::open(ssh, secrets, known.clone(), &cfg.host, remote_port).await?;
-            let mut store = state.store.lock().await;
-            for (id, known, seen) in [(Some(server_id), known.server, seen.server), (jump_id, known.jump, seen.jump)] {
-                if let (Some(id), None, Some(fingerprint)) = (id, known, seen) {
-                    store.trust_host(id, fingerprint)?;
-                }
-            }
+            let (t, seen) = tunnel::open(ssh, secrets, hosts.0.clone(), &cfg.host, remote_port).await?;
+            trust_hosts(state, hosts, seen).await?;
             tunnel_port = Some(t.local_port);
             Some(t)
         }
@@ -214,6 +250,10 @@ async fn move_connection(state: State<'_, AppState>, id: String, folder: Option<
 async fn test_connection(state: State<'_, AppState>, config: ConnectionConfig, secrets: Secrets) -> Result<String> {
     check_client_files(&state, &config).await?;
     let secrets = secrets_for(&config, secrets);
+    if config.is_remote_sqlite() {
+        // Checks the binary and the file without creating nor keeping anything.
+        return Ok(open_remote(&state, &config, &secrets, true).await?.summary);
+    }
     let (session, _) = open_session(&state, &config, &secrets).await?;
     let version = session.version.clone();
     session.close().await;

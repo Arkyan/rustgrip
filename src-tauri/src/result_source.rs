@@ -182,7 +182,7 @@ impl Session {
                     .collect();
                 Ok(Located { namespace: get(0), table: get(1), attributes })
             }
-            (Origin::Named { table, .. }, Backend::Sqlite { .. }) => {
+            (Origin::Named { table, .. }, Backend::Sqlite { .. } | Backend::SqliteSsh(_)) => {
                 // `db.table` outside `main`; a table name may hold a dot too.
                 let mut candidates = vec![("main".to_owned(), table.clone())];
                 if let Some((db, name)) = table.split_once('.') {

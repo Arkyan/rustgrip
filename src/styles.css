@@ -902,6 +902,20 @@ kbd {
   background: var(--accent-bg);
   color: var(--fg);
 }
+/* SQLite: local file / on a server over SSH */
+.seg {
+  display: flex;
+  gap: 6px;
+}
+.seg .btn {
+  flex: 1;
+  justify-content: center;
+}
+.seg .btn.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--fg);
+}
 .kind-docker {
   border-style: dashed;
 }
@@ -1025,6 +1039,17 @@ kbd {
 }
 .check input {
   accent-color: var(--accent);
+}
+/* A checkbox next to a field of the form grid: on one line with its text, level with the field's input. */
+.form-grid label.check {
+  flex-direction: row;
+  align-items: center;
+  align-self: end;
+  min-height: 32px;
+}
+.form-grid label.check input {
+  height: auto;
+  padding: 0;
 }
 .test-result {
   padding: 9px 12px;

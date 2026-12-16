@@ -60,6 +60,29 @@ describe("i18n", () => {
     );
   });
 
+  it("translates SQLite over SSH messages", () => {
+    setLang("fr", false);
+    expect(translateBackend("SQLite 3.45.3 over SSH · /srv/app/database/database.sqlite · WAL mode (its -wal and -shm files sit next to it) · read-only: the file isn't writable by deploy@web")).toBe(
+      "SQLite 3.45.3 via SSH · /srv/app/database/database.sqlite · mode WAL (ses fichiers -wal et -shm sont à côté) · lecture seule : le fichier n'est pas accessible en écriture pour deploy@web",
+    );
+    expect(translateBackend("sqlite3 3.45.3 over SSH · /home/me/new.db doesn't exist yet: it will be created when you connect")).toBe(
+      "sqlite3 3.45.3 via SSH · /home/me/new.db n'existe pas encore : il sera créé à la connexion",
+    );
+    expect(translateBackend("database is locked: another process (the application?) kept the database locked for more than 5 s. Try again.")).toBe(
+      "database is locked : un autre processus (l'application ?) a gardé la base verrouillée plus de 5 s. Réessayez.",
+    );
+    expect(translateBackend('/srv/x.db doesn\'t exist on the server. Check the path, or tick "Create the database file if it doesn\'t exist" to start a new database there.')).toBe(
+      "/srv/x.db n'existe pas sur le serveur. Vérifiez le chemin, ou cochez « Créer le fichier de base de données s'il n'existe pas » pour y démarrer une nouvelle base.",
+    );
+    expect(
+      translateBackend(
+        "SQLite over SSH: the SSH connection was lost (Disconnected). The session will be reopened on the next query: an open transaction was rolled back, and temporary tables, ATTACHed databases and PRAGMA settings are gone.",
+      ),
+    ).toBe(
+      "SQLite via SSH : la connexion SSH a été perdue (Disconnected). La session sera rouverte à la prochaine requête : une transaction ouverte a été annulée, et les tables temporaires, bases attachées (ATTACH) et réglages PRAGMA sont perdus.",
+    );
+  });
+
   it("translates TLS client certificate errors", () => {
     setLang("fr", false);
     expect(translateBackend("The server rejected the client certificate (UnknownCA)")).toBe("Le serveur a refusé le certificat client (UnknownCA)");
