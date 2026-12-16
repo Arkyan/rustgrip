@@ -480,6 +480,74 @@ async fn sqlite_rebuild(
     state.session(&id).await?.sqlite_rebuild(&namespace, &table, spec, apply).await
 }
 
+// ---- data compare (db/datacmp.rs) ---------------------------------------------
+
+#[tauri::command]
+async fn data_compare(
+    state: State<'_, AppState>,
+    source_id: String,
+    target_id: String,
+    request: db::datacmp::CompareRequest,
+) -> Result<db::datacmp::CompareResult> {
+    let (src, tgt) = (state.session(&source_id).await?, state.session(&target_id).await?);
+    db::datacmp::compare(&source_id, src, &target_id, tgt, request).await
+}
+
+#[tauri::command]
+fn data_compare_progress(job: u64) -> Option<db::datacmp::Progress> {
+    db::datacmp::progress(job)
+}
+
+#[tauri::command]
+fn data_compare_cancel(job: u64) {
+    db::datacmp::cancel(job)
+}
+
+#[tauri::command]
+fn data_compare_release(jobs: Vec<u64>) {
+    db::datacmp::release(&jobs)
+}
+
+#[tauri::command]
+fn data_compare_script(
+    jobs: Vec<u64>,
+    options: db::datacmp::ScriptOptions,
+    header: Vec<String>,
+) -> Result<db::datacmp::SyncScript> {
+    db::datacmp::script(&jobs, options, &header)
+}
+
+#[tauri::command]
+async fn data_compare_apply(
+    state: State<'_, AppState>,
+    target_id: String,
+    jobs: Vec<u64>,
+    options: db::datacmp::ScriptOptions,
+) -> Result<u64> {
+    let tgt = state.session(&target_id).await?;
+    db::datacmp::apply(&target_id, &tgt, &jobs, options).await
+}
+
+/// The full sync script to a file picked in a save dialog, the tables compared again.
+#[tauri::command]
+async fn data_compare_save(
+    state: State<'_, AppState>,
+    jobs: Vec<u64>,
+    options: db::datacmp::ScriptOptions,
+    header: Vec<String>,
+    path: String,
+) -> Result<u64> {
+    state.check(&path, Access::Write)?;
+    let sessions = state
+        .sessions
+        .read()
+        .await
+        .iter()
+        .filter_map(|(id, l)| if let Live::Sql(s) = l { Some((id.clone(), s.clone())) } else { None })
+        .collect();
+    db::datacmp::save_full(&sessions, &jobs, options, &header, &path).await
+}
+
 #[tauri::command]
 async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
     let live = state.sessions.read().await.get(&id).cloned().ok_or_else(|| Error::msg("Not connected"))?;
@@ -840,6 +908,13 @@ pub fn run() {
             execute,
             explain,
             cancel_query,
+            data_compare,
+            data_compare_progress,
+            data_compare_cancel,
+            data_compare_release,
+            data_compare_script,
+            data_compare_apply,
+            data_compare_save,
             mongo_databases,
             mongo_collections,
             mongo_indexes,
