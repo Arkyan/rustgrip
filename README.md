@@ -359,8 +359,9 @@ Database marks are shown only to identify the database a connection uses, follow
 - **MariaDB**: the symbol of its [official logo](https://mariadb.com/about-us/logos/), in its own white (black on the light theme). MariaDB
   is a trademark of MariaDB plc.
 - **SQLite**: the feather from [Simple Icons](https://simpleicons.org) (CC0).
-- **Redis**: a neutral icon. Redis Ltd.'s [trademark policy](https://redis.io/legal/trademark-policy/) lets third
-  parties use the name to truthfully identify Redis, but not its logo or visual identity, so RustGrip uses neither.
+- **Redis**: a neutral icon. Redis Ltd.'s [trademark policy](https://redis.io/legal/trademark-policy/) lets open
+  source clients use the Redis name without a separate license; it doesn't explicitly approve its logos for that use
+  and asks not to imitate its visual identity, so RustGrip shows the name only.
   RustGrip is not endorsed by or affiliated with Redis Ltd.; it is tested with Redis® 7.4.
   Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd.
 - **MySQL** and **Docker**: neutral icons. Oracle reserves the MySQL logo to companies with a written agreement,
