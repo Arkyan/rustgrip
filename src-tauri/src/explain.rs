@@ -65,6 +65,9 @@ fn tokens(sql: &str, d: Dialect) -> Vec<(Tok, usize)> {
     let b = sql.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    // Inside a MySQL / MariaDB executable comment (`/*! ... */`, `/*!50700 ... */`,
+    // `/*M!100100 ... */`): the server runs its content, so it is read as code.
+    let mut executable = false;
     let quoted = |i: usize, q: u8, backslash: bool| -> usize {
         let mut j = i + 1;
         while j < b.len() {
@@ -88,6 +91,16 @@ fn tokens(sql: &str, d: Dialect) -> Vec<(Tok, usize)> {
         let next = b.get(i + 1).copied();
         if c.is_ascii_whitespace() {
             i += 1;
+        } else if executable && c == b'*' && next == Some(b'/') {
+            executable = false;
+            i += 2;
+        } else if d == Dialect::MySql && (sql[i..].starts_with("/*!") || sql[i..].starts_with("/*M!")) {
+            i += if sql[i..].starts_with("/*!") { 3 } else { 4 };
+            // The optional version number: the content runs on servers from that version on.
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            executable = true;
         } else if c == b'-' && next == Some(b'-') {
             // MySQL wants a space after `--`; `1--1` is arithmetic there.
             if d == Dialect::MySql && !b.get(i + 2).is_none_or(|c| c.is_ascii_whitespace()) {
@@ -348,6 +361,15 @@ mod tests {
         assert_eq!(single_statement("SELECT `a;b` FROM t;", my).unwrap(), "SELECT `a;b` FROM t");
         assert!(single_statement("SELECT 1--1; DELETE FROM t", my).is_err());
         assert!(single_statement("SELECT [a;b] FROM t", Dialect::Sqlite).is_ok());
+        // MySQL / MariaDB run the content of executable comments: it counts.
+        assert!(single_statement("SELECT 1 /*!; DELETE FROM t */", my).is_err());
+        assert!(single_statement("SELECT 1 /*!50700 ; DELETE FROM t */", my).is_err());
+        assert!(single_statement("SELECT 1 /*M!100100 ; DELETE FROM t */", my).is_err());
+        assert_eq!(single_statement("SELECT 1 /* ; */;", my).unwrap(), "SELECT 1 /* ; */");
+        assert_eq!(
+            single_statement("SELECT /*!40001 SQL_NO_CACHE */ 1;", my).unwrap(),
+            "SELECT /*!40001 SQL_NO_CACHE */ 1"
+        );
     }
 
     #[test]
@@ -367,6 +389,10 @@ mod tests {
         assert!(!ro("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d"));
         assert!(!ro("CALL p()"));
         assert!(!ro("DO sleep(1)"));
+        assert!(!ro("SELECT 1 /*! INTO OUTFILE '/tmp/x' */"));
+        assert!(!ro("/*!50000 DELETE FROM t */"));
+        assert!(ro("SELECT /*!40001 SQL_NO_CACHE */ * FROM t"));
+        assert!(is_read_only("SELECT 1 /*! INTO x */", Dialect::Postgres));
     }
 
     #[tokio::test]
