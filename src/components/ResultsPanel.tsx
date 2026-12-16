@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronsDown, CircleAlert, CircleCheck, CircleStop, ListEnd, LoaderCircle, Table } from "lucide-react";
 import type { RunState } from "../App";
 import type { StatementResult } from "../api";
@@ -130,4 +130,16 @@ export function fmtMs(ms: number) {
   // Fixed decimals with the locale's separator (no grouping, as with toFixed).
   const num = (v: number, d: number) => v.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
   return ms < 1 ? `${num(ms * 1000, 0)} µs` : ms < 1000 ? `${num(ms, 1)} ms` : `${num(ms / 1000, 2)} s`;
+}
+
+/** Live "12.3 s" counter while a query runs. */
+export function Elapsed({ since }: { since?: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(t);
+  }, []);
+  if (!since) return null;
+  const s = (now - since) / 1000;
+  return <span className="elapsed">{s < 60 ? `${s.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
 }

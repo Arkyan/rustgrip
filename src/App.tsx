@@ -20,13 +20,17 @@ import { t, tn, useLang } from "./i18n";
 import { confirmDialog } from "./components/Dialogs";
 import { appendPage, crossesConfirm, dropCursor, pagedIndex, PAGE_SIZE } from "./paging";
 import { resultEdits } from "./resultEdit";
+import { redisApi } from "./redis";
+import { commandLines } from "./redisCommands";
+import { appendRun, cautionText, runError, toConfirm, type RedisLog } from "./redisConsole";
 
 export interface ConsoleTab {
   id: string;
   /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`,
-   *  "builder" = visual query editor, "compare" = schema comparison (source = connId / namespace);
+   *  "builder" = visual query editor, "compare" = schema comparison (source = connId / namespace),
+   *  "keys" = Redis key browser of database `namespace`, "redis" = Redis console;
    *  default is a SQL console. */
-  kind?: "console" | "table" | "diagram" | "builder" | "compare";
+  kind?: "console" | "table" | "diagram" | "builder" | "compare" | "keys" | "redis";
   table?: string;
   view?: "data" | "structure" | "ddl";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
@@ -61,6 +65,8 @@ export interface RunState {
   explain?: ExplainOutput;
   /** Explain is running (with ANALYZE or not). */
   explaining?: { analyze: boolean };
+  /** A Redis console's commands and replies. */
+  redis?: RedisLog;
 }
 
 const STORAGE_KEY = "rustgrip.consoles.v1";
@@ -133,11 +139,15 @@ export default function App() {
   const openConsole = useCallback(
     (connId: string | null, namespace: string | null = null, sql = "") => {
       const c = connections.find((x) => x.id === connId);
-      const sameConn = tabsRef.current.filter((t) => t.connId === connId && (t.kind ?? "console") === "console").length;
+      // A Redis connection gets a Redis console; its namespace is the database index.
+      const redis = c?.kind === "redis";
+      const kind = redis ? "redis" : "console";
+      const sameConn = tabsRef.current.filter((t) => t.connId === connId && (t.kind ?? "console") === kind).length;
       const tab: ConsoleTab = {
         id: newId(),
+        ...(redis ? { kind } : {}),
         connId,
-        namespace: namespace ?? c?.database ?? null,
+        namespace: namespace ?? (c?.database || (redis ? "0" : null)),
         title: c ? (sameConn ? `${c.name} (${sameConn + 1})` : c.name) : "Console",
         sql,
       };
@@ -192,6 +202,21 @@ export default function App() {
 
   const closeConsole = useCallback((id: string) => closeTabs([id]), [closeTabs]);
 
+  /** The Redis key browser of one database (one tab per connection and database). */
+  const openKeys = useCallback(
+    (connId: string, db: number) => {
+      const ns = String(db);
+      const existing = tabsRef.current.find((t) => t.kind === "keys" && t.connId === connId && t.namespace === ns);
+      if (existing) return setActive(existing.id);
+      const c = connections.find((x) => x.id === connId);
+      const tab: ConsoleTab = { id: newId(), kind: "keys", connId, namespace: ns, title: `${c?.name ?? "Redis"} · db${db}`, sql: "" };
+      setTabs((t) => [...t, tab]);
+      setActive(tab.id);
+      if (conn[connId]?.status !== "connected") connect(connId);
+    },
+    [connections, conn, connect],
+  );
+
   const openDiagram = useCallback((connId: string, namespace: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "diagram" && t.connId === connId && t.namespace === namespace);
     if (existing) return setActive(existing.id);
@@ -202,6 +227,7 @@ export default function App() {
 
   const openBuilder = useCallback(
     (connId: string, namespace: string | null) => {
+      if (connections.find((c) => c.id === connId)?.kind === "redis") return;
       const ns = namespace ?? connections.find((c) => c.id === connId)?.database ?? conn[connId]?.info?.namespaces[0] ?? "";
       const n = tabsRef.current.filter((t) => t.kind === "builder" && t.connId === connId && t.namespace === ns).length;
       const tab: ConsoleTab = { id: newId(), kind: "builder", connId, namespace: ns, title: `${t("Query")} · ${ns}${n ? ` (${n + 1})` : ""}`, sql: "" };
@@ -241,10 +267,72 @@ export default function App() {
     setTabs((t) => t.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   }, []);
 
+  /** Redis console: asks before dangerous commands (the backend refuses them otherwise), runs the
+   *  lines on the console connection, adds the replies to the tab's log. */
+  const runRedis = useCallback(
+    async (tab: ConsoleTab, text: string) => {
+      const connId = tab.connId!;
+      const lines = commandLines(text);
+      if (!lines.length) return;
+      let confirmed = false;
+      try {
+        const ask = toConfirm(await redisApi.check(lines));
+        if (ask.dangerous.length || ask.keys.length) {
+          const list = [...ask.dangerous, ...ask.keys];
+          confirmed = await confirmDialog({
+            title: ask.dangerous.length ? t("Run a dangerous command?") : t("KEYS blocks the server"),
+            message: (
+              <>
+                <p>{ask.dangerous.length ? t("These commands can delete data in bulk, stop the server or change its configuration:") : cautionText("keys")}</p>
+                <pre className="redis-confirm">{list.join("\n")}</pre>
+              </>
+            ),
+            confirmLabel: t("Run"),
+            danger: ask.dangerous.length > 0,
+          });
+          if (!confirmed) return;
+        }
+      } catch (e) {
+        return toast.error(errorMessage(e));
+      }
+      if (conn[connId]?.status !== "connected") {
+        if (!(await connect(connId))) return;
+      }
+      const startedAt = Date.now();
+      const db = Number(tab.namespace ?? 0) || 0;
+      cancelledTabs.current.delete(tab.id);
+      setRuns((r) => ({ ...r, [tab.id]: { ...r[tab.id], running: true, cancelled: false, startedAt } }));
+      try {
+        const res = await redisApi.run(connId, db, lines, confirmed);
+        setRuns((r) => ({ ...r, [tab.id]: { ...r[tab.id], running: false, redis: appendRun(r[tab.id]?.redis, res, db) } }));
+        if (String(res.db) !== (tab.namespace ?? "0")) setTabs((ts) => ts.map((x) => (x.id === tab.id ? { ...x, namespace: String(res.db) } : x)));
+        history.add(
+          {
+            connId,
+            connName: connections.find((c) => c.id === connId)?.name ?? "?",
+            namespace: String(db),
+            sql: text,
+            at: startedAt,
+            ms: Date.now() - startedAt,
+            rows: res.entries.length,
+            error: runError(res),
+            cancelled: res.cancelled,
+          },
+          "redis",
+        );
+      } catch (e) {
+        setRuns((r) => ({ ...r, [tab.id]: { ...r[tab.id], running: false } }));
+        toast.error(errorMessage(e));
+      }
+    },
+    [conn, connect, connections],
+  );
+
   const run = useCallback(
     async (tabId: string, sql: string) => {
       const tab = tabsRef.current.find((t) => t.id === tabId);
       if (!tab?.connId || !sql.trim()) return;
+      if (connections.find((c) => c.id === tab.connId)?.kind === "redis") return runRedis(tab, sql);
       // Edits of the current results are lost with them.
       const pending = resultEdits.pending(tabId);
       if (pending) {
@@ -285,7 +373,7 @@ export default function App() {
         setRuns((r) => ({ ...r, [tabId]: { running: false, result: { results: [], error: errorMessage(e), elapsedMs: 0 } } }));
       }
     },
-    [conn, connect, connections],
+    [conn, connect, connections, runRedis],
   );
 
   /** The execution plan of one statement, shown in the results panel. Errors show like a query's. */
@@ -487,6 +575,7 @@ export default function App() {
         }
         onOpenDiagram={openDiagram}
         onOpenBuilder={openBuilder}
+        onOpenKeys={openKeys}
         onTableDropped={(connId, ns, table) =>
           closeTabs(tabsRef.current.filter((t) => t.kind === "table" && t.connId === connId && t.namespace === ns && t.table === table).map((t) => t.id))
         }
@@ -513,6 +602,8 @@ export default function App() {
         onNewConnection={() => setDialog({ editing: null })}
         onConnect={connect}
         onOpenTable={openTable}
+        onOpenKeys={openKeys}
+        onClearLog={(tabId) => setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], redis: { entries: [], multi: r[tabId]?.redis?.multi ?? false } } }))}
       />
       {dialog && (
         <ConnectionDialog editing={dialog.editing} preset={dialog.preset} folders={folders} onClose={() => setDialog(null)} onSaved={saved} />
@@ -531,6 +622,7 @@ export default function App() {
           onNewConnection={() => setDialog({ editing: null })}
           onHistory={() => commands.emit("history:open")}
           onOpenBuilder={openBuilder}
+          onOpenKeys={openKeys}
           onCloseAll={() => closeTabs(tabsRef.current.map((t) => t.id))}
           quote={(connId, name) => {
             const kind = connections.find((c) => c.id === connId)?.kind;

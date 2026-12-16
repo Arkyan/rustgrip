@@ -10,7 +10,7 @@ export interface SqlEditorHandle {
   /** The statement at the cursor (or the selection), flashed: what Run would run. */
   currentStatement: () => string | null;
   runAll: () => void;
-  /** Appends SQL at the end of the console (separated by a blank line) and selects it. */
+  /** Appends SQL (or Redis commands) at the end of the console (separated by a blank line) and selects it. */
   insert: (sql: string) => void;
   /** The selected text, or the whole console when nothing is selected. */
   selectionOrAll: () => string;
@@ -26,7 +26,8 @@ interface Props {
   onRun: (sql: string) => void;
 }
 
-const language = (kind: DbKind | null) => (kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : "sql");
+const language = (kind: DbKind | null) =>
+  kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : kind === "redis" ? "redis" : "sql";
 
 // One model per console: keeps undo history and cursor when switching tabs.
 const models = new Map<string, monaco.editor.ITextModel>();
@@ -45,6 +46,8 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const cbs = useRef({ onChange, onRun });
   cbs.current = { onChange, onRun };
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
   const currentTab = useRef<string | null>(null);
   const flash = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
 
@@ -54,6 +57,15 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     if (!ed || !model) return null;
     const sel = ed.getSelection();
     if (sel && !sel.isEmpty()) return model.getValueInRange(sel);
+    // Redis: one command per line, the line under the cursor.
+    if (kindRef.current === "redis") {
+      const line = ed.getPosition()!.lineNumber;
+      const text = model.getLineContent(line);
+      if (!text.trim()) return null;
+      flash.current?.set([{ range: new monaco.Range(line, 1, line, model.getLineMaxColumn(line)), options: { className: "stmt-flash", isWholeLine: false } }]);
+      setTimeout(() => flash.current?.clear(), 450);
+      return text;
+    }
     const text = model.getValue();
     const span = statementAt(text, model.getOffsetAt(ed.getPosition()!));
     if (!span) return null;
@@ -80,7 +92,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     const ed = editor.current;
     const model = ed?.getModel();
     if (!ed || !model) return;
-    const text = sql.trim().replace(/;?$/, ";");
+    const text = kindRef.current === "redis" ? sql.trim() : sql.trim().replace(/;?$/, ";");
     const last = model.getLineCount();
     const lastCol = model.getLineMaxColumn(last);
     const sep = model.getValue().trim() ? (model.getLineContent(last).trim() ? "\n\n" : "\n") : "";
@@ -190,6 +202,9 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     const model = models.get(tab.id);
     if (!model) return;
     monaco.editor.setModelLanguage(model, language(kind));
+    // One Redis command per line: Enter after a complete command name starts the next line
+    // instead of accepting the (identical) suggestion.
+    editor.current?.updateOptions({ acceptSuggestionOnEnter: kind === "redis" ? "smart" : "on" });
     setEditorContext(model, tab.connId, tab.namespace);
     setEditorKind(model, kind);
   }, [tab.id, tab.connId, tab.namespace, kind]);

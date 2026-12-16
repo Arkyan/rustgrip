@@ -2,6 +2,8 @@ mod config;
 mod db;
 mod docker;
 mod error;
+mod redis_cmd;
+mod redis_db;
 mod tunnel;
 mod ui_state;
 
@@ -16,15 +18,47 @@ use tokio::sync::{Mutex, RwLock};
 use config::{ConnectionConfig, Secrets, Store};
 use db::{ColumnInfo, SchemaGraph, ScriptResult, Session, TableChanges, TableInfo, TableMeta, TablePage, TableQuery};
 use error::{Error, Result};
+use redis_db::RedisSession;
 
 struct AppState {
     store: Mutex<Store>,
-    sessions: RwLock<HashMap<String, Arc<Session>>>,
+    sessions: RwLock<HashMap<String, Live>>,
     /// Files the user chose in a dialog opened by `pick_file`, and what for. The file
     /// commands only touch these, so script running in the WebView can't name its own paths.
     files: std::sync::Mutex<HashSet<(PathBuf, Access)>>,
     /// Consoles, history, favorites, preferences (see ui_state.rs).
     ui: ui_state::UiState,
+}
+
+/// A live connection: SQL (db.rs) or Redis (redis_db.rs), two separate families.
+#[derive(Clone)]
+enum Live {
+    Sql(Arc<Session>),
+    Redis(Arc<RedisSession>),
+}
+
+impl Live {
+    fn version(&self) -> String {
+        match self {
+            Live::Sql(s) => s.version.clone(),
+            Live::Redis(r) => r.version.clone(),
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            Live::Sql(s) => s.close().await,
+            Live::Redis(r) => r.close().await,
+        }
+    }
+
+    /// Schemas / databases for the tree; a Redis server's databases by index.
+    async fn namespaces(&self) -> Result<Vec<String>> {
+        match self {
+            Live::Sql(s) => s.namespaces().await,
+            Live::Redis(r) => Ok(r.databases().await?.into_iter().map(|d| d.index.to_string()).collect()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,8 +68,22 @@ enum Access {
 }
 
 impl AppState {
+    /// The SQL session of a connection. The SQL-only commands (tables, data editor, dumps...)
+    /// answer a Redis connection with an error rather than reaching for a session it hasn't got.
     async fn session(&self, id: &str) -> Result<Arc<Session>> {
-        self.sessions.read().await.get(id).cloned().ok_or_else(|| Error::msg("Not connected"))
+        match self.sessions.read().await.get(id) {
+            Some(Live::Sql(s)) => Ok(s.clone()),
+            Some(Live::Redis(_)) => Err(Error::msg("This is a Redis connection: SQL features don't apply to it")),
+            None => Err(Error::msg("Not connected")),
+        }
+    }
+
+    async fn redis(&self, id: &str) -> Result<Arc<RedisSession>> {
+        match self.sessions.read().await.get(id) {
+            Some(Live::Redis(r)) => Ok(r.clone()),
+            Some(Live::Sql(_)) => Err(Error::msg("This isn't a Redis connection")),
+            None => Err(Error::msg("Not connected")),
+        }
     }
 
     fn grant(&self, path: PathBuf, access: Access) {
@@ -61,7 +109,7 @@ struct ConnectInfo {
 }
 
 /// Opens the SSH tunnel if configured, then the DB session.
-async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secrets) -> Result<(Session, Option<u16>)> {
+async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secrets) -> Result<(Live, Option<u16>)> {
     let mut tunnel_port = None;
     let tunnel = match &cfg.ssh {
         Some(ssh) => {
@@ -86,7 +134,12 @@ async fn open_session(state: &AppState, cfg: &ConnectionConfig, secrets: &Secret
         }
         None => None,
     };
-    let session = Session::open(cfg, secrets.password.as_deref(), tunnel).await?;
+    let session = match cfg.kind {
+        config::DbKind::Redis => {
+            Live::Redis(Arc::new(RedisSession::open(cfg, secrets.password.as_deref(), tunnel).await?))
+        }
+        _ => Live::Sql(Arc::new(Session::open(cfg, secrets.password.as_deref(), tunnel).await?)),
+    };
     Ok((session, tunnel_port))
 }
 
@@ -215,7 +268,7 @@ async fn test_connection(state: State<'_, AppState>, config: ConnectionConfig, s
     check_client_files(&state, &config).await?;
     let secrets = secrets_for(&config, secrets);
     let (session, _) = open_session(&state, &config, &secrets).await?;
-    let version = session.version.clone();
+    let version = session.version();
     session.close().await;
     Ok(version)
 }
@@ -223,13 +276,12 @@ async fn test_connection(state: State<'_, AppState>, config: ConnectionConfig, s
 #[tauri::command]
 async fn connect(state: State<'_, AppState>, id: String) -> Result<ConnectInfo> {
     if let Some(s) = state.sessions.read().await.get(&id).cloned() {
-        return Ok(ConnectInfo { version: s.version.clone(), namespaces: s.namespaces().await?, tunnel_port: None });
+        return Ok(ConnectInfo { version: s.version(), namespaces: s.namespaces().await?, tunnel_port: None });
     }
     let cfg = state.store.lock().await.get(&id).ok_or_else(|| Error::msg("Unknown connection"))?;
     let secrets = config::resolve_secrets(&id, Secrets::default());
     let (session, tunnel_port) = open_session(&state, &cfg, &secrets).await?;
-    let session = Arc::new(session);
-    let info = ConnectInfo { version: session.version.clone(), namespaces: session.namespaces().await?, tunnel_port };
+    let info = ConnectInfo { version: session.version(), namespaces: session.namespaces().await?, tunnel_port };
     state.sessions.write().await.insert(id, session);
     Ok(info)
 }
@@ -244,7 +296,8 @@ async fn disconnect(state: State<'_, AppState>, id: String) -> Result<()> {
 
 #[tauri::command]
 async fn list_namespaces(state: State<'_, AppState>, id: String) -> Result<Vec<String>> {
-    state.session(&id).await?.namespaces().await
+    let live = state.sessions.read().await.get(&id).cloned().ok_or_else(|| Error::msg("Not connected"))?;
+    live.namespaces().await
 }
 
 #[tauri::command]
@@ -293,7 +346,7 @@ async fn fetch_rows(state: State<'_, AppState>, id: String, cursor: u64, max: us
 /// Lets go of a console result's remaining rows (its console was closed).
 #[tauri::command]
 async fn release_rows(state: State<'_, AppState>, id: String, cursor: u64) -> Result<()> {
-    if let Some(s) = state.sessions.read().await.get(&id) {
+    if let Some(Live::Sql(s)) = state.sessions.read().await.get(&id) {
         s.release_rows(cursor);
     }
     Ok(())
@@ -358,7 +411,84 @@ async fn sqlite_rebuild(
 
 #[tauri::command]
 async fn cancel_query(state: State<'_, AppState>, id: String) -> Result<()> {
-    state.session(&id).await?.cancel().await
+    let live = state.sessions.read().await.get(&id).cloned().ok_or_else(|| Error::msg("Not connected"))?;
+    match live {
+        Live::Sql(s) => s.cancel().await,
+        Live::Redis(r) => {
+            r.cancel();
+            Ok(())
+        }
+    }
+}
+
+// ---- Redis -----------------------------------------------------------------
+
+#[tauri::command]
+async fn redis_databases(state: State<'_, AppState>, id: String) -> Result<Vec<redis_db::DbInfo>> {
+    state.redis(&id).await?.databases().await
+}
+
+#[tauri::command]
+async fn redis_scan(
+    state: State<'_, AppState>,
+    id: String,
+    request: redis_db::ScanRequest,
+) -> Result<redis_db::ScanPage> {
+    state.redis(&id).await?.scan(request).await
+}
+
+#[tauri::command]
+async fn redis_key_meta(
+    state: State<'_, AppState>,
+    id: String,
+    db: i64,
+    key: redis_cmd::RBytes,
+) -> Result<redis_db::KeyMeta> {
+    state.redis(&id).await?.key_meta(db, &key).await
+}
+
+#[tauri::command]
+async fn redis_read(
+    state: State<'_, AppState>,
+    id: String,
+    db: i64,
+    key: redis_cmd::RBytes,
+    request: redis_db::ReadRequest,
+) -> Result<redis_db::ReadPage> {
+    state.redis(&id).await?.read(db, &key, request).await
+}
+
+#[tauri::command]
+async fn redis_edit(
+    state: State<'_, AppState>,
+    id: String,
+    db: i64,
+    key: redis_cmd::RBytes,
+    edit: redis_db::Edit,
+) -> Result<()> {
+    state.redis(&id).await?.edit(db, &key, edit).await
+}
+
+#[tauri::command]
+async fn redis_create_key(state: State<'_, AppState>, id: String, db: i64, key: redis_db::NewKey) -> Result<()> {
+    state.redis(&id).await?.create(db, key).await
+}
+
+/// What the console would do with each line (refuse, ask), before running them.
+#[tauri::command]
+fn redis_check(lines: Vec<String>) -> Vec<redis_db::LineCheck> {
+    redis_db::check_lines(&lines)
+}
+
+#[tauri::command]
+async fn redis_run(
+    state: State<'_, AppState>,
+    id: String,
+    db: i64,
+    lines: Vec<String>,
+    confirmed: bool,
+) -> Result<redis_db::ConsoleRun> {
+    Ok(state.redis(&id).await?.run_console(db, lines, confirmed).await)
 }
 
 #[tauri::command]
@@ -506,6 +636,14 @@ pub fn run() {
             execute,
             explain,
             cancel_query,
+            redis_databases,
+            redis_scan,
+            redis_key_meta,
+            redis_read,
+            redis_edit,
+            redis_create_key,
+            redis_check,
+            redis_run,
             fetch_rows,
             release_rows,
             fetch_table,

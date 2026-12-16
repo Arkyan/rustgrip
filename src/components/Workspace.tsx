@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, Gauge, GitCompareArrows, History, ListTree, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
-import type { ConnectionConfig, StatementResult } from "../api";
+import { ArrowRightToLine, Copy, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
+import { isSql, type ConnectionConfig, type StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
-import { ResultsPanel } from "./ResultsPanel";
+import { Elapsed, ResultsPanel } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
 import { Logo } from "./Logo";
 import { TableView } from "./TableView";
@@ -13,13 +13,15 @@ import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
 import { SchemaCompareView } from "./SchemaCompare";
 import { FavoritesPanel } from "./FavoritesPanel";
+import { RedisConsole } from "./RedisConsole";
+import { RedisBrowser } from "./RedisBrowser";
 import { favorites, type Favorite } from "../favorites";
 import { confirmDialog, promptDialog } from "./Dialogs";
 import { toast } from "./Toasts";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
-import { locale, t } from "../i18n";
+import { t } from "../i18n";
 import { getKeywordCase, KEYWORD_CASES, setKeywordCase } from "../formatPrefs";
 
 interface Props {
@@ -46,6 +48,9 @@ interface Props {
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure", filter?: string) => void;
+  onOpenKeys: (connId: string, db: number) => void;
+  /** Empties a Redis console's output. */
+  onClearLog: (tabId: string) => void;
 }
 
 export function Workspace(p: Props) {
@@ -59,10 +64,10 @@ export function Workspace(p: Props) {
 
   // Prefetch tables of the console's namespace so autocompletion is instant.
   useEffect(() => {
-    if (tab?.connId && tab.namespace && state?.status === "connected") {
+    if (tab?.connId && tab.namespace && state?.status === "connected" && isSql(connection?.kind)) {
       schema.tables(tab.connId, tab.namespace).catch(() => {});
     }
-  }, [tab?.connId, tab?.namespace, state?.status]);
+  }, [tab?.connId, tab?.namespace, state?.status, connection?.kind]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   useEffect(() => commands.on("history:open", () => setHistoryOpen(true)), []);
@@ -77,7 +82,9 @@ export function Workspace(p: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const isConsole = tab && (tab.kind ?? "console") === "console";
+  // A console tab on a Redis connection is a Redis console (both have the editor).
+  const redisConsole = !!tab && (tab.kind === "redis" || ((tab.kind ?? "console") === "console" && connection?.kind === "redis"));
+  const isConsole = !!tab && (redisConsole || (tab.kind ?? "console") === "console");
   const insertFromHistory = (e: HistoryEntry) => {
     if (isConsole && tab.connId === e.connId) editor.current?.insert(e.sql);
     else p.onOpenConsole(e.connId, e.namespace, e.sql);
@@ -138,7 +145,7 @@ export function Workspace(p: Props) {
 
   // Format (toolbar button, command palette); right-click on the button picks the keyword case.
   const isConsoleRef = useRef(isConsole);
-  isConsoleRef.current = isConsole;
+  isConsoleRef.current = isConsole && !redisConsole;
   useEffect(() => commands.on("console:format", () => isConsoleRef.current && editor.current?.format()), []);
   const formatMenu = (e: React.MouseEvent) =>
     openMenu(
@@ -149,7 +156,7 @@ export function Workspace(p: Props) {
   const [analyze, setAnalyze] = useState(() => readFlag(ANALYZE_KEY));
   const canAnalyze = connection?.kind !== "sqlite";
   const explainCurrent = (withAnalyze = analyze) => {
-    if (!isConsole || !tab.connId || run?.running) return;
+    if (!isConsole || redisConsole || !tab.connId || run?.running) return;
     const sql = editor.current?.currentStatement();
     if (sql?.trim()) p.onExplain(tab.id, sql, withAnalyze && canAnalyze);
   };
@@ -245,6 +252,8 @@ export function Workspace(p: Props) {
             >
               {tb.kind === "table" ? (
                 <Table size={14} className="ic-table" />
+              ) : tb.kind === "keys" ? (
+                <KeySquare size={14} className="accent" />
               ) : tb.kind === "diagram" ? (
                 <Network size={14} className="accent" />
               ) : tb.kind === "builder" ? (
@@ -311,6 +320,36 @@ export function Workspace(p: Props) {
           onConnect={p.onConnect}
           onUpdate={(patch) => p.onUpdate(tab.id, patch)}
           onOpenConsole={(connId, ns, sql) => p.onOpenConsole(connId, ns, sql)}
+        />
+      ) : tab.kind === "keys" && tab.connId ? (
+        <RedisBrowser
+          key={tab.id}
+          connId={tab.connId}
+          db={Number(tab.namespace ?? 0) || 0}
+          state={state}
+          onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onDb={(db) => {
+            const c = connection;
+            p.onUpdate(tab.id, { namespace: String(db), title: `${c?.name ?? "Redis"} · db${db}` });
+          }}
+          onOpenConsole={(text) => p.onOpenConsole(tab.connId, tab.namespace, text)}
+        />
+      ) : redisConsole ? (
+        <RedisConsole
+          key={tab.id}
+          tab={tab}
+          editor={editor}
+          connections={p.connections}
+          state={state}
+          run={run}
+          onUpdate={(patch) => p.onUpdate(tab.id, patch)}
+          onRun={(text) => p.onRun(tab.id, text)}
+          onCancel={() => p.onCancel(tab.id)}
+          onClear={() => p.onClearLog(tab.id)}
+          onOpenKeys={(db) => tab.connId && p.onOpenKeys(tab.connId, db)}
+          onHistory={() => setHistoryOpen(true)}
+          onFavorites={() => setFavoritesOpen(true)}
+          onSaveFavorite={saveFavorite}
         />
       ) : tab.kind === "table" && tab.connId && tab.table ? (
         <TableView
@@ -382,7 +421,7 @@ export function Workspace(p: Props) {
               }}
             >
               <option value="">{t("— no connection —")}</option>
-              {p.connections.map((c) => (
+              {p.connections.filter((c) => isSql(c.kind)).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -468,18 +507,6 @@ export function Workspace(p: Props) {
   );
 }
 
-/** Live "12.3 s" counter while a query runs. */
-function Elapsed({ since }: { since?: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(t);
-  }, []);
-  if (!since) return null;
-  const s = (now - since) / 1000;
-  return <span className="elapsed">{s < 60 ? `${s.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
-}
-
 const ANALYZE_KEY = "rustgrip.explainAnalyze";
 
 function readFlag(key: string) {
@@ -498,7 +525,7 @@ function writeFlag(key: string, on: boolean) {
   }
 }
 
-function readSplit() {
+export function readSplit() {
   try {
     const v = Number(localStorage.getItem("rustgrip.split"));
     if (v > 0.1 && v < 0.9) return v;
@@ -513,7 +540,7 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
     <div className="welcome">
       <Logo size={72} tile />
       <h1>RustGrip</h1>
-      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
+      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · Redis · SSH · Docker</p>
       <div className="welcome-actions">
         <button className="btn btn-primary" onClick={p.onNewConnection}>
           <Plus size={14} /> {t("New connection")}
