@@ -236,6 +236,15 @@ textarea {
   width: var(--icon);
   height: var(--icon);
 }
+.grid-toolbar .btn,
+.paging-bar .btn {
+  height: var(--ctl-h-sm);
+  padding: 0 8px;
+}
+.grid-toolbar .btn-icon {
+  width: var(--ctl-h-sm);
+  padding: 0;
+}
 .btn:hover:not(:disabled) {
   background: var(--bg-3);
   border-color: color-mix(in srgb, var(--line-2) 60%, var(--fg-3));
@@ -912,13 +921,13 @@ mark.hl {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 38px;
+  height: var(--subbar-h);
   padding: 0 10px 0 0;
   flex-shrink: 0;
 }
 .small-search {
   margin: 0 6px 0 10px;
-  height: 26px;
+  height: var(--ctl-h-sm);
   width: 220px;
 }
 .grid {
@@ -1204,6 +1213,11 @@ mark.hl {
   gap: 8px;
   margin-top: 12px;
 }
+.welcome-actions .btn {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
 .shortcuts {
   margin-top: 28px;
   color: var(--fg-3);
@@ -1228,7 +1242,7 @@ mark.hl {
   flex-direction: column;
   background: var(--bg-1);
   border: 1px solid var(--line-2);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   box-shadow: var(--shadow-modal);
   animation: pop 0.14s ease-out;
 }
@@ -1479,7 +1493,7 @@ mark.hl {
   align-items: flex-start;
   gap: 8px;
   padding: 10px 8px 10px 14px;
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   background: var(--bg-2);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-pop);
@@ -1645,7 +1659,7 @@ mark.hl {
   border: 1px solid var(--line-2);
 }
 .segmented button {
-  height: 24px;
+  height: calc(var(--ctl-h) - 6px);
   padding: 0 11px;
   border: 0;
   border-radius: 5px;
@@ -1727,7 +1741,7 @@ mark.hl {
   z-index: 60;
   min-width: 220px;
   padding: 5px;
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   background: var(--bg-2);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-pop);
@@ -1742,11 +1756,11 @@ mark.hl {
   height: 28px;
   padding: 0 9px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--fs-ctl);
 }
 .ctx-item:hover {
   background: var(--accent-bg);
@@ -3125,7 +3139,7 @@ mark.hl {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
+  height: var(--subbar-h);
   padding: 0 10px;
   flex-shrink: 0;
   border-top: 1px solid var(--line);
