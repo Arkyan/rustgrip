@@ -1,0 +1,238 @@
+# RustGrip features
+
+The [README](../README.md) gives the overview. This page has the details, by topic.
+
+- [Connections](#connections)
+- [Consoles](#consoles)
+- [Autocompletion](#autocompletion)
+- [Results](#results)
+- [Data editor](#data-editor)
+- [Schema](#schema)
+- [ER diagram](#er-diagram)
+- [Query builder](#query-builder)
+- [Schema compare](#schema-compare)
+- [Export, import and dumps](#export-import-and-dumps)
+- [History and favorites](#history-and-favorites)
+- [Interface](#interface)
+
+## Connections
+
+**Databases**: SQLite, MySQL, MariaDB and PostgreSQL, through [sqlx](https://github.com/launchbadge/sqlx).
+
+**TLS** (through rustls), for MySQL, MariaDB and Postgres:
+- Modes: off, if available, required, or required with a check of the certificate and the host name.
+- The certificate can be checked against your own CA file.
+- Client certificates (mutual TLS), with an unencrypted PEM key.
+
+**SSH tunnels** (through [russh](https://github.com/Eugeny/russh)):
+- Log in with a password, a private key, or an SSH agent (the OpenSSH agent or Pageant on Windows, `SSH_AUTH_SOCK`
+  elsewhere).
+- An optional jump host (like `ProxyJump`).
+- Host keys are trusted the first time, then checked: a changed key raises an alert, for the jump host too.
+
+**Docker detection**: running MySQL, MariaDB and Postgres containers are listed, and their port, user, password and
+database are filled in from the container's environment.
+
+**Folders**: one folder per project. Drag connections from one folder to another; renaming or deleting a folder keeps
+its connections. *Duplicate* a connection to reach the same server with another user or database.
+
+**Passwords** are stored in the system keychain (Windows Credential Manager, macOS Keychain, Secret Service on
+Linux), never in plain text.
+
+## Consoles
+
+- Like DataGrip's: each console has its own connection, so `USE`, `SET`, transactions and temporary tables last from
+  one run to the next. The SQL of each console is kept across restarts.
+- `Ctrl+Enter` runs the statement under the cursor (or the selection); `Ctrl+Shift+Enter` runs the whole script.
+- A script gives one result tab per statement. If a statement fails, the results before it are kept.
+- **Stop** (`Ctrl+F2`), with a live timer, cancels the query on the server: `KILL QUERY` on MySQL and MariaDB,
+  `pg_cancel_backend` on Postgres, `sqlite3_interrupt` on SQLite. The console stays usable.
+- Open a `.sql` file in a new console.
+
+## Autocompletion
+
+Suggestions follow the statement under the cursor:
+
+- After `FROM`, `JOIN`, `UPDATE` or `INTO`: tables, views and schemas.
+- In expressions: first the columns of the tables in scope (aliases, CTEs and subqueries included), then the
+  dialect's functions with their signature, then the keywords that fit there. A column name found in two tables is
+  inserted as `u.id`.
+- After `alias.` or `schema.table.`: that table's columns. Names are quoted when needed.
+- After `JOIN x ON`: the join condition, taken from the foreign keys.
+- `SELECT *` expands to the list of columns (from the completion list, or with `Ctrl+.`).
+- Nothing is suggested inside strings and comments.
+
+## Results
+
+- A virtualized grid: tens of thousands of rows stay smooth. Sorting, filtering, resizable columns, keyboard
+  navigation, copy as TSV or CSV.
+- **Large results**: a console result shows its first 10 000 rows. *Load more* reads the next 10 000, *Load all*
+  reads the rest page by page (it asks before going past 200 000 rows, and Stop keeps the rest available).
+  - The query is not run again: its rows keep streaming on the console's connection, so the pages are the same
+    result, in the same order.
+  - In a script, the statements after that result run once its rows are all read. Running another query on the
+    connection skips the remaining rows and finishes the script first.
+  - Stop, closing the console or disconnecting releases the result.
+- **Edit results in place**, when a result comes from one table and includes its primary key (or a unique NOT NULL
+  key):
+  - An *Editable: schema.table* badge says so. A read-only result says why: a join, a view, no key column, an
+    aggregate...
+  - The source table comes from the driver's column information, and the statement is checked to be a plain
+    `SELECT ... FROM table`. Only the columns of that table can be edited; computed columns stay read-only.
+  - Editing works like in a table tab (cells, NULL, deleting rows, `Ctrl+S`), across the loaded pages.
+  - Changes are saved in one transaction, on the key values as they were read. If a row changed or was deleted in
+    the meantime, nothing is saved.
+  - Running the query again asks before dropping unsaved changes.
+
+## Data editor
+
+Clicking a table opens its data: pages of 500 rows, sorting on the server, and a `WHERE` filter with autocompletion
+(the table's columns first, then functions and keywords).
+
+- **Edit**: double-click, `Enter` or start typing to edit a cell; `Ctrl+Alt+N` sets it to NULL.
+- **Rows**: `Alt+Insert` adds a row (cells left empty get their DEFAULT); `Delete` marks the selected rows for
+  deletion (Shift or Ctrl+click to select several).
+- **Save** with `Ctrl+S`: every change is applied in one transaction, with parameterized `UPDATE`s on the primary
+  key. If a row no longer matches exactly, nothing is saved. Tables without a primary key can only get new rows.
+- **Cell editors**: date, datetime, timestamp and time pickers (with a "now" button). JSON cells (JSON columns, or
+  text that is valid JSON) open an editor with highlighting, folding, Format / Minify and live validation.
+- **Context menu** (right-click a cell): editor, NULL, copy, add or delete rows.
+- **Foreign keys**: a value that references another table gets an arrow to the row it points to (`Ctrl+B`).
+  Right-click a key to see the rows that point to it.
+
+## Schema
+
+**Schema tree**, loaded as you open it: connections, schemas, tables and views, columns with their types and keys.
+
+**Tables**: create a table (columns, primary key, auto-increment, NOT NULL, defaults, with a live SQL preview),
+rename it (open tabs follow), empty it or drop it. Emptying and dropping ask you to type the table name.
+
+**Structure editor** (the Structure tab, or the icon of a table in the tree):
+- Add, drop and rename columns; change their type, NOT NULL and DEFAULT.
+- The generated `ALTER TABLE` is shown before it runs. Postgres and SQLite apply it in a transaction.
+- **SQLite table rebuilds**: what SQLite's `ALTER TABLE` can't do (change a column's type, NOT NULL or DEFAULT, add
+  or drop a foreign key or a UNIQUE constraint) is done by rebuilding the table, following SQLite's 12-step
+  procedure in one transaction:
+  - the new table is made from the stored `CREATE TABLE`, keeping AUTOINCREMENT and its counter, WITHOUT ROWID,
+    STRICT, collations, generated columns, CHECK and UNIQUE;
+  - the rows are copied, then the indexes and triggers created again;
+  - `foreign_key_check` runs before committing, and any violation rolls everything back.
+  
+  The preview shows the whole script.
+
+**Relations** (Structure tab):
+- Add a foreign key from a column (the link button), or with *Add relation*: an existing or new column, the target
+  table and column, ON DELETE and ON UPDATE, with type checks.
+- See which tables reference this one.
+- Add and drop indexes.
+
+**DDL view** (the DDL tab of a table or view): its creation SQL, read-only, with a Copy button.
+- MySQL and MariaDB: `SHOW CREATE TABLE` / `SHOW CREATE VIEW`, and the table's triggers.
+- SQLite: the stored SQL of the table, its indexes and triggers.
+- Postgres: rebuilt from the catalogs: columns, identity and generated columns with their sequence options,
+  collations, constraints, indexes, triggers, comments, view definitions, `PARTITION BY`, `PARTITION OF` and
+  `INHERITS`.
+
+## ER diagram
+
+Open it from a schema's menu, or the icon of a schema in the tree.
+
+- Automatic layout; drag the cards, pan, zoom, fit to the window, show only the keys, find a table.
+- Card positions are remembered for each schema.
+- Relations are drawn from column to column. Drag a column's handle onto another column to create a foreign key.
+- Double-click a card to open its data.
+
+## Query builder
+
+Open it from a schema's menu, the icon of a schema in the tree, or the command palette.
+
+- Pick tables (click them, or drag them onto the canvas). They are joined through their foreign keys.
+- Drag a column onto another to join them yourself; click a join to make it LEFT, RIGHT or FULL.
+- Tick the columns to show, then set aggregates (count, sum, average...), names and sort order in a grid.
+- Add conditions with plain words (equal to, contains, between, in the list, empty...), joined with AND or OR.
+- The SQL is written live, with `GROUP BY` and `HAVING` when needed. Run it in the tab (`Ctrl+Enter`), or open it in
+  a console to finish it by hand. The builder is saved with the tab.
+
+## Schema compare
+
+Open it with *Compare schema with…* in a schema's menu, or from the command palette.
+
+- Pick a source and a target schema of the same kind of database. Connections of the same folder come first
+  (dev, staging, prod...).
+- It lists what differs in the structure, table by table: tables, views, columns (type, NULL, DEFAULT), primary
+  keys, unique constraints, indexes, foreign keys and checks. The data is not compared.
+- It writes the SQL that brings the target to the source: drops first, then new tables, columns, constraints and
+  indexes, foreign keys last.
+- Destructive statements (dropping a table or column, narrowing a type) are marked `-- DESTRUCTIVE` and left out
+  unless *Include destructive changes* is ticked.
+- On SQLite, what `ALTER TABLE` can't do is listed as "needs a table rebuild".
+- Copy the SQL, save it, or open it in a console on the target: nothing runs by itself.
+
+## Export, import and dumps
+
+**Export** a table (following its `WHERE` filter) to CSV, JSON or SQL `INSERT`s; the backend streams it to the file.
+Console results can be saved as CSV or JSON.
+
+*CSV (safe for Excel)* puts a `'` before text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return,
+so a spreadsheet doesn't run them as formulas. Numbers are left alone.
+
+**Import** a CSV: preview, delimiter and header detection, column mapping, all in one transaction.
+
+**Dump a schema** to a `.sql` file, with or without the data.
+
+- On restore, SQLite and Postgres dumps run in one transaction (MySQL can't roll back DDL).
+- The dump first drops what it creates, so it can be restored again over itself.
+- Generated columns are left out of the rows: the restore computes them again.
+- Views come after the tables, in dependency order. Triggers come after the rows, so restoring doesn't fire them.
+- MySQL and MariaDB views are written without their DEFINER (the user restoring becomes it) and without the
+  database name, so the dump restores into any database.
+
+<details>
+<summary><b>What a Postgres dump contains</b></summary>
+
+The structure is rebuilt from the catalogs, so the dump restores into an empty database. In order:
+
+1. The extensions the schema uses.
+2. Sequences, with their start, increment, bounds and cycle (identity options too).
+3. Enums, composite types, domains, range types, functions and procedures, in dependency order.
+4. Tables (partitioned tables with their partitions, inheritance) and their rows (each row once, from the
+   partitions).
+5. Foreign keys, indexes, views and materialized views, in dependency order.
+6. Triggers (after the rows, so restoring doesn't fire them) and comments.
+7. Owners and privileges: on tables, columns, sequences, functions, types and the schema, including revoked
+   defaults such as PUBLIC's EXECUTE.
+8. Row-level security, after the rows: `ENABLE` / `FORCE ROW LEVEL SECURITY` and the policies.
+
+Roles may not exist on the server you restore to. So each statement that names a role only runs where that role
+exists (an owner also needs the restoring user to be a member of it), and what can't be given is skipped. A policy
+keeps the roles that exist, and is skipped when none do.
+
+Not included: default privileges (`ALTER DEFAULT PRIVILEGES`), who granted a privilege (the owner does, on
+restore), rules, aggregates, operators and foreign tables.
+
+</details>
+
+## History and favorites
+
+**Query history** (`Ctrl+Shift+H`): every query with its connection, schema, duration, rows and status. Search it,
+show only the current connection, put a query back in the console, or run it again. Passwords written in SQL
+(`CREATE USER ... IDENTIFIED BY`, `ALTER ROLE ... PASSWORD`, `SET PASSWORD`...) are stored as `'***'`.
+
+**Favorite queries**: save a console's query (or the selection) under a name, with the star button or
+`Ctrl+Shift+S`. The *Favorites* panel (or the command palette) searches them, opens them in a new console on the
+connection they were saved from, runs, renames or deletes them, updates them with the console's SQL, and copies
+them.
+
+## Interface
+
+- **Command palette** (`Ctrl+K` or `Ctrl+P`): fuzzy search over the tables of every connected database, the open
+  tabs, the connections and the actions.
+- **Languages**: English and French. The app follows the system language; switch with the language button or the
+  command palette.
+- **Themes**: dark and light. The app follows the system theme, live, or you pick one with the theme button or the
+  command palette.
+- **Saved on disk**: open consoles and their SQL, the query history, favorites, theme, language and layout are
+  saved in `ui-state.json`, next to `connections.json` in the config folder. They survive a cleared WebView cache,
+  and are the same in every build of the app (dev or installed).
+- **Errors stay in their tab**: an error in a tab shows in that tab instead of blanking the window.
+- **Automatic updates**: signed updates from the GitHub releases (see [development.md](development.md#releases)).
