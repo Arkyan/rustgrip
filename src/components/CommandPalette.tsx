@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, ClipboardCopy, ClipboardPaste, Columns4, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextSelect, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -10,6 +10,8 @@ import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
 import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
+import { gridCommands } from "../gridCommands";
+import { FORMAT_LABEL, type CopyFormat } from "../gridFormats";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -181,6 +183,18 @@ export function CommandPalette(p: Props) {
           compareSchema(tab ? { connId: tab.connId!, namespace: tab.namespace! } : null);
         },
       ],
+      // The result grid focused last (when one is on screen).
+      ...(gridCommands.available()
+        ? ([
+            [t("Record view of the selected row"), <TableProperties size={14} />, () => gridCommands.run({ kind: "view", mode: "record" }), "Ctrl+Alt+R"],
+            [t("Transpose the result"), <Columns4 size={14} />, () => gridCommands.run({ kind: "view", mode: "transpose" }), "Ctrl+Alt+T"],
+            [t("Select all cells"), <TextSelect size={14} />, () => gridCommands.run({ kind: "selectAll" }), "Ctrl+A"],
+            [t("Paste rows into the grid"), <ClipboardPaste size={14} />, () => gridCommands.run({ kind: "paste" }), "Ctrl+V"],
+            ...(Object.keys(FORMAT_LABEL) as CopyFormat[]).map(
+              (f): [string, ReactNode, () => void, string] => [`${t("Copy as")} ${FORMAT_LABEL[f]}`, <ClipboardCopy size={14} />, () => gridCommands.run({ kind: "copy", format: f }), "Ctrl+Alt+C"],
+            ),
+          ] as [string, ReactNode, () => void, string?][])
+        : []),
       [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],
       [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],

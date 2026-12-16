@@ -912,6 +912,7 @@ function TableNode({ c, ns, filter, t: tb, onOpenConsole, onOpenTable, onTableRe
               run: () => exportTable(c.id, ns, tb.name, "csv", null, true),
             },
             { label: t("Export as {format}…", { format: "SQL INSERTs" }), icon: <FileCode size={13} />, run: () => exportTable(c.id, ns, tb.name, "sql") },
+            { label: t("Export as {format}…", { format: "Excel (.xlsx)" }), icon: <FileSpreadsheet size={13} />, run: () => exportTable(c.id, ns, tb.name, "xlsx") },
             { label: t("Import CSV…"), icon: <FileUp size={13} />, run: () => importCsv({ connId: c.id, namespace: ns, table: tb.name }) },
             "-",
             {

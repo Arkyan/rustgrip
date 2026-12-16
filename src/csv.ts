@@ -7,7 +7,7 @@ export const csvField = (v: Cell) => {
 };
 
 /** Column types whose values are numbers, even when they arrive as strings (decimals, big integers). */
-const NUMERIC_TYPE = /int|serial|dec|numeric|number|float|double|real|money/i;
+export const NUMERIC_TYPE = /int|serial|dec|numeric|number|float|double|real|money/i;
 
 /** CSV injection: a text cell starting with one of these runs as a formula in Excel / LibreOffice.
  *  A leading `'` makes the spreadsheet show it as text. Numbers (even negative) are left alone. */
