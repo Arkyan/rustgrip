@@ -11,6 +11,7 @@ import { ImportHost } from "./components/ImportDialog";
 import { DialogHost } from "./components/Dialogs";
 import { ParamsHost } from "./components/ParamsDialog";
 import { prepareExplain, prepareRun } from "./consoleRun";
+import { editorNav } from "./editorNav";
 import { CreateTableHost } from "./components/TableOps";
 import { CompareHost, type CompareRef } from "./components/SchemaCompare";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -182,6 +183,9 @@ export default function App() {
     },
     [],
   );
+
+  // Go to definition in a console: a table's tab, or its structure for a column.
+  useEffect(() => editorNav.onOpen((r) => openTable(r.connId, r.namespace, r.table, r.column ? "structure" : "data")), [openTable]);
 
   /** Closes several tabs at once; the active tab moves to the nearest survivor. */
   const closeTabs = useCallback((ids: string[]) => {

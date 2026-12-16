@@ -16,6 +16,8 @@ import { t, tn } from "../i18n";
 import { applyDdl, shownStatements, useRebuildPreview } from "../rebuild";
 import { schema } from "../schema";
 import { RelationDialog } from "./RelationDialog";
+import { editorNav } from "../editorNav";
+import "./sqlEditorTools.css";
 import { toast } from "./Toasts";
 
 interface Props {
@@ -39,6 +41,22 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
   const [saving, setSaving] = useState(false);
   const [relation, setRelation] = useState<{ column?: string } | null>(null);
   const [indexForm, setIndexForm] = useState<{ columns: string[]; unique: boolean; name: string } | null>(null);
+  // Go to definition from the editor: the column it was asked for, briefly highlighted.
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    const take = () => {
+      const column = editorNav.takeFocus(connId, namespace, table);
+      if (column) setTarget(column);
+    };
+    if (drafts) take();
+    return editorNav.onFocus(() => drafts && take());
+  }, [connId, namespace, table, drafts !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!target) return;
+    document.querySelector(".struct-table tr.def-target")?.scrollIntoView({ block: "center" });
+    const timer = setTimeout(() => setTarget(null), 2500);
+    return () => clearTimeout(timer);
+  }, [target]);
 
   const load = async () => {
     setError(null);
@@ -153,7 +171,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                 !o || d.name !== o.name || d.type.trim() !== o.dataType || d.nullable !== o.nullable || d.default.trim() !== draftFrom(kind, o, 0).default.trim();
               const fk = fkOf(d.name);
               return (
-                <tr key={d.key} className={`${d.dropped ? "dropped" : ""} ${!o ? "added" : changed ? "changed" : ""}`}>
+                <tr key={d.key} className={`${d.dropped ? "dropped" : ""} ${!o ? "added" : changed ? "changed" : ""} ${o && target === o.name ? "def-target" : ""}`}>
                   <td className="center">{o?.primaryKey && <KeyRound size={12} className="ic-key" />}</td>
                   <td>
                     <input value={d.name} placeholder={t("column_name")} disabled={d.dropped} autoFocus={!o && !d.name} onChange={(e) => update(d.key, { name: e.target.value })} />
