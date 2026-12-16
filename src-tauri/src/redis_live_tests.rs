@@ -71,7 +71,8 @@ async fn meta(s: &RedisSession, key: &str) -> KeyMeta {
 #[tokio::test]
 async fn connects_and_lists_databases() {
     let Some(s) = open().await else { return };
-    assert!(s.version.starts_with("Redis "), "{}", s.version);
+    // "Redis 7.4.1" or "Valkey 8.1.13": RUSTGRIP_TEST_REDIS can name either.
+    assert!(s.version.starts_with("Redis ") || s.version.starts_with("Valkey "), "{}", s.version);
     let dbs = s.databases().await.unwrap();
     assert_eq!(dbs.len(), 16, "CONFIG GET databases on a default server");
     assert_eq!(dbs.iter().map(|d| d.index).collect::<Vec<_>>(), (0..16).collect::<Vec<_>>());
@@ -92,7 +93,7 @@ async fn tls_password_and_client_certificate() {
     for mode in [SslMode::Require, SslMode::VerifyCa, SslMode::VerifyFull] {
         c.ssl_mode = mode;
         let s = RedisSession::open(&c, pw, None).await.unwrap_or_else(|e| panic!("{mode:?}: {e}"));
-        assert!(s.version.starts_with("Redis "));
+        assert!(s.version.starts_with("Redis ") || s.version.starts_with("Valkey "), "{}", s.version);
         let run = s.run_console(0, vec!["PING".into()], false).await;
         assert_eq!(run.entries[0].reply, Some(Reply::Simple { value: "PONG".into() }), "the console goes over TLS too");
     }

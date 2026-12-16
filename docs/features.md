@@ -259,7 +259,7 @@ them.
 
 ## Redis
 
-RustGrip also connects to Redis and Valkey.
+RustGrip also connects to Redis and Valkey (tested with Redis 7.4 and Valkey 8.1).
 
 **Connection**: host and port, an optional ACL user, the password in the keychain, the database number. The same
 TLS options, CA and client certificates as the SQL databases (there is no "if available" mode: a Redis port is

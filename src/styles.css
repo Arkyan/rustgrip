@@ -3296,6 +3296,9 @@ kbd {
   background: #fbbf2422;
   color: var(--warn);
 }
+.rk-none {
+  padding: 0 12px 8px;
+}
 .rk-filter .text-input {
   flex: 1;
   max-width: 420px;
