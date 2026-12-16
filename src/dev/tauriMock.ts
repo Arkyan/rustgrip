@@ -6,6 +6,7 @@ import pgPlanSample from "../fixtures/explain/pg-plain.json?raw";
 import pgAnalyzeSample from "../fixtures/explain/pg-analyze-nested.json?raw";
 import { redisHandlers } from "./redisMock";
 import { mongoDatabases, mongoHandlers } from "./mongoMock";
+import { dataCompareHandlers } from "./dataCompareMock";
 
 type Row = (string | number | null)[];
 type Col = { name: string; typeName: string; dataType: string; primaryKey: boolean; extra: string | null };
@@ -379,6 +380,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   save_text_file: ({ path }) => console.info("[mock] save", path),
   ...redisHandlers,
   ...mongoHandlers,
+  ...dataCompareHandlers(tables),
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
 

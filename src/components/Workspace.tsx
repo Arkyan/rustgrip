@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowRightToLine, Copy, FileJson, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plug, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, Unplug, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
+import { ArrowRightToLine, Copy, Diff, FileJson, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plug, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, Unplug, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
 import { isSql, type ConnectionConfig, type StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -14,6 +14,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
 import { SchemaCompareView } from "./SchemaCompare";
+import { DataCompareView } from "./DataCompare";
 import { FavoritesPanel } from "./FavoritesPanel";
 import { RedisConsole } from "./RedisConsole";
 import { RedisBrowser } from "./RedisBrowser";
@@ -268,6 +269,8 @@ export function Workspace(p: Props) {
                 <Workflow size={14} className="accent" />
               ) : tb.kind === "compare" ? (
                 <GitCompareArrows size={14} className="accent" />
+              ) : tb.kind === "datacompare" ? (
+                <Diff size={14} className="accent" />
               ) : c ? (
                 <KindIcon kind={c.kind} size={15} />
               ) : (
@@ -326,6 +329,16 @@ export function Workspace(p: Props) {
         />
       ) : tab.kind === "compare" && tab.compare ? (
         <SchemaCompareView
+          key={tab.id}
+          tab={tab}
+          connections={p.connections}
+          conn={p.conn}
+          onConnect={p.onConnect}
+          onUpdate={(patch) => p.onUpdate(tab.id, patch)}
+          onOpenConsole={(connId, ns, sql) => p.onOpenConsole(connId, ns, sql)}
+        />
+      ) : tab.kind === "datacompare" && tab.dataCompare ? (
+        <DataCompareView
           key={tab.id}
           tab={tab}
           connections={p.connections}

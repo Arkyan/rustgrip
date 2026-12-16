@@ -285,6 +285,42 @@ export interface DockerCandidate {
   status: string;
 }
 
+/** Data compare (backend: db/datacmp.rs). */
+export interface DataCompareRequest {
+  /** Chosen by the caller: follows the progress, cancels, and builds the sync script. */
+  job: number;
+  source: { namespace: string; table: string };
+  target: { namespace: string; table: string };
+  key: string[];
+  exclude: string[];
+  /** Differing rows kept per category (default 10,000). */
+  cap?: number;
+}
+
+export interface DataCompareResult {
+  key: string[];
+  /** Compared columns after the key; rows hold `key` + `columns` values. */
+  columns: string[];
+  excluded: string[];
+  onlySourceColumns: string[];
+  onlyTargetColumns: string[];
+  sourceRows: number;
+  targetRows: number;
+  counts: { identical: number; different: number; onlySource: number; onlyTarget: number };
+  different: { source: Cell[]; target: Cell[]; changed: number[] }[];
+  onlySource: Cell[][];
+  onlyTarget: Cell[][];
+  /** Every differing row was kept: the script can be built and applied from them. */
+  complete: boolean;
+  elapsedMs: number;
+}
+
+export interface SyncOptions {
+  insert: boolean;
+  update: boolean;
+  delete: boolean;
+}
+
 export const api = {
   listConnections: () => invoke<ConnectionConfig[]>("list_connections"),
   saveConnection: (config: ConnectionConfig, secrets: Secrets) =>
@@ -337,6 +373,18 @@ export const api = {
   /** Native open / save dialog, run by the backend: only paths chosen there can be read or written. */
   pickFile: (request: { save: boolean; title?: string; defaultName?: string; filters?: FileFilter[] }) =>
     invoke<string | null>("pick_file", { request }),
+  dataCompare: (sourceId: string, targetId: string, request: DataCompareRequest) =>
+    invoke<DataCompareResult>("data_compare", { sourceId, targetId, request }),
+  dataCompareProgress: (job: number) => invoke<{ sourceRows: number; targetRows: number } | null>("data_compare_progress", { job }),
+  dataCompareCancel: (job: number) => invoke<void>("data_compare_cancel", { job }),
+  dataCompareRelease: (jobs: number[]) => invoke<void>("data_compare_release", { jobs }),
+  dataCompareScript: (jobs: number[], options: SyncOptions, header: string[]) =>
+    invoke<{ sql: string; statements: number }>("data_compare_script", { jobs, options, header }),
+  dataCompareApply: (targetId: string, jobs: number[], options: SyncOptions) =>
+    invoke<number>("data_compare_apply", { targetId, jobs, options }),
+  /** The full script to a file (the tables compared again), when not every differing row was kept. */
+  dataCompareSave: (jobs: number[], options: SyncOptions, header: string[], path: string) =>
+    invoke<number>("data_compare_save", { jobs, options, header, path }),
 };
 
 export const KIND_LABEL: Record<DbKind, string> = {

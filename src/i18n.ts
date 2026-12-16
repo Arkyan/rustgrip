@@ -88,6 +88,33 @@ export function tn(n: number, one: string, other: string, vars?: Vars): string {
 /** Errors written by the Rust side, matched whole (with their variable parts) so
  *  they can be shown in French too. Database errors are passed through unchanged. */
 const BACKEND: [RegExp, string][] = [
+  // Data compare
+  [
+    /^The key isn't unique in the source table ([\s\S]+): two rows have the same key\. Pick other key columns\.$/,
+    "La clé n'est pas unique dans la table source $1 : deux lignes ont la même clé. Choisissez d'autres colonnes de clé.",
+  ],
+  [
+    /^The key isn't unique in the target table ([\s\S]+): two rows have the same key\. Pick other key columns\.$/,
+    "La clé n'est pas unique dans la table cible $1 : deux lignes ont la même clé. Choisissez d'autres colonnes de clé.",
+  ],
+  [
+    /^The rows of the source table ([\s\S]+) didn't come in key order, so they can't be compared\.$/,
+    "Les lignes de la table source $1 ne sont pas venues dans l'ordre de la clé : elles ne peuvent pas être comparées.",
+  ],
+  [
+    /^The rows of the target table ([\s\S]+) didn't come in key order, so they can't be compared\.$/,
+    "Les lignes de la table cible $1 ne sont pas venues dans l'ordre de la clé : elles ne peuvent pas être comparées.",
+  ],
+  [/^The key column ([\s\S]+) isn't in both tables$/, "La colonne de clé $1 n'est pas dans les deux tables"],
+  [/^Table ([\s\S]+) not found$/, "Table $1 introuvable"],
+  [
+    /^Not every differing row of ([\s\S]+) was kept: save the full script to a file instead$/,
+    "Toutes les lignes différentes de $1 n'ont pas été gardées : enregistrez plutôt le script complet dans un fichier",
+  ],
+  [
+    /^A statement on ([\s\S]+) changed (\d+) rows instead of 1 \(the target changed since the comparison\?\)\. Nothing was changed: compare again\.$/,
+    "Une instruction sur $1 a modifié $2 lignes au lieu d'une (la cible a changé depuis la comparaison ?). Rien n'a été modifié : comparez à nouveau.",
+  ],
   [/^Statement (\d+) failed: ([\s\S]*)\. Nothing was changed\.$/, "L'instruction $1 a échoué : $2. Rien n'a été modifié."],
   [
     /^Statement (\d+) of (\d+) failed: ([\s\S]*)\. The (\d+) statement\(s\) before it were already applied \(MySQL can't roll back DDL\)\.$/,
@@ -207,6 +234,11 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // Data compare
+  "Comparison cancelled": "Comparaison annulée",
+  "Pick the key columns that match the rows of both tables": "Choisissez les colonnes de clé qui apparient les lignes des deux tables",
+  "This comparison is no longer available: compare again": "Cette comparaison n'est plus disponible : comparez à nouveau",
+  "The tables of one sync script must all be on the same target connection": "Les tables d'un script de synchronisation doivent toutes être sur la même connexion cible",
   // MongoDB
   "This is a MongoDB connection: SQL features don't apply to it": "C'est une connexion MongoDB : les fonctions SQL ne s'y appliquent pas",
   "This isn't a MongoDB connection": "Ce n'est pas une connexion MongoDB",
