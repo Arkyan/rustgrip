@@ -98,6 +98,16 @@ let connections: (typeof connection)[] = [
   connection,
   { ...connection, id: "demo-admin", name: "Demo SQLite (admin)", color: "#EF4444" },
   { ...connection, id: "scratch", name: "Scratch", color: "#22C55E", folder: null },
+  // A SQLite file on a server, opened with its sqlite3 over SSH (answered like the demo file).
+  {
+    ...connection,
+    id: "laravel-dev",
+    name: "Laravel (dev server)",
+    filePath: "~/app/database/database.sqlite",
+    color: "#06B6D4",
+    ssh: { host: "dev.example.com", port: 22, user: "deploy", auth: { type: "agent" } },
+    sqliteSsh: { binary: null, create: false },
+  } as typeof connection,
   // Only shown in the tree (the mock answers every connection like SQLite).
   { ...connection, id: "pg-prod", name: "Billing (production)", kind: "postgres", host: "db.internal", port: 5432, user: "app", filePath: "", color: "#3B82F6", folder: "Billing" },
   { ...connection, id: "maria-stats", name: "Analytics", kind: "mariadb", host: "127.0.0.1", port: 3306, user: "stats", filePath: "", color: "#A855F7", folder: "Billing" },

@@ -115,6 +115,29 @@ pub struct ConnectionConfig {
     /// MongoDB: the database the user is defined in (authSource), "admin" by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_source: Option<String>,
+    /// SQLite only: the file (`file_path`) is on the SSH server (`ssh`), used through its sqlite3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sqlite_ssh: Option<SqliteSsh>,
+}
+
+impl ConnectionConfig {
+    /// A SQLite database on a server, reached over SSH.
+    pub fn is_remote_sqlite(&self) -> bool {
+        self.kind == DbKind::Sqlite && self.sqlite_ssh.is_some()
+    }
+}
+
+/// How to use a SQLite file on an SSH server.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqliteSsh {
+    /// The sqlite3 command-line tool on the server; `None`: `sqlite3`, found in the PATH.
+    #[serde(default)]
+    pub binary: Option<String>,
+    /// Create the database file if it doesn't exist. Cleared once the file was created, so a
+    /// file moved or deleted later is reported instead of silently replaced by an empty one.
+    #[serde(default)]
+    pub create: bool,
 }
 
 /// A MongoDB URI's user and password, out of it: the password goes with the secrets (to the
@@ -331,6 +354,14 @@ impl Store {
         self.data.known_hosts.get(host_port).cloned()
     }
 
+    /// The SQLite file of `id` was created on its server: don't create it again (see `SqliteSsh::create`).
+    pub fn sqlite_created(&mut self, id: &str) -> Result<()> {
+        if let Some(s) = self.data.connections.iter_mut().find(|c| c.id == id).and_then(|c| c.sqlite_ssh.as_mut()) {
+            s.create = false;
+        }
+        self.flush()
+    }
+
     pub fn trust_host(&mut self, host_port: String, fingerprint: String) -> Result<()> {
         self.data.known_hosts.insert(host_port, fingerprint);
         self.flush()
@@ -392,6 +423,7 @@ mod tests {
             folder: None,
             uri: None,
             auth_source: None,
+            sqlite_ssh: None,
         }
     }
 

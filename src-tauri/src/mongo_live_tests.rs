@@ -41,6 +41,7 @@ fn cfg(addr: &str) -> ConnectionConfig {
         folder: None,
         uri: None,
         auth_source: None,
+        sqlite_ssh: None,
     }
 }
 

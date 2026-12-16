@@ -219,7 +219,7 @@ pub(crate) fn is_read_only(stmt: &str, d: Dialect) -> bool {
 impl Session {
     pub async fn explain(&self, sql: String, namespace: Option<String>, analyze: bool) -> Result<ExplainOutput> {
         let dialect = match self.backend {
-            Backend::Sqlite { .. } => Dialect::Sqlite,
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => Dialect::Sqlite,
             Backend::MySql { .. } => Dialect::MySql,
             Backend::Postgres { .. } => Dialect::Postgres,
         };
@@ -252,6 +252,18 @@ impl Session {
                 lines(&rows, |r: &SqliteRow, i| {
                     r.try_get_unchecked::<Option<String>, _>(i).ok().flatten().or_else(|| text(sqlite_cell(r, i)))
                 })
+            }
+            // SQLite over SSH: the plan is read on the app's own sqlite3 process (the console's
+            // temp tables aren't seen there); its columns are always these four, as locally.
+            Backend::SqliteSsh(remote) => {
+                drop(waiting);
+                let rows = remote.query_text(&query, &[]).await?;
+                let mut out = vec!["id\tparent\tnotused\tdetail".to_owned()];
+                out.extend(
+                    rows.into_iter()
+                        .map(|r| r.into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>().join("\t")),
+                );
+                if out.len() == 1 { String::new() } else { out.join("\n") }
             }
             Backend::MySql { console, .. } => {
                 let mut c = console.lock().await;

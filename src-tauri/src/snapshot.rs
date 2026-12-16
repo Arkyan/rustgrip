@@ -130,9 +130,9 @@ const MYSQL_CHECKS: &str = "SELECT tc.TABLE_NAME, cc.CONSTRAINT_NAME, CONCAT('CH
 impl Session {
     /// Every table and view of `ns` with its columns, keys, indexes, checks and definition.
     pub async fn schema_snapshot(&self, ns: &str) -> Result<SchemaSnapshot> {
-        let sqlite = matches!(self.backend, Backend::Sqlite { .. });
+        let sqlite = self.is_sqlite();
         let raw = match &self.backend {
-            Backend::Sqlite { .. } => self.sqlite_raw(ns).await?,
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => self.sqlite_raw(ns).await?,
             Backend::MySql { .. } => {
                 let checks = match self.meta_strings(MARIADB_CHECKS, &[ns]).await {
                     Ok(rows) => rows,

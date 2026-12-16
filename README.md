@@ -13,7 +13,7 @@ Built with **Tauri 2** (a Rust backend) and **React** + **Monaco**.
 
 | Database   | Connection                                                                    |
 | ---------- | ----------------------------------------------------------------------------- |
-| SQLite     | a local file                                                                  |
+| SQLite     | a local file, or a file on a server over SSH (the server's `sqlite3`, no copy) |
 | MySQL      | TLS (with your own CA and client certificates), SSH tunnel, Docker detection  |
 | MariaDB    | TLS (with your own CA and client certificates), SSH tunnel, Docker detection  |
 | PostgreSQL | TLS (with your own CA and client certificates), SSH tunnel, Docker detection  |
@@ -142,7 +142,7 @@ Tests against real database servers, the project layout, CI and releases are des
 
 Done: query cancellation, table editing, ER diagram, export / import and dumps, query history, connection folders,
 French, favorites, DDL view, SQLite table rebuilds, full Postgres dumps, TLS and client certificates, SSH agent and
-jump hosts, paging of large results, execution plans, SQL formatting, Redis, MongoDB.
+jump hosts, paging of large results, SQLite over SSH, execution plans, SQL formatting, Redis, MongoDB.
 
 Next: ClickHouse.
 

@@ -43,6 +43,13 @@ mod pg_live_tests;
 pub mod rebuild;
 #[path = "result_source.rs"]
 pub mod result_source;
+#[path = "sqlite_cli.rs"]
+pub mod sqlite_cli;
+#[path = "sqlite_ssh.rs"]
+pub mod sqlite_ssh;
+#[cfg(test)]
+#[path = "sqlite_ssh_live_tests.rs"]
+mod sqlite_ssh_live_tests;
 
 /// Rows kept per result set. The rest is drained but not sent to the UI.
 const MAX_ROWS: usize = 10_000;
@@ -214,9 +221,20 @@ pub struct TableChanges {
 }
 
 enum Backend {
-    Sqlite { pool: SqlitePool, console: Arc<Mutex<SqliteConnection>> },
-    MySql { pool: MySqlPool, console: Arc<Mutex<MySqlConnection>> },
-    Postgres { pool: PgPool, console: Arc<Mutex<PgConnection>> },
+    Sqlite {
+        pool: SqlitePool,
+        console: Arc<Mutex<SqliteConnection>>,
+    },
+    MySql {
+        pool: MySqlPool,
+        console: Arc<Mutex<MySqlConnection>>,
+    },
+    Postgres {
+        pool: PgPool,
+        console: Arc<Mutex<PgConnection>>,
+    },
+    /// A SQLite file on an SSH server, through its sqlite3 shell (see sqlite_ssh.rs).
+    SqliteSsh(Arc<sqlite_ssh::Remote>),
 }
 
 /// How to interrupt the console connection from elsewhere.
@@ -225,6 +243,8 @@ enum ConsoleHandle {
     Sqlite(usize),
     MySql(u64),
     Postgres(i32),
+    /// SQLite over SSH: the remote session interrupts its own process.
+    Remote,
 }
 
 // Every FK query returns: name, ns, table, column, ref ns, ref table, ref column, on update, on delete.
@@ -363,6 +383,23 @@ impl Session {
         Ok(session)
     }
 
+    /// A session on a SQLite file over SSH (see sqlite_ssh.rs).
+    pub fn from_remote(remote: sqlite_ssh::Remote) -> Self {
+        Session {
+            version: remote.version.clone(),
+            backend: Backend::SqliteSsh(Arc::new(remote)),
+            console_handle: ConsoleHandle::Remote,
+            current_ns: Mutex::new(Some("main".into())),
+            cursors: Default::default(),
+            _tunnel: None,
+        }
+    }
+
+    /// SQLite, local or over SSH: the same SQL dialect and introspection.
+    pub(crate) fn is_sqlite(&self) -> bool {
+        matches!(self.backend, Backend::Sqlite { .. } | Backend::SqliteSsh(_))
+    }
+
     /// Interrupts whatever runs on the console connection. Goes through another
     /// connection (or `sqlite3_interrupt`), since the console one is busy.
     pub async fn cancel(&self) -> Result<()> {
@@ -380,6 +417,7 @@ impl Session {
             (Backend::Postgres { pool, .. }, ConsoleHandle::Postgres(pid)) => {
                 sqlx::query("SELECT pg_cancel_backend($1)").bind(*pid).execute(pool).await?;
             }
+            (Backend::SqliteSsh(remote), _) => remote.cancel().await?,
             _ => unreachable!("console handle always matches the backend"),
         }
         Ok(())
@@ -405,6 +443,7 @@ impl Session {
             Backend::Postgres { console, .. } => {
                 paging::run(&self.cursors, waiting, console, sql, pg_cell, PgQueryResult::rows_affected).await
             }
+            Backend::SqliteSsh(remote) => remote.run_console(&self.cursors, waiting, sql).await,
         };
         self.resolve_sources(&mut result.results).await;
         result
@@ -441,6 +480,7 @@ impl Session {
                 run_script(pool, page_sql, pg_cell, PgQueryResult::rows_affected).await,
                 run_script(pool, count_sql, pg_cell, PgQueryResult::rows_affected).await,
             ),
+            Backend::SqliteSsh(remote) => (remote.script(&page_sql).await, remote.script(&count_sql).await),
         };
         if let Some(e) = page.error {
             return Err(Error::msg(e));
@@ -494,6 +534,12 @@ impl Session {
             Backend::Sqlite { pool, .. } => run!(pool, true),
             Backend::MySql { pool, .. } => run!(pool, false),
             Backend::Postgres { pool, .. } => run!(pool, true),
+            Backend::SqliteSsh(remote) => {
+                remote.transaction(&statements, |_, _| Ok(())).await.map_err(|(i, e)| match i {
+                    Some(i) => Error::msg(format!("Statement {} failed: {e}. Nothing was changed.", i + 1)),
+                    None => Error::msg(format!("{e}. Nothing was changed.")),
+                })?;
+            }
         }
         Ok(())
     }
@@ -598,6 +644,33 @@ impl Session {
             Backend::Sqlite { pool, .. } => apply!(pool),
             Backend::MySql { pool, .. } => apply!(pool),
             Backend::Postgres { pool, .. } => apply!(pool),
+            Backend::SqliteSsh(remote) => {
+                // No bind parameters in the shell: values go in as quoted literals (sqlite_cli::literal).
+                let mut sqls = Vec::with_capacity(statements.len());
+                for (_, sql, binds, _) in &statements {
+                    sqls.push(sqlite_cli::inline_binds(sql, binds).map_err(Error::msg)?);
+                }
+                let checks: Vec<(&str, bool)> = statements.iter().map(|(l, _, _, one)| (*l, *one)).collect();
+                remote
+                    .transaction(&sqls, |i, affected| {
+                        let (label, exactly_one) = checks[i];
+                        if exactly_one && affected != 1 {
+                            Err(format!(
+                                "A row {label} matched {affected} rows instead of 1 (row changed or deleted meanwhile?). Nothing was saved."
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .await
+                    .map_err(|(i, e)| match i {
+                        Some(i) if !e.ends_with("Nothing was saved.") => {
+                            Error::msg(format!("Row {} failed: {e}. Nothing was saved.", checks[i].0))
+                        }
+                        _ if e.ends_with("Nothing was saved.") => Error::msg(e),
+                        _ => Error::msg(format!("{e}. Nothing was saved.")),
+                    })?
+            }
         })
     }
 
@@ -626,7 +699,7 @@ impl Session {
 
     async fn switch_namespace(&self, ns: &str) -> Result<()> {
         match &self.backend {
-            Backend::Sqlite { .. } => {}
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => {}
             Backend::MySql { console, .. } => {
                 let sql = format!("USE {}", quote_mysql(ns));
                 console.lock().await.execute(sqlx::raw_sql(AssertSqlSafe(sql))).await?;
@@ -641,7 +714,7 @@ impl Session {
 
     pub async fn namespaces(&self) -> Result<Vec<String>> {
         let sql = match &self.backend {
-            Backend::Sqlite { .. } => "SELECT name FROM pragma_database_list ORDER BY seq",
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => "SELECT name FROM pragma_database_list ORDER BY seq",
             Backend::MySql { .. } => "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME",
             Backend::Postgres { .. } => {
                 "SELECT nspname::text FROM pg_namespace \
@@ -662,6 +735,14 @@ impl Session {
                 );
                 let rows = sqlx::query(AssertSqlSafe(sql)).fetch_all(pool).await?;
                 rows.iter().map(|r| (0..2).map(|i| text(sqlite_cell(r, i))).collect()).collect::<Vec<Vec<_>>>()
+            }
+            Backend::SqliteSsh(_) => {
+                self.meta_dynamic(format!(
+                    "SELECT name, type FROM {}.sqlite_master WHERE type IN ('table','view') \
+                     AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
+                    quote_ansi(ns)
+                ))
+                .await?
             }
             _ => {
                 let sql = match &self.backend {
@@ -690,7 +771,7 @@ impl Session {
 
     pub async fn columns(&self, ns: &str, table: &str) -> Result<Vec<ColumnInfo>> {
         let (sql, binds): (&'static str, [&str; 2]) = match &self.backend {
-            Backend::Sqlite { .. } => (
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => (
                 "SELECT name, type, CASE WHEN \"notnull\" = 1 THEN 'NO' ELSE 'YES' END, \
                  CASE WHEN pk > 0 THEN 'PRI' ELSE '' END, dflt_value, NULL FROM pragma_table_info(?, ?)",
                 [table, ns],
@@ -737,7 +818,7 @@ impl Session {
     pub async fn schema_graph(&self, ns: &str) -> Result<SchemaGraph> {
         // Column rows: table, column, type, nullable (YES/NO), key (PRI/'').
         let (col_rows, fk_rows) = match &self.backend {
-            Backend::Sqlite { .. } => {
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => {
                 let lit = format!("'{}'", ns.replace('\'', "''"));
                 let cols = self
                     .meta_dynamic(format!(
@@ -810,7 +891,7 @@ impl Session {
 
     pub async fn table_meta(&self, ns: &str, table: &str) -> Result<TableMeta> {
         let (out_rows, in_rows, idx_rows) = match &self.backend {
-            Backend::Sqlite { .. } => {
+            Backend::Sqlite { .. } | Backend::SqliteSsh(_) => {
                 let outgoing = self
                     .meta_strings(
                         "SELECT 'fk_' || f.id, ?, ?, f.\"from\", ?, f.\"table\", COALESCE(f.\"to\", ''), f.on_update, f.on_delete \
@@ -895,6 +976,7 @@ impl Session {
             Backend::Sqlite { pool, .. } => run!(pool, sqlite_cell),
             Backend::MySql { pool, .. } => run!(pool, mysql_cell),
             Backend::Postgres { pool, .. } => run!(pool, pg_cell),
+            Backend::SqliteSsh(remote) => remote.query_text(sql, binds).await?,
         })
     }
 
@@ -916,6 +998,7 @@ impl Session {
             Backend::Sqlite { pool, .. } => pool.close().await,
             Backend::MySql { pool, .. } => pool.close().await,
             Backend::Postgres { pool, .. } => pool.close().await,
+            Backend::SqliteSsh(remote) => remote.close().await,
         }
     }
 }
@@ -1377,6 +1460,7 @@ mod tests {
             folder: None,
             uri: None,
             auth_source: None,
+            sqlite_ssh: None,
         }
     }
 

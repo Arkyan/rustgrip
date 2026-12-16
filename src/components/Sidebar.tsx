@@ -356,7 +356,9 @@ function ConnectionNode({
     p.onNew({ ...rest, name: t("{name} (copy)", { name: c.name }) });
   };
 
-  const where = c.kind === "sqlite" ? (c.filePath ?? "") : c.uri ? c.uri : `${c.user ? `${c.user}@` : ""}${c.host}:${c.port}${c.database ? `/${c.database}` : ""}`;
+  const where = c.kind === "sqlite" && c.sqliteSsh && c.ssh
+    ? `${c.ssh.user ? `${c.ssh.user}@` : ""}${c.ssh.host}:${c.filePath ?? ""}`
+    : c.kind === "sqlite" ? (c.filePath ?? "") : c.uri ? c.uri : `${c.user ? `${c.user}@` : ""}${c.host}:${c.port}${c.database ? `/${c.database}` : ""}`;
 
   return (
     <div className="node">

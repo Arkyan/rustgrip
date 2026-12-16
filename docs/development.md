@@ -21,6 +21,7 @@ variable names one; without it, they are skipped.
 | `RUSTGRIP_TEST_REDIS_TLS=127.0.0.1:6380`             | Redis, TLS only, with a password                           |
 | `RUSTGRIP_TEST_MONGO=127.0.0.1:27017`                | MongoDB                                                    |
 | `RUSTGRIP_TEST_MONGO_TLS=127.0.0.1:27018`            | MongoDB, TLS only                                          |
+| `RUSTGRIP_TEST_SQLITE_SSH=127.0.0.1:52222`           | an SSH server with `sh` and `sqlite3`                      |
 
 Passwords go in `RUSTGRIP_TEST_PG_PASSWORD`, `RUSTGRIP_TEST_MYSQL_PASSWORD` and `RUSTGRIP_TEST_MARIADB_PASSWORD`.
 
@@ -58,6 +59,26 @@ The TLS test (modes, CA, client certificates) needs a server started with `--tls
 `--tlsAllowConnectionsWithoutCertificates`, and `RUSTGRIP_TEST_MONGO_CA`, the CA file. A `client.crt` / `client.key`
 signed by it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, are used from the same folder.
 
+**SQLite over SSH** (`src-tauri/src/sqlite_ssh_live_tests.rs`): connection checks and their messages, missing or too
+old `sqlite3`, missing or read-only files and folders, hostile paths, every value type byte for byte against local
+SQLite, empty results' columns, scripts failing midway, console state, data editor quoting, rebuilds, exports, dumps,
+CSV import, Stop, reconnection, paging, busy timeout and WAL. The user is in `RUSTGRIP_TEST_SQLITE_SSH_USER` (default
+`rg`), the password in `RUSTGRIP_TEST_SQLITE_SSH_PASSWORD`, and optionally a private key the server accepts in
+`RUSTGRIP_TEST_SQLITE_SSH_KEY`. Each test works in its own folder under `~/rgtest/` and removes it. A container that
+fits (add your public key to `/home/rg/.ssh/authorized_keys` for the key test):
+
+```dockerfile
+FROM alpine:3.20
+RUN apk add --no-cache openssh sqlite && ssh-keygen -A \
+ && adduser -D -s /bin/sh rg && echo 'rg:rgpass' | chpasswd \
+ && sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+CMD ["/usr/sbin/sshd", "-D", "-e"]
+```
+
+```bash
+docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222:22 rg-sqlssh
+```
+
 ## Project layout
 
 **Backend** (`src-tauri/src/`)
@@ -76,7 +97,9 @@ signed by it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, a
 | `pgdump.rs`        | Postgres dumps: types, functions, views, triggers, privileges, dependency order          |
 | `rebuild.rs`       | SQLite table rebuilds (`CREATE TABLE` parser, 12-step procedure)                         |
 | `snapshot.rs`      | a whole schema's structure in a few catalog queries (schema compare)                     |
-| `tunnel.rs`        | SSH port forwarding (russh)                                                              |
+| `tunnel.rs`        | SSH connections and port forwarding (russh)                                              |
+| `sqlite_ssh.rs`    | SQLite over SSH: the remote sqlite3 processes, Stop, reconnection, paging, editable results |
+| `sqlite_cli.rs`    | its protocol with sqlite3: launcher, statement framing, `.mode quote` parsing, literals  |
 | `docker.rs`        | Docker container detection (bollard)                                                     |
 | `redis_db.rs`      | Redis sessions: connection (TLS, tunnel), `SCAN`, reads by page, guarded edits, console   |
 | `redis_cmd.rs`     | Redis console lines (redis-cli quoting), refused and confirmed commands, replies         |

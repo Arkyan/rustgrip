@@ -1020,61 +1020,101 @@ fn script(ns: &str, steps: &Steps, foreign_keys: bool, legacy: bool) -> Script {
 
 // ---------- running it ----------
 
-async fn gather(conn: &mut SqliteConnection, ns: &str, table: &str) -> Result<Gathered> {
+/// What a rebuild runs its SQL on: a local connection, or a remote sqlite3 shell (over SSH).
+pub(crate) trait Runner: Send {
+    /// The rows of a query with `?` / `?N` text parameters, every cell as text.
+    fn rows(
+        &mut self,
+        sql: &str,
+        binds: &[&str],
+    ) -> impl std::future::Future<Output = Result<Vec<Vec<Option<String>>>>> + Send;
+    /// Runs a statement; Err: its error message.
+    fn run(&mut self, sql: &str) -> impl std::future::Future<Output = std::result::Result<(), String>> + Send;
+}
+
+impl Runner for SqliteConnection {
+    async fn rows(&mut self, sql: &str, binds: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
+        let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
+        for b in binds {
+            q = q.bind(b.to_string());
+        }
+        let rows = q.fetch_all(&mut *self).await?;
+        Ok(rows.iter().map(|r| (0..r.len()).map(|i| super::text(super::sqlite_cell(r, i))).collect()).collect())
+    }
+
+    async fn run(&mut self, sql: &str) -> std::result::Result<(), String> {
+        self.execute(sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))).await.map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+impl Runner for super::sqlite_ssh::Proc {
+    async fn rows(&mut self, sql: &str, binds: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
+        let binds: Vec<Option<String>> = binds.iter().map(|b| Some((*b).to_owned())).collect();
+        let sql = super::sqlite_cli::inline_binds(sql, &binds).map_err(Error::msg)?;
+        let c = self.query(&sql).await.map_err(Error::msg)?;
+        Ok(c.rows.iter().map(|r| r.iter().map(super::sqlite_cli::CliValue::text).collect()).collect())
+    }
+
+    async fn run(&mut self, sql: &str) -> std::result::Result<(), String> {
+        self.query(sql).await.map(|_| ())
+    }
+}
+
+fn cell(r: &[Option<String>], i: usize) -> Option<String> {
+    r.get(i).cloned().flatten()
+}
+
+async fn gather<R: Runner>(conn: &mut R, ns: &str, table: &str) -> Result<Gathered> {
     let master = format!("{}.sqlite_master", quote_ansi(ns));
     let sql = format!("SELECT sql FROM {master} WHERE type = 'table' AND name = ?");
-    let table_sql: Option<String> =
-        sqlx::query_scalar(AssertSqlSafe(sql)).bind(table).fetch_optional(&mut *conn).await?.flatten();
+    let table_sql = conn.rows(&sql, &[table]).await?.first().and_then(|r| cell(r, 0));
     let table_sql = table_sql.ok_or_else(|| Error::msg("No such table or view"))?;
 
-    let rows = sqlx::query(
-        "SELECT il.name, il.origin, ii.name FROM pragma_index_list(?1, ?2) il \
-         LEFT JOIN pragma_index_info(il.name, ?2) ii ORDER BY il.seq, ii.seqno",
-    )
-    .bind(table)
-    .bind(ns)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows = conn
+        .rows(
+            "SELECT il.name, il.origin, ii.name FROM pragma_index_list(?1, ?2) il \
+             LEFT JOIN pragma_index_info(il.name, ?2) ii ORDER BY il.seq, ii.seqno",
+            &[table, ns],
+        )
+        .await?;
     let mut indexes: Vec<IndexDef> = vec![];
     for r in rows {
-        let name: String = r.try_get(0)?;
-        let col: Option<String> = r.try_get(2)?;
+        let name = cell(&r, 0).unwrap_or_default();
         if indexes.last().is_none_or(|i| i.name != name) {
-            indexes.push(IndexDef { name, origin: r.try_get(1)?, ..Default::default() });
+            indexes.push(IndexDef { name, origin: cell(&r, 1).unwrap_or_default(), ..Default::default() });
         }
-        indexes.last_mut().unwrap().columns.extend(col);
+        indexes.last_mut().unwrap().columns.extend(cell(&r, 2));
     }
     let sql = format!(
         "SELECT name, sql FROM {master} WHERE type = 'index' AND sql IS NOT NULL AND tbl_name = ? COLLATE NOCASE"
     );
-    for r in sqlx::query(AssertSqlSafe(sql)).bind(table).fetch_all(&mut *conn).await? {
-        let name: String = r.try_get(0)?;
+    for r in conn.rows(&sql, &[table]).await? {
+        let name = cell(&r, 0).unwrap_or_default();
         if let Some(ix) = indexes.iter_mut().find(|i| i.name == name) {
-            ix.sql = r.try_get(1)?;
+            ix.sql = cell(&r, 1);
         }
     }
 
-    let pairs = |rows: Vec<sqlx::sqlite::SqliteRow>| -> Result<Vec<(String, String)>> {
-        rows.into_iter().map(|r| Ok((r.try_get(0)?, r.try_get(1)?))).collect()
+    let pairs = |rows: Vec<Vec<Option<String>>>| -> Vec<(String, String)> {
+        rows.iter().map(|r| (cell(r, 0).unwrap_or_default(), cell(r, 1).unwrap_or_default())).collect()
     };
     let sql = format!(
         "SELECT name, sql FROM {master} WHERE type = 'trigger' AND sql IS NOT NULL AND tbl_name = ? COLLATE NOCASE ORDER BY rowid"
     );
-    let triggers = pairs(sqlx::query(AssertSqlSafe(sql)).bind(table).fetch_all(&mut *conn).await?)?;
+    let triggers = pairs(conn.rows(&sql, &[table]).await?);
     let sql = format!("SELECT name, sql FROM {master} WHERE type = 'view' AND sql IS NOT NULL ORDER BY rowid");
-    let views = pairs(sqlx::query(AssertSqlSafe(sql)).fetch_all(&mut *conn).await?)?;
+    let views = pairs(conn.rows(&sql, &[]).await?);
     let sql = format!(
         "SELECT DISTINCT m.name FROM {master} m JOIN pragma_foreign_key_list(m.name, ?) f \
          WHERE m.type = 'table' AND f.\"table\" = ? COLLATE NOCASE AND m.name <> ? COLLATE NOCASE ORDER BY m.name"
     );
-    let incoming: Vec<String> =
-        sqlx::query_scalar(AssertSqlSafe(sql)).bind(ns).bind(table).bind(table).fetch_all(&mut *conn).await?;
+    let incoming: Vec<String> = conn.rows(&sql, &[ns, table, table]).await?.iter().filter_map(|r| cell(r, 0)).collect();
 
     let sql = format!("SELECT count(*) FROM {master} WHERE name = ? COLLATE NOCASE");
     let mut temp_name = format!("_rustgrip_new_{table}");
     for n in 2.. {
-        let taken: i64 = sqlx::query_scalar(AssertSqlSafe(sql.clone())).bind(&temp_name).fetch_one(&mut *conn).await?;
-        if taken == 0 {
+        let taken = conn.rows(&sql, &[&temp_name]).await?.first().and_then(|r| cell(r, 0));
+        if taken.as_deref() == Some("0") {
             break;
         }
         temp_name = format!("_rustgrip_new{n}_{table}");
@@ -1083,24 +1123,23 @@ async fn gather(conn: &mut SqliteConnection, ns: &str, table: &str) -> Result<Ga
 }
 
 /// Runs the body, the checks and the view reads inside the transaction.
-async fn run_body(tx: &mut SqliteConnection, ns: &str, steps: &Steps, first_line: usize) -> Result<()> {
+async fn run_body<R: Runner>(tx: &mut R, ns: &str, steps: &Steps, first_line: usize) -> Result<()> {
     for (i, sql) in steps.body.iter().enumerate() {
-        tx.execute(sqlx::raw_sql(AssertSqlSafe(sql.clone())))
+        tx.run(sql)
             .await
             .map_err(|e| Error::msg(format!("Statement {} failed: {e}. Nothing was changed.", first_line + i)))?;
     }
     let mut violations = vec![];
     for (i, t) in steps.checks.iter().enumerate() {
-        let rows = sqlx::query("SELECT \"table\", rowid, parent FROM pragma_foreign_key_check(?, ?)")
-            .bind(t)
-            .bind(ns)
-            .fetch_all(&mut *tx)
+        let rows = tx
+            .rows("SELECT \"table\", rowid, parent FROM pragma_foreign_key_check(?, ?)", &[t, ns])
             .await
             .map_err(|e| {
                 Error::msg(format!("Statement {} failed: {e}. Nothing was changed.", first_line + steps.body.len() + i))
             })?;
         for r in rows {
-            let (child, rowid, parent): (String, Option<i64>, String) = (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
+            let (child, rowid, parent) =
+                (cell(&r, 0).unwrap_or_default(), cell(&r, 1), cell(&r, 2).unwrap_or_default());
             violations.push(match rowid {
                 Some(id) => format!("{child} rowid {id} → {parent}"),
                 None => format!("{child} → {parent}"),
@@ -1117,26 +1156,85 @@ async fn run_body(tx: &mut SqliteConnection, ns: &str, steps: &Steps, first_line
     }
     for v in &steps.views {
         let sql = format!("SELECT * FROM {}.{} LIMIT 0", quote_ansi(ns), quote_ansi(v));
-        tx.execute(sqlx::raw_sql(AssertSqlSafe(sql)))
+        tx.run(&sql)
             .await
             .map_err(|e| Error::msg(format!("The view \"{v}\" would break: {e}. Nothing was changed.")))?;
     }
     Ok(())
 }
 
+/// A rebuild over SSH, on the app's sqlite3 process: the same steps as below, with
+/// BEGIN / COMMIT sent as statements.
+async fn remote_rebuild(
+    p: &mut super::sqlite_ssh::Proc,
+    ns: &str,
+    table: &str,
+    spec: RebuildSpec,
+    apply: bool,
+) -> Result<RebuildPlan> {
+    let flag = |rows: Vec<Vec<Option<String>>>| rows.first().and_then(|r| cell(r, 0)).is_some_and(|v| v != "0");
+    let foreign_keys = flag(p.rows("PRAGMA foreign_keys", &[]).await?);
+    let legacy = flag(p.rows("PRAGMA legacy_alter_table", &[]).await?);
+    if !apply {
+        let steps = plan(ns, table, &spec, &gather(p, ns, table).await?)?;
+        let script = script(ns, &steps, foreign_keys, legacy);
+        return Ok(RebuildPlan { script: script.lines, warnings: steps.warnings });
+    }
+    let mut outcome = Ok(None);
+    for sql in script(ns, &Steps::default(), foreign_keys, legacy).pre {
+        if let Err(e) = p.run(&sql).await {
+            outcome = Err(Error::msg(e));
+            break;
+        }
+    }
+    if outcome.is_ok() {
+        outcome = match p.run("BEGIN").await {
+            Err(e) => Err(Error::msg(e)),
+            Ok(()) => {
+                let run = async {
+                    let steps = plan(ns, table, &spec, &gather(p, ns, table).await?)?;
+                    let script = script(ns, &steps, foreign_keys, legacy);
+                    run_body(p, ns, &steps, script.pre.len() + 2).await?;
+                    Ok::<_, Error>(RebuildPlan { script: script.lines, warnings: steps.warnings })
+                }
+                .await;
+                match run {
+                    Ok(plan) => p.run("COMMIT").await.map(|()| Some(plan)).map_err(Error::msg),
+                    Err(e) => {
+                        let _ = p.run("ROLLBACK").await;
+                        Err(e)
+                    }
+                }
+            }
+        };
+    }
+    // Back to how the process was, whatever happened.
+    for sql in [
+        format!("PRAGMA legacy_alter_table = {}", if legacy { "ON" } else { "OFF" }),
+        format!("PRAGMA foreign_keys = {}", if foreign_keys { "ON" } else { "OFF" }),
+    ] {
+        let _ = p.run(&sql).await;
+    }
+    outcome.map(|plan| plan.expect("set when applied"))
+}
+
 impl Session {
     /// Plans (and with `apply`, runs) a SQLite table rebuild. The plan is made from the schema
     /// as it is when it runs, inside the transaction.
     pub async fn sqlite_rebuild(&self, ns: &str, table: &str, spec: RebuildSpec, apply: bool) -> Result<RebuildPlan> {
-        let Backend::Sqlite { pool, .. } = &self.backend else {
-            return Err(Error::msg("Table rebuilds are for SQLite"));
+        let pool = match &self.backend {
+            Backend::Sqlite { pool, .. } => pool,
+            Backend::SqliteSsh(remote) => {
+                return remote.with_proc(async move |p| remote_rebuild(p, ns, table, spec, apply).await).await;
+            }
+            _ => return Err(Error::msg("Table rebuilds are for SQLite")),
         };
         let mut conn = pool.acquire().await?;
         let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys").fetch_one(&mut *conn).await?;
         let legacy: i64 = sqlx::query_scalar("PRAGMA legacy_alter_table").fetch_one(&mut *conn).await?;
         let (foreign_keys, legacy) = (foreign_keys != 0, legacy != 0);
         if !apply {
-            let steps = plan(ns, table, &spec, &gather(&mut conn, ns, table).await?)?;
+            let steps = plan(ns, table, &spec, &gather(&mut *conn, ns, table).await?)?;
             let script = script(ns, &steps, foreign_keys, legacy);
             return Ok(RebuildPlan { script: script.lines, warnings: steps.warnings });
         }
@@ -1155,10 +1253,10 @@ impl Session {
                 async {
                     let mut tx = conn.begin().await?;
                     let run = async {
-                        let steps = plan(ns, table, &spec, &gather(&mut tx, ns, table).await?)?;
+                        let steps = plan(ns, table, &spec, &gather(&mut *tx, ns, table).await?)?;
                         let script = script(ns, &steps, foreign_keys, legacy);
                         // Line numbers of the displayed script: pre, BEGIN, then the body.
-                        run_body(&mut tx, ns, &steps, script.pre.len() + 2).await?;
+                        run_body(&mut *tx, ns, &steps, script.pre.len() + 2).await?;
                         Ok::<_, Error>(RebuildPlan { script: script.lines, warnings: steps.warnings })
                     }
                     .await;

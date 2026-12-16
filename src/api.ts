@@ -53,6 +53,15 @@ export interface ConnectionConfig {
   uri?: string | null;
   /** MongoDB: the database the user is defined in (authSource); "admin" when empty. */
   authSource?: string | null;
+  /** SQLite only: `filePath` is on the SSH server (`ssh`), opened with the server's sqlite3. */
+  sqliteSsh?: SqliteSsh | null;
+}
+
+export interface SqliteSsh {
+  /** sqlite3 binary on the server (default: `sqlite3` from the PATH). */
+  binary?: string | null;
+  /** Create the file on the next connection if it doesn't exist (cleared once created). */
+  create: boolean;
 }
 
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";

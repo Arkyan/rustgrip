@@ -3,6 +3,7 @@
 The [README](../README.md) gives the overview. This page has the details, by topic.
 
 - [Connections](#connections)
+- [SQLite over SSH](#sqlite-over-ssh)
 - [Consoles](#consoles)
 - [Autocompletion](#autocompletion)
 - [Execution plans](#execution-plans)
@@ -43,6 +44,44 @@ its connections. *Duplicate* a connection to reach the same server with another 
 
 **Passwords** are stored in the system keychain (Windows Credential Manager, macOS Keychain, Secret Service on
 Linux), never in plain text.
+
+## SQLite over SSH
+
+Open a SQLite file that lives on a server (a Laravel `database/database.sqlite` on a dev server, say) without copying
+it. RustGrip runs the server's own `sqlite3` command-line tool (3.28 or later) over SSH and talks to it: the file
+never leaves the server.
+
+**Connection**: pick SQLite, then *On a server, over SSH*:
+- the path of the file on the server: absolute, `~/...`, or relative to the SSH user's home;
+- the SSH settings: password, key or agent, jump host, host key check, as for tunnels;
+- optionally the `sqlite3` binary to use.
+
+**Test** says which SQLite version runs, the absolute path the file resolved to, whether it's in WAL mode, and
+whether it's writable. If not, it says why: the file isn't writable, or its folder isn't (SQLite writes its journal,
+`-wal` and `-shm` files next to the database, so writing needs both). A missing file is an error, unless *Create the
+database file if it doesn't exist* is ticked.
+
+**On the server**:
+- `sqlite3` must be installed; PHP's `pdo_sqlite` doesn't provide it. `sudo apt install sqlite3` (Debian / Ubuntu),
+  `sudo dnf install sqlite` (RHEL / Fedora), `apk add sqlite` (Alpine).
+- The SSH user's login shell must be able to run `sh -c '...'` (bash, dash, ash, zsh...).
+
+**Next to a running application**: every session waits up to 5 s for a lock before reporting *database is locked*,
+and WAL databases are read without waiting for writers.
+
+**What works**: everything local SQLite offers: consoles (their session state kept), schema tree, data editor,
+structure editor and table rebuilds, DDL view, ER diagram, query builder, schema compare, execution plans, exports,
+dumps, CSV import (from a file on this computer), autocompletion, results past the row cap, editable console results.
+
+**Differences**:
+- *Stop* ends the remote `sqlite3` process, the only way to interrupt it. An open transaction is rolled back, and the
+  temp tables, `ATTACH`es and `PRAGMA` settings of that console are reset (the result says so).
+- A dropped SSH connection is reported once, and the next query reconnects.
+- The shell's dot-commands (`.tables`, `.import`...) aren't available: use SQL.
+- Text values containing a NUL character are cut at the NUL when read (BLOBs are exact).
+- Results from temp tables or attached databases aren't editable in place.
+- Execution plans don't see the console's temp tables.
+- There's no *Browse* button for a path on the server.
 
 ## Consoles
 

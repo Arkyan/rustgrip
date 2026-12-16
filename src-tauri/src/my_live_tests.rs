@@ -43,6 +43,7 @@ pub(super) fn config(var: &str, kind: DbKind) -> Option<ConnectionConfig> {
         folder: None,
         uri: None,
         auth_source: None,
+        sqlite_ssh: None,
     })
 }
 
