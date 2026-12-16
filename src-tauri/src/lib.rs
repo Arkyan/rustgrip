@@ -20,7 +20,7 @@ use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 
 use config::{ConnectionConfig, Secrets, Store};
-use db::{ColumnInfo, SchemaGraph, ScriptResult, Session, TableChanges, TableInfo, TableMeta, TablePage, TableQuery};
+use db::{ColumnInfo, SchemaGraph, Session, TableChanges, TableInfo, TableMeta, TablePage, TableQuery};
 use error::{Error, Result};
 use mongo_db::MongoSession;
 use redis_db::RedisSession;
@@ -392,8 +392,34 @@ async fn execute(
     id: String,
     sql: String,
     namespace: Option<String>,
-) -> Result<ScriptResult> {
-    Ok(state.session(&id).await?.execute(sql, namespace).await)
+    manual: Option<bool>,
+) -> Result<db::tx::Executed> {
+    Ok(state.session(&id).await?.execute_in(sql, namespace, manual.unwrap_or(false)).await)
+}
+
+/// Whether the console session is in a transaction (None: unknown for now).
+#[tauri::command]
+async fn tx_state(state: State<'_, AppState>, id: String) -> Result<Option<db::tx::TxState>> {
+    Ok(state.session(&id).await?.tx_state().await)
+}
+
+/// Commits (or rolls back) the console session's transaction.
+#[tauri::command]
+async fn end_transaction(state: State<'_, AppState>, id: String, commit: bool) -> Result<Option<db::tx::TxState>> {
+    state.session(&id).await?.end_transaction(commit).await
+}
+
+/// Saves a console result's edits inside the console's transaction (see db::tx).
+#[tauri::command]
+async fn apply_console_changes(
+    state: State<'_, AppState>,
+    id: String,
+    namespace: String,
+    table: String,
+    changes: TableChanges,
+    manual: bool,
+) -> Result<u64> {
+    state.session(&id).await?.apply_in_console(&namespace, &table, changes, manual).await
 }
 
 /// The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE).
@@ -834,6 +860,9 @@ pub fn run() {
             test_connection,
             connect,
             disconnect,
+            tx_state,
+            end_transaction,
+            apply_console_changes,
             list_namespaces,
             list_tables,
             list_columns,

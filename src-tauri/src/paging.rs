@@ -80,6 +80,11 @@ impl Cursors {
         self.slot.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A result is paused on the console connection (its task holds the connection).
+    pub fn is_paused(&self) -> bool {
+        self.lock().open.is_some()
+    }
+
     pub fn wait(&self) -> Waiting<'_> {
         self.lock().waiting += 1;
         Waiting(self)

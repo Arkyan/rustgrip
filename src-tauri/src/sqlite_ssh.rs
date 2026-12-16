@@ -446,6 +446,39 @@ impl Proc {
     }
 }
 
+/// Runs statements between `begin` and `end` on `p`; `check` sees each one's changed-row count and
+/// may refuse it. On any error, `undo` runs and the error comes back with the statement's index.
+async fn framed(
+    p: &mut Proc,
+    statements: &[String],
+    check: &mut impl FnMut(usize, u64) -> std::result::Result<(), String>,
+    begin: &str,
+    end: &str,
+    undo: &[&str],
+) -> std::result::Result<u64, (Option<usize>, String)> {
+    p.query(begin).await.map_err(|e| (None, e))?;
+    let mut total = 0;
+    for (i, sql) in statements.iter().enumerate() {
+        let outcome = match p.query(sql).await {
+            Ok(c) => check(i, c.affected).map(|()| c.affected),
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(n) => total += n,
+            Err(e) => {
+                for u in undo {
+                    if p.gone.is_none() {
+                        let _ = p.query(u).await;
+                    }
+                }
+                return Err((Some(i), e));
+            }
+        }
+    }
+    p.query(end).await.map_err(|e| (None, e))?;
+    Ok(total)
+}
+
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
@@ -892,25 +925,7 @@ impl Remote {
     ) -> std::result::Result<u64, (Option<usize>, String)> {
         let mut guard = self.meta_proc().await.map_err(|e| (None, e.to_string()))?;
         let p = guard.as_mut().expect("ensured");
-        p.query("BEGIN;").await.map_err(|e| (None, e))?;
-        let mut total = 0;
-        for (i, sql) in statements.iter().enumerate() {
-            let outcome = match p.query(sql).await {
-                Ok(c) => check(i, c.affected).map(|()| c.affected),
-                Err(e) => Err(e),
-            };
-            match outcome {
-                Ok(n) => total += n,
-                Err(e) => {
-                    if p.gone.is_none() {
-                        let _ = p.query("ROLLBACK;").await;
-                    }
-                    return Err((Some(i), e));
-                }
-            }
-        }
-        p.query("COMMIT;").await.map_err(|e| (None, e))?;
-        Ok(total)
+        framed(p, statements, &mut check, "BEGIN;", "COMMIT;", &["ROLLBACK;"]).await
     }
 
     /// Statements run one by one on the app's process (no transaction): `f` gets each result.
@@ -966,6 +981,47 @@ impl Remote {
     }
 
     // ---- the console -------------------------------------------------------
+
+    /// Whether the console's sqlite3 is inside a transaction; None when it is busy (a paused
+    /// result) or can't tell. The shell has no way to read `sqlite3_get_autocommit`, so this
+    /// tries `BEGIN`: refused inside a transaction, else ended at once by `COMMIT` (a deferred
+    /// transaction that read nothing takes no lock and changes nothing). No process (never
+    /// started, or ended by Stop or a dropped connection): no transaction either.
+    pub(crate) async fn console_in_transaction(self: &Arc<Self>) -> Option<bool> {
+        let mut slot = tokio::time::timeout(Duration::from_secs(2), self.console.lock()).await.ok()?;
+        let Some(p) = slot.as_mut() else { return Some(false) };
+        if p.gone.is_some() || p.conn.handle.is_closed() {
+            return Some(false);
+        }
+        if p.busy() {
+            return None;
+        }
+        match p.query("BEGIN;").await {
+            Ok(_) => p.query("COMMIT;").await.ok().map(|_| false),
+            Err(e) if e.contains("within a transaction") => Some(true),
+            Err(_) => None,
+        }
+    }
+
+    /// One statement on the console's sqlite3 (BEGIN, COMMIT, ROLLBACK), started if needed.
+    pub(crate) async fn console_exec(self: &Arc<Self>, sql: &str) -> Result<()> {
+        let mut slot = self.console.lock().await;
+        let p = self.ensure(&mut slot, Role::Console).await.map_err(Error::msg)?;
+        p.query(sql).await.map(|_| ()).map_err(Error::msg)
+    }
+
+    /// `transaction`, on the console's sqlite3 and inside its open transaction: in a savepoint,
+    /// rolled back to on any error, the transaction going on as before.
+    pub(crate) async fn console_savepoint(
+        self: &Arc<Self>,
+        statements: &[String],
+        mut check: impl FnMut(usize, u64) -> std::result::Result<(), String>,
+    ) -> std::result::Result<u64, (Option<usize>, String)> {
+        let mut slot = self.console.lock().await;
+        let p = self.ensure(&mut slot, Role::Console).await.map_err(|e| (None, e))?;
+        let undo = ["ROLLBACK TO rustgrip_edit;", "RELEASE rustgrip_edit;"];
+        framed(p, statements, &mut check, "SAVEPOINT rustgrip_edit;", "RELEASE rustgrip_edit;", &undo).await
+    }
 
     /// Runs a console script (see `paging::run`): same pausing past the row cap.
     pub(crate) async fn run_console(
