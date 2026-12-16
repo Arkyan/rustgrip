@@ -285,6 +285,7 @@ export const TYPE_SUGGESTIONS: Record<DbKind, string[]> = {
   sqlite: ["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC", "BOOLEAN", "DATETIME", "DATE"],
   // No tables on Redis.
   redis: [],
+  mongo: [],
 };
 
 /** One column of the "New table" dialog. */

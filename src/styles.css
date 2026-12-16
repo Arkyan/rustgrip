@@ -24,6 +24,7 @@
   --on-accent: #1a0d03;
   --docker: #8b9cff;
   --redis-icon: #e0a458;
+  --mongo-icon: #b39ddb;
   --logo-tile: #17191f;
   --logo-tile-line: #2a2e37;
   /* Overlays (zebra rows, hover, hairlines, scrollbars, canvas dots): white on dark, black on light. */
@@ -60,6 +61,7 @@
   --on-accent: #ffffff;
   --docker: #4f5bd5;
   --redis-icon: #a15c07;
+  --mongo-icon: #6a4fb3;
   --logo-tile: #ffffff;
   --logo-tile-line: #dfe2e8;
   --tint: 0, 0, 0;
@@ -3302,4 +3304,215 @@ kbd {
 .rk-filter .text-input {
   flex: 1;
   max-width: 420px;
+}
+
+/* ---------- MongoDB ---------- */
+.ic-collection {
+  color: var(--mongo-icon);
+  flex-shrink: 0;
+}
+.mc {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mc-query {
+  gap: 8px;
+}
+.mc-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.mc-field:first-child {
+  flex: 2;
+}
+.mc-label {
+  color: var(--fg-3);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.mc-field input,
+.mc-index-new input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--fg);
+  font-size: 12px;
+}
+.btn.active {
+  background: var(--bg-3);
+  color: var(--fg);
+}
+.mc-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  user-select: text;
+}
+.mc-grid {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+.mc-grid th,
+.mc-grid td {
+  max-width: 320px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid rgba(var(--tint), 0.04);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mc-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-weight: 600;
+}
+.mc-grid tbody tr:hover {
+  background: var(--bg-hover);
+}
+.mc-num {
+  width: 1%;
+  text-align: right !important;
+}
+.mc-row-actions {
+  width: 1%;
+}
+.mc-actions {
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+}
+.mc-grid tr:hover .mc-actions,
+.mc-doc:hover .mc-actions {
+  opacity: 1;
+}
+.mc-doc {
+  position: relative;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.mc-doc > .mc-actions {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  z-index: 1;
+}
+.mc-json {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.mc-indexes {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  font-size: 12px;
+}
+.mc-index {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+}
+.mc-index-new {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.mv {
+  white-space: pre;
+}
+.mv-str {
+  color: var(--ok);
+}
+.mv-int,
+.mv-long,
+.mv-double,
+.mv-decimal {
+  color: var(--number);
+}
+.mv-oid,
+.mv-uuid,
+.mv-binary {
+  color: var(--blue);
+}
+.mv-date,
+.mv-timestamp,
+.mv-regex {
+  color: var(--purple);
+}
+.mv-bool,
+.mv-null,
+.mv-other {
+  color: var(--keyword);
+}
+.mv-doc,
+.mv-arr,
+.mv-missing {
+  color: var(--fg-3);
+}
+.mt-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+}
+.mt-branch {
+  cursor: pointer;
+}
+.mt-branch:hover {
+  background: var(--bg-hover);
+}
+.mt-chev-space {
+  width: 12px;
+  flex-shrink: 0;
+}
+.mt-key {
+  color: var(--fg);
+}
+.mt-index {
+  color: var(--fg-3);
+}
+.mt-colon {
+  color: var(--fg-3);
+  margin-right: 4px;
+}
+.mt-type {
+  margin-left: 8px;
+  color: var(--fg-3);
+  font-size: 11px;
+  opacity: 0;
+}
+.mt-row:hover .mt-type {
+  opacity: 1;
+}
+.mg-doc {
+  padding: 2px 0;
+  border-bottom: 1px dashed rgba(var(--tint), 0.06);
+}
+.mg-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-family: inherit;
+}
+.mg-text {
+  margin: 0;
+  white-space: pre-wrap;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
 import { monaco, setEditorContext } from "../monaco";
 import { statementAt } from "../sql";
+import { statementAt as mongoStatementAt } from "../mongo";
 import type { DbKind } from "../api";
 import type { ConsoleTab } from "../App";
 import { monacoTheme } from "../theme";
@@ -23,7 +24,7 @@ interface Props {
 }
 
 const language = (kind: DbKind | null) =>
-  kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : kind === "redis" ? "redis" : "sql";
+  kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : kind === "redis" ? "redis" : kind === "mongo" ? "mongo" : "sql";
 
 // One model per console: keeps undo history and cursor when switching tabs.
 const models = new Map<string, monaco.editor.ITextModel>();
@@ -61,7 +62,9 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
       return cbs.current.onRun(text);
     }
     const text = model.getValue();
-    const span = statementAt(text, model.getOffsetAt(ed.getPosition()!));
+    // MongoDB: statements end at a line's end or a `;`, as the backend splits them.
+    const mongoSpan = kindRef.current === "mongo" ? mongoStatementAt(text, model.getOffsetAt(ed.getPosition()!)) : null;
+    const span = mongoSpan ? { start: mongoSpan[0], end: mongoSpan[1] } : kindRef.current === "mongo" ? null : statementAt(text, model.getOffsetAt(ed.getPosition()!));
     if (!span) return;
     const start = model.getPositionAt(span.start);
     const end = model.getPositionAt(span.end);
@@ -81,7 +84,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     const ed = editor.current;
     const model = ed?.getModel();
     if (!ed || !model) return;
-    const text = kindRef.current === "redis" ? sql.trim() : sql.trim().replace(/;?$/, ";");
+    const text = kindRef.current === "redis" || kindRef.current === "mongo" ? sql.trim() : sql.trim().replace(/;?$/, ";");
     const last = model.getLineCount();
     const lastCol = model.getLineMaxColumn(last);
     const sep = model.getValue().trim() ? (model.getLineContent(last).trim() ? "\n\n" : "\n") : "";

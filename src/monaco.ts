@@ -359,3 +359,127 @@ monaco.languages.registerHoverProvider("redis", {
     };
   },
 });
+
+// ---- MongoDB console ----------------------------------------------------------
+// mongosh-like statements: db.<collection>.<method>(...), shell constructors, query operators.
+
+const MONGO_COLLECTION_METHODS = [
+  ["find", "find(filter, projection)", "Documents matching the filter; chain .sort(), .limit(), .skip()"],
+  ["findOne", "findOne(filter, projection)", "The first document matching the filter"],
+  ["aggregate", "aggregate([stages], options)", "Runs an aggregation pipeline"],
+  ["countDocuments", "countDocuments(filter, options)", "Counts the documents matching the filter"],
+  ["estimatedDocumentCount", "estimatedDocumentCount()", "The collection's document count from its metadata"],
+  ["distinct", "distinct(field, filter)", "The distinct values of a field"],
+  ["insertOne", "insertOne(document)", "Inserts a document"],
+  ["insertMany", "insertMany([documents], options)", "Inserts documents"],
+  ["updateOne", "updateOne(filter, update, options)", "Updates the first matching document"],
+  ["updateMany", "updateMany(filter, update, options)", "Updates every matching document"],
+  ["replaceOne", "replaceOne(filter, document, options)", "Replaces the first matching document"],
+  ["deleteOne", "deleteOne(filter)", "Deletes the first matching document"],
+  ["deleteMany", "deleteMany(filter)", "Deletes every matching document"],
+  ["findOneAndUpdate", "findOneAndUpdate(filter, update, options)", "Updates a document and returns it"],
+  ["findOneAndReplace", "findOneAndReplace(filter, document, options)", "Replaces a document and returns it"],
+  ["findOneAndDelete", "findOneAndDelete(filter, options)", "Deletes a document and returns it"],
+  ["createIndex", "createIndex(keys, options)", "Creates an index"],
+  ["dropIndex", "dropIndex(name)", "Drops an index"],
+  ["dropIndexes", "dropIndexes()", "Drops every index but _id"],
+  ["getIndexes", "getIndexes()", "The collection's indexes"],
+  ["drop", "drop()", "Drops the collection"],
+  ["stats", "stats()", "Storage statistics ($collStats)"],
+  ["renameCollection", "renameCollection(newName)", "Renames the collection"],
+] as const;
+const MONGO_DB_METHODS = [
+  ["runCommand", "runCommand({ command: 1 })", "Runs a database command"],
+  ["adminCommand", "adminCommand({ command: 1 })", "Runs a command on the admin database"],
+  ["getCollectionNames", "getCollectionNames()", "The collections' names"],
+  ["getCollection", "getCollection(name)", "A collection whose name isn't a plain word"],
+  ["createCollection", "createCollection(name, options)", "Creates a collection"],
+  ["createView", "createView(name, source, [stages])", "Creates a view"],
+  ["dropDatabase", "dropDatabase()", "Drops the database"],
+  ["stats", "stats()", "Database statistics"],
+  ["aggregate", "aggregate([stages])", "A database-level pipeline ($currentOp...)"],
+  ["getUsers", "getUsers()", "The database's users"],
+  ["createUser", "createUser({ user, pwd, roles })", "Creates a user"],
+  ["serverStatus", "serverStatus()", "The server's status"],
+  ["version", "version()", "The server's version"],
+] as const;
+const MONGO_CURSOR_METHODS = ["sort", "limit", "skip", "projection", "hint", "collation", "maxTimeMS", "batchSize", "comment", "count", "explain", "toArray"];
+const MONGO_CONSTRUCTORS = ["ObjectId", "ISODate", "NumberLong", "NumberInt", "NumberDecimal", "Decimal128", "Timestamp", "BinData", "UUID", "MinKey", "MaxKey", "RegExp"];
+const MONGO_OPERATORS = [
+  "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin", "$and", "$or", "$nor", "$not", "$exists", "$type", "$regex", "$options", "$elemMatch", "$size",
+  "$all", "$expr", "$text", "$search", "$set", "$unset", "$inc", "$mul", "$push", "$pull", "$addToSet", "$pop", "$rename", "$min", "$max", "$currentDate",
+  "$setOnInsert", "$match", "$group", "$project", "$sort", "$limit", "$skip", "$unwind", "$lookup", "$addFields", "$count", "$facet", "$bucket",
+  "$replaceRoot", "$sum", "$avg", "$first", "$last", "$merge", "$out",
+];
+
+monaco.languages.register({ id: "mongo" });
+monaco.languages.setLanguageConfiguration("mongo", {
+  comments: { lineComment: "//", blockComment: ["/*", "*/"] },
+  brackets: [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+  ],
+  autoClosingPairs: [
+    { open: "{", close: "}" },
+    { open: "[", close: "]" },
+    { open: "(", close: ")" },
+    { open: '"', close: '"', notIn: ["string"] },
+    { open: "'", close: "'", notIn: ["string"] },
+  ],
+});
+monaco.languages.setMonarchTokensProvider("mongo", {
+  constructors: MONGO_CONSTRUCTORS,
+  keywords: ["db", "show", "use", "new", "true", "false", "null", "undefined"],
+  tokenizer: {
+    root: [
+      [/\/\/.*$/, "comment"],
+      [/\/\*/, "comment", "@comment"],
+      [/"(?:[^"\\]|\\.)*"/, "string"],
+      [/'(?:[^'\\]|\\.)*'/, "string"],
+      [/\$[\w$]+/, "predefined"],
+      [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"],
+      [/[A-Za-z_][\w$]*(?=\s*:)/, "type"],
+      [/[A-Za-z_][\w$]*/, { cases: { "@constructors": "type.identifier", "@keywords": "keyword", "@default": "identifier" } }],
+      [/[{}[\](),:.;]/, "delimiter"],
+    ],
+    comment: [
+      [/\*\//, "comment", "@pop"],
+      [/./, "comment"],
+    ],
+  },
+});
+
+monaco.languages.registerCompletionItemProvider("mongo", {
+  triggerCharacters: [".", "$"],
+  provideCompletionItems(model, position) {
+    const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
+    const word = model.getWordUntilPosition(position);
+    const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
+    const method = (m: readonly [string, string, string], kind = monaco.languages.CompletionItemKind.Method) => ({
+      label: m[0],
+      kind,
+      detail: m[1],
+      documentation: m[2],
+      insertText: m[0],
+      range,
+    });
+    // `$` operators: the word range doesn't include the `$`.
+    const op = /\$[\w$]*$/.exec(before);
+    if (op) {
+      const r = new monaco.Range(position.lineNumber, position.column - op[0].length, position.lineNumber, position.column);
+      return { suggestions: MONGO_OPERATORS.map((o) => ({ label: o, kind: monaco.languages.CompletionItemKind.Operator, insertText: o, range: r })) };
+    }
+    if (/\bdb\.\w*$/.test(before)) return { suggestions: MONGO_DB_METHODS.map((m) => method(m, monaco.languages.CompletionItemKind.Function)) };
+    if (/\bdb\.(?:[\w$]+\.)+[\w$]*$/.test(before) || /getCollection\([^)]*\)\.\w*$/.test(before)) return { suggestions: MONGO_COLLECTION_METHODS.map((m) => method(m)) };
+    if (/\)\s*\.\w*$/.test(before)) {
+      return { suggestions: MONGO_CURSOR_METHODS.map((m) => ({ label: m, kind: monaco.languages.CompletionItemKind.Method, insertText: m, range })) };
+    }
+    return {
+      suggestions: [
+        ...MONGO_CONSTRUCTORS.map((c) => ({ label: c, kind: monaco.languages.CompletionItemKind.Constructor, insertText: c, range })),
+        ...["db", "show dbs", "show collections", "use "].map((k) => ({ label: k, kind: monaco.languages.CompletionItemKind.Keyword, insertText: k, range })),
+      ],
+    };
+  },
+});
