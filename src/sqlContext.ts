@@ -165,6 +165,8 @@ export interface SqlContext {
   aliases: string[];
   /** Right after `OVER (`: a window definition starts (PARTITION BY / ORDER BY first). */
   windowStart: boolean;
+  /** ORDER BY of a UNION / INTERSECT / EXCEPT: only the output columns (`aliases`) are valid. */
+  outputOnly: boolean;
   statement: { start: number; end: number };
 }
 
@@ -210,6 +212,8 @@ interface Frame {
   cteCols?: string[];
   names: string[];
   target?: TableRef;
+  /** After a UNION / INTERSECT / EXCEPT. */
+  setOp?: boolean;
   /** In `INSERT ... ON CONFLICT ... DO UPDATE SET` (Postgres, SQLite): `excluded` is in scope. */
   conflictUpdate?: boolean;
 }
@@ -251,7 +255,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
   const ctx: SqlContext = {
     dialect, inString: false, inComment: false, expect: "none", clause: "start", prefix: "", quote: "", replaceStart: offset,
     replaceEnd: offset, qualifier: [], scope: [], outer: [], ctes: [], joinTarget: null, needsOn: false, afterOperand: false,
-    star: null, stars: [], aliases: [], windowStart: false, statement: region,
+    star: null, stars: [], aliases: [], windowStart: false, outputOnly: false, statement: region,
   };
 
   for (const t of all) {
@@ -597,6 +601,7 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
         break;
       case "UNION": case "INTERSECT": case "EXCEPT": case "MINUS":
         if (f.items.some((it) => it.length)) f.itemsDone = true;
+        f.setOp = true;
         if (f.atCursor) f.sealed = true;
         else {
           f.refs = [];
@@ -681,6 +686,12 @@ export function analyze(sql: string, offset: number, dialect: Dialect): SqlConte
     ctx.stars = scopeFrame.stars;
     // The query's own ORDER BY / GROUP BY (not a window's).
     if (k === snapshot.length - 1 && (ctx.clause === "orderBy" || ctx.clause === "groupBy")) ctx.aliases = selectAliases(scopeFrame);
+    // SELECT ... UNION SELECT ... ORDER BY |: the output columns (named by the first SELECT).
+    const output = k === snapshot.length - 1 && ctx.clause === "orderBy" && scopeFrame.setOp ? outputColumns(scopeFrame) : undefined;
+    if (output) {
+      ctx.aliases = output;
+      ctx.outputOnly = true;
+    }
     // ON CONFLICT ... DO UPDATE SET: the column to set is the target's; its value may use the
     // target row and the row that was proposed (`excluded`).
     const target = scopeFrame.target;

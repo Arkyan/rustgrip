@@ -504,6 +504,31 @@ describe("completion in context", () => {
     expect(scope("SELECT * FROM users NATURAL JOIN orders WHERE |")).toEqual(["users", "orders"]);
   });
 
+  it("ORDER BY of a UNION: the output columns only", () => {
+    for (const d of DIALECTS) {
+      const l = labels("SELECT id, email AS mail FROM users UNION SELECT id, total FROM orders ORDER BY |", d);
+      expect(l.slice(0, 2), d).toEqual(["id", "mail"]);
+      expect(l, d).not.toContain("email");
+      expect(l, d).not.toContain("total");
+      expect(l, d).not.toContain("count");
+      expect(l, d).toContain("DESC");
+    }
+    // A UNION ALL of three, INTERSECT, EXCEPT.
+    expect(labels("SELECT id FROM users UNION ALL SELECT id FROM orders UNION ALL SELECT id FROM logs ORDER BY |")[0]).toBe("id");
+    expect(labels("SELECT name FROM users EXCEPT SELECT total FROM orders ORDER BY |")).not.toContain("total");
+    // `*`: the output columns can't be read, so the columns in scope stay.
+    expect(labels("SELECT * FROM users UNION SELECT * FROM users ORDER BY |")).toContain("email");
+    // Without a set operation nothing changes, and a branch's own ORDER BY (in parentheses) still sees its table.
+    expect(labels("SELECT id FROM users ORDER BY |")).toContain("email");
+    expect(labels("(SELECT id FROM users ORDER BY |) UNION SELECT id FROM orders")).toContain("email");
+  });
+
+  it("a select-list alias named like a column is offered once", () => {
+    const l = labels("SELECT lower(email) AS email FROM users ORDER BY |");
+    expect(l.filter((x) => x === "email")).toHaveLength(1);
+    expect(complete("SELECT lower(email) AS email FROM users ORDER BY |").items.find((i) => i.label === "email")?.kind).toBe("alias");
+  });
+
   it("CROSS JOIN takes no ON on Postgres only", () => {
     const text = "SELECT * FROM users CROSS JOIN orders |";
     expect(at(text).needsOn).toBe(false);
