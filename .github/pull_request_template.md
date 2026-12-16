@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] The title follows Conventional Commits (`feat: ...`, `fix: ...`): it becomes the changelog line
+- [ ] Commit messages follow Conventional Commits (`feat: ...`, `fix: ...`): they become the changelog lines (checked by the CI)
 - [ ] Tests cover the change
 - [ ] `npm run typecheck`, `npm test`, `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test` pass locally
 - [ ] New UI text goes through `t()`, with its French translation

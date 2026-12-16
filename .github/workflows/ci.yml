@@ -37,6 +37,24 @@ jobs:
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 
+  commits:
+    name: Commit messages
+    # Releases and the changelog are built from the commit messages (release-please), so every
+    # commit of a pull request follows Conventional Commits. Merge commits are left out.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Conventional Commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/check-commits.sh "$BASE" "$HEAD"
+
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
