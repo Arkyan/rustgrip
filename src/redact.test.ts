@@ -124,3 +124,40 @@ describe("redactSecrets: scripts and false positives", () => {
     expect(my(sql)).toBe(sql);
   });
 });
+
+describe("redactSecrets: Redis", () => {
+  const rd = (cmd: string) => redactSecrets(cmd, "redis");
+
+  it("AUTH and HELLO ... AUTH", () => {
+    expect(rd("AUTH s3cret")).toBe("AUTH ***");
+    expect(rd("auth admin s3cret")).toBe("auth admin ***");
+    expect(rd('AUTH "pass with space"')).toBe("AUTH ***");
+    expect(rd("HELLO 3 AUTH default s3cret SETNAME app")).toBe("HELLO 3 AUTH default *** SETNAME app");
+    expect(rd("HELLO 3")).toBe("HELLO 3");
+  });
+
+  it("CONFIG SET requirepass / masterauth, other parameters kept", () => {
+    expect(rd("CONFIG SET requirepass s3cret")).toBe("CONFIG SET requirepass ***");
+    expect(rd("config set maxmemory 1gb masterauth 'pw' requirepass x")).toBe("config set maxmemory 1gb masterauth *** requirepass ***");
+    expect(rd("CONFIG SET maxmemory 1gb")).toBe("CONFIG SET maxmemory 1gb");
+    expect(rd("CONFIG GET requirepass")).toBe("CONFIG GET requirepass");
+  });
+
+  it("ACL SETUSER passwords and hashes, the sign kept", () => {
+    expect(rd("ACL SETUSER bob on >s3cret ~cache:* +get")).toBe("ACL SETUSER bob on >*** ~cache:* +get");
+    expect(rd("ACL SETUSER bob #5e884898da28 <old !abc")).toBe("ACL SETUSER bob #*** <*** !***");
+    expect(rd('ACL SETUSER bob ">with space"')).toBe("ACL SETUSER bob >***");
+    expect(rd("ACL SETUSER bob nopass")).toBe("ACL SETUSER bob nopass");
+  });
+
+  it("MIGRATE AUTH / AUTH2", () => {
+    expect(rd("MIGRATE host 6379 k 0 5000 AUTH pw")).toBe("MIGRATE host 6379 k 0 5000 AUTH ***");
+    expect(rd("MIGRATE host 6379 \"\" 0 5000 COPY AUTH2 user pw KEYS a b")).toBe('MIGRATE host 6379 "" 0 5000 COPY AUTH2 user *** KEYS a b');
+    expect(rd("MIGRATE host 6379 \"\" 0 5000 KEYS auth pw")).toBe('MIGRATE host 6379 "" 0 5000 KEYS auth pw');
+  });
+
+  it("each line on its own, everything else untouched", () => {
+    expect(rd("SET password s3cret\nAUTH pw\nGET k")).toBe("SET password s3cret\nAUTH ***\nGET k");
+    expect(rd("# AUTH pw")).toBe("# AUTH pw");
+  });
+});

@@ -5,10 +5,11 @@ import {
   type SqliteSsh, type SshAuth, type SslMode,
 } from "../api";
 import { t, translateBackend } from "../i18n";
+import { takeUriCredentials } from "../mongo";
 import { DockerIcon, KindIcon } from "./KindIcon";
 import { toast } from "./Toasts";
 
-const KINDS: DbKind[] = ["sqlite", "mysql", "mariadb", "postgres"];
+const KINDS: DbKind[] = ["sqlite", "mysql", "mariadb", "postgres", "redis", "mongo"];
 const COLORS = ["#F97316", "#EF4444", "#EAB308", "#22C55E", "#06B6D4", "#6366F1", "#A855F7", "#EC4899"];
 
 const blank = (): ConnectionConfig => ({
@@ -46,6 +47,8 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [docker, setDocker] = useState<DockerCandidate[] | null>(null);
   const [dockerLoading, setDockerLoading] = useState(false);
+  // MongoDB: a host and port, or a connection string (replica sets, mongodb+srv://, options).
+  const [byUri, setByUri] = useState(() => !!cfg.uri);
 
   const set = (patch: Partial<ConnectionConfig>) => {
     setCfg((c) => ({ ...c, ...patch }));
@@ -53,13 +56,39 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   };
   const setKind = (kind: DbKind) => {
     const portWasDefault = !cfg.port || cfg.port === DEFAULT_PORT[cfg.kind];
+    // Default users follow the kind; Redis and MongoDB have none (often optional) and no "prefer" TLS
+    // (no negotiation: their port is either plain or TLS).
+    const defaultUser = (k: DbKind) => (k === "postgres" ? "postgres" : k === "redis" || k === "mongo" ? "" : "root");
+    const userWasDefault = ["", "root", "postgres"].includes(cfg.user);
     set({
       kind,
       port: portWasDefault ? DEFAULT_PORT[kind] : cfg.port,
-      user: kind === "postgres" && cfg.user === "root" ? "postgres" : cfg.user,
+      user: userWasDefault ? defaultUser(kind) : cfg.user,
+      ...((kind === "redis" || kind === "mongo") && (cfg.sslMode ?? "prefer") === "prefer" ? { sslMode: "disable" as SslMode } : {}),
+      ...(kind !== "mongo" ? { uri: null, authSource: null } : {}),
       // A server's SQLite file isn't a MySQL / PostgreSQL connection: its SSH settings become a tunnel.
       sqliteSsh: kind === "sqlite" ? cfg.sqliteSsh : null,
     });
+    if (kind !== "mongo") setByUri(false);
+  };
+
+  /** A pasted connection string keeps no credentials: the user goes to its field, the password to
+   *  the keychain field. mongodb+srv:// implies TLS. */
+  const takeCredentials = () => {
+    const uri = cfg.uri?.trim();
+    if (!uri) return;
+    const taken = takeUriCredentials(uri);
+    const srv = /^mongodb\+srv:/i.test(uri);
+    if (taken.uri === uri && !(srv && tls === "disable")) return;
+    set({
+      uri: taken.uri,
+      ...(taken.user !== null ? { user: taken.user } : {}),
+      ...(srv && tls === "disable" ? { sslMode: "verify-full" as SslMode } : {}),
+    });
+    if (taken.password !== null) {
+      setPassword(taken.password);
+      toast.info(t("The password was moved from the connection string to the password field (stored in the OS keychain)."));
+    }
   };
   const newSsh = (user = "") => ({ host: "", port: 22, user, auth: { type: "password" } as SshAuth });
   /** SQLite: a file on this computer, or on a server through its sqlite3 over SSH. */
@@ -81,6 +110,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
     name: cfg.name.trim() || defaultName(cfg),
     database: cfg.database?.trim() || null,
     folder: cfg.folder?.trim() || null,
+    ...(cfg.kind === "mongo" ? { uri: (byUri && cfg.uri?.trim()) || null, authSource: cfg.authSource?.trim() || null } : {}),
     filePath: cfg.kind === "sqlite" ? cfg.filePath?.trim() || null : cfg.filePath,
     // A local SQLite file has no SSH settings.
     ssh: cfg.kind === "sqlite" && !cfg.sqliteSsh ? null : cfg.ssh,
@@ -135,8 +165,9 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
       database: d.database ?? "",
       dockerContainer: d.name,
       ssh: null,
-      // Picked while SQLite was selected: the file is no longer part of the connection.
+      // Picked while SQLite was selected: the file (local or on a server) is no longer part of the connection.
       filePath: null,
+      sqliteSsh: null,
     });
     setPassword(d.password ?? "");
     setDocker(null);
@@ -164,8 +195,16 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   const ssh = cfg.ssh;
   const jump = ssh?.jump ?? null;
   const setJump = (patch: Partial<JumpHost>) => ssh && jump && set({ ssh: { ...ssh, jump: { ...jump, ...patch } } });
-  const tls = cfg.sslMode ?? "prefer";
-  const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
+  const redis = cfg.kind === "redis";
+  const mongo = cfg.kind === "mongo";
+  const uriMode = mongo && byUri;
+  // Redis and MongoDB have no "if available" here: a connection still set to it (picked from a
+  // Docker container while another kind was selected, an older config) connects in clear, so it
+  // shows "Off".
+  const tls = (redis || mongo) && (cfg.sslMode ?? "prefer") === "prefer" ? "disable" : (cfg.sslMode ?? "prefer");
+  const local = (h: string) => ["", "localhost", "127.0.0.1", "::1", "[::1]"].includes(h.trim().toLowerCase());
+  const uriHosts = /^\s*mongodb(?:\+srv)?:\/\/(?:[^@/?]*@)?([^/?]*)/i.exec(cfg.uri ?? "")?.[1] ?? "";
+  const remote = !ssh && (uriMode ? uriHosts.split(",").some((h) => !local(h.replace(/:\d+$/, ""))) : !local(cfg.host));
   const storedHint = editing ? t("•••••• (stored, type to change)") : "";
   const sqliteRemote = cfg.kind === "sqlite" ? cfg.sqliteSsh : null;
   const setSqliteSsh = (patch: Partial<SqliteSsh>) => sqliteRemote && set({ sqliteSsh: { ...sqliteRemote, ...patch } });
@@ -175,7 +214,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
       <div className="modal" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <h2>{editing ? t("Edit connection") : t("New connection")}</h2>
-          <button className="icon-btn" onClick={onClose} title={t("Close")}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>
@@ -197,7 +236,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
 
           {docker && (
             <div className="docker-list">
-              {docker.length === 0 && <div className="muted small">{t("No running MySQL / MariaDB / PostgreSQL container found.")}</div>}
+              {docker.length === 0 && <div className="muted small">{t("No running MySQL / MariaDB / PostgreSQL / Redis / MongoDB container found.")}</div>}
               {docker.map((d) => (
                 <button key={d.containerId} className="docker-item" onClick={() => pickCandidate(d)}>
                   <KindIcon kind={d.kind} />
@@ -295,39 +334,103 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
               </label>
             ) : (
               <>
+                {mongo && (
+                  <div className="span2">
+                    <div className="segmented">
+                      <button type="button" className={!byUri ? "on" : ""} onClick={() => setByUri(false)}>
+                        {t("Host and port")}
+                      </button>
+                      <button type="button" className={byUri ? "on" : ""} onClick={() => setByUri(true)}>
+                        {t("Connection string")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {uriMode ? (
+                  <label className="span2">
+                    <span>
+                      {t("Connection string")} <span className="hint">{t("(replica sets, mongodb+srv://, options; the password goes to its own field)")}</span>
+                    </span>
+                    <input
+                      className="mono"
+                      value={cfg.uri ?? ""}
+                      placeholder="mongodb+srv://cluster0.example.net/?retryWrites=true"
+                      spellCheck={false}
+                      onChange={(e) => set({ uri: e.target.value })}
+                      onBlur={takeCredentials}
+                    />
+                  </label>
+                ) : (
+                  <>
+                    <label>
+                      <span>
+                        {t("Host")} {ssh && <span className="hint">{t("(as seen from the SSH server)")}</span>}
+                      </span>
+                      <input value={cfg.host} onChange={(e) => set({ host: e.target.value })} />
+                    </label>
+                    <label>
+                      {t("Port")}
+                      <input type="number" value={cfg.port || ""} onChange={(e) => set({ port: Number(e.target.value) })} />
+                    </label>
+                  </>
+                )}
                 <label>
-                  <span>
-                    {t("Host")} {ssh && <span className="hint">{t("(as seen from the SSH server)")}</span>}
-                  </span>
-                  <input value={cfg.host} onChange={(e) => set({ host: e.target.value })} />
-                </label>
-                <label>
-                  {t("Port")}
-                  <input type="number" value={cfg.port || ""} onChange={(e) => set({ port: Number(e.target.value) })} />
-                </label>
-                <label>
-                  {t("User")}
-                  <input value={cfg.user} onChange={(e) => set({ user: e.target.value })} />
+                  {redis ? (
+                    <span>
+                      {t("ACL user")} <span className="hint">{t("(optional)")}</span>
+                    </span>
+                  ) : mongo ? (
+                    <span>
+                      {t("User")} <span className="hint">{t("(optional)")}</span>
+                    </span>
+                  ) : (
+                    t("User")
+                  )}
+                  <input value={cfg.user} placeholder={redis ? "default" : undefined} onChange={(e) => set({ user: e.target.value })} />
                 </label>
                 <label>
                   {t("Password")}
                   <input type="password" value={password ?? ""} placeholder={storedHint} onChange={(e) => setPassword(e.target.value)} />
                 </label>
-                <label className="span2">
-                  <span>
-                    {t("Database")} <span className="hint">{t("(optional)")}</span>
-                  </span>
-                  <input
-                    value={cfg.database ?? ""}
-                    placeholder={cfg.kind === "postgres" ? "postgres" : t("all databases")}
-                    onChange={(e) => set({ database: e.target.value })}
-                  />
-                </label>
+                {mongo ? (
+                  <>
+                    <label>
+                      <span>
+                        {t("Auth database")} <span className="hint">{t("(where the user is defined)")}</span>
+                      </span>
+                      <input value={cfg.authSource ?? ""} placeholder="admin" onChange={(e) => set({ authSource: e.target.value })} />
+                    </label>
+                    <label>
+                      <span>
+                        {t("Default database")} <span className="hint">{t("(optional)")}</span>
+                      </span>
+                      <input value={cfg.database ?? ""} placeholder="test" onChange={(e) => set({ database: e.target.value })} />
+                    </label>
+                  </>
+                ) : redis ? (
+                  <label className="span2">
+                    <span>
+                      {t("Database number")} <span className="hint">{t("(opened first, 0 by default)")}</span>
+                    </span>
+                    <input inputMode="numeric" value={cfg.database ?? ""} placeholder="0" onChange={(e) => set({ database: e.target.value })} />
+                  </label>
+                ) : (
+                  <label className="span2">
+                    <span>
+                      {t("Database")} <span className="hint">{t("(optional)")}</span>
+                    </span>
+                    <input
+                      value={cfg.database ?? ""}
+                      placeholder={cfg.kind === "postgres" ? "postgres" : t("all databases")}
+                      onChange={(e) => set({ database: e.target.value })}
+                    />
+                  </label>
+                )}
                 <label>
                   TLS
                   <select className="select" value={tls} onChange={(e) => set({ sslMode: e.target.value as SslMode })}>
                     <option value="disable">{t("Off")}</option>
-                    <option value="prefer">{t("If available (certificate not checked)")}</option>
+                    {!redis && !mongo && <option value="prefer">{t("If available (certificate not checked)")}</option>}
                     <option value="require">{t("Required (certificate not checked)")}</option>
                     <option value="verify-ca">{t("Required, verify certificate")}</option>
                     <option value="verify-full">{t("Required, verify certificate + host name")}</option>
@@ -403,6 +506,13 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
                   <input type="checkbox" checked={!!ssh} onChange={(e) => set({ ssh: e.target.checked ? newSsh() : null })} />
                   <ShieldCheck size={15} /> {t("SSH tunnel")}
                 </label>
+              )}
+              {ssh && mongo && (
+                <div className="muted small">
+                  {t(
+                    "Through SSH, RustGrip talks to one server directly (directConnection): give the primary's host, or any member for reads. A mongodb+srv:// string can't be tunneled.",
+                  )}
+                </div>
               )}
               {ssh && (
                 <div className="form-grid">
@@ -547,6 +657,10 @@ function defaultName(c: ConnectionConfig) {
     return c.sqliteSsh && c.ssh?.host ? `${file} (ssh ${c.ssh.host})` : file;
   }
   const user = c.user.trim() ? `${c.user.trim()}@` : "";
+  if (c.kind === "mongo" && c.uri?.trim()) {
+    const hosts = /^\s*mongodb(?:\+srv)?:\/\/(?:[^@/?]*@)?([^/?]*)/i.exec(c.uri)?.[1] || "?";
+    return `${KIND_LABEL[c.kind]} · ${user}${hosts.split(",")[0]}${hosts.includes(",") ? " (+)" : ""}`;
+  }
   const where = c.ssh?.host ? `${c.host || "localhost"} (ssh ${c.ssh.host})` : `${c.host || "localhost"}:${c.port}`;
   return `${KIND_LABEL[c.kind]} · ${user}${where}${c.database?.trim() ? `/${c.database.trim()}` : ""}`;
 }

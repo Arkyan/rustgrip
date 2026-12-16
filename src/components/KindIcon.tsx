@@ -1,4 +1,4 @@
-import { Container } from "lucide-react";
+import { Braces, Container, DatabaseZap } from "lucide-react";
 import { siSqlite } from "simple-icons";
 import type { DbKind } from "../api";
 import { MARIADB_SYMBOL } from "../brands/mariadb";
@@ -9,7 +9,12 @@ import postgresLogo from "../brands/postgresql-3colors.svg";
  *  - MariaDB: its official symbol, in its own white (its black version on the light theme).
  *  - SQLite: Simple Icons' feather (CC0); SQLite publishes no logo rules.
  *  - MySQL: Oracle allows its logo only under a written agreement, so a neutral badge.
- *  - Docker: its whale needs Docker's authorization, so a generic container icon. */
+ *  - Docker: its whale needs Docker's authorization, so a generic container icon.
+ *  - Redis: Redis Ltd.'s trademark policy doesn't clearly allow its logo here, so a generic icon,
+ *    not in Redis red (the policy also asks not to imitate its visual identity).
+ *  - MongoDB: its policy forbids altering the leaf and allows the marks "only to identify and
+ *    distinguish MongoDB products and services", without a clear rule for this use, so a generic
+ *    icon (braces, for documents), not a leaf and not in MongoDB green. */
 
 /** The database's mark. */
 export function KindIcon({ kind, size = 18 }: { kind: DbKind; size?: number }) {
@@ -28,6 +33,18 @@ export function KindIcon({ kind, size = 18 }: { kind: DbKind; size?: number }) {
       return (
         <span className="kind-icon kind-badge" title="MySQL" style={{ width: size, height: size, fontSize: size * 0.5, color: MYSQL_BLUE, borderColor: `${MYSQL_BLUE}66` }}>
           My
+        </span>
+      );
+    case "redis":
+      return (
+        <span className="kind-icon" title="Redis" style={{ width: size, height: size, color: "var(--redis-icon)" }}>
+          <DatabaseZap size={size} strokeWidth={1.8} />
+        </span>
+      );
+    case "mongo":
+      return (
+        <span className="kind-icon" title="MongoDB" style={{ width: size, height: size, color: "var(--mongo-icon)" }}>
+          <Braces size={size} strokeWidth={1.8} />
         </span>
       );
   }

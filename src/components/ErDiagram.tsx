@@ -312,7 +312,7 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
             onKeyDown={(e) => e.key === "Enter" && matches[0] && focusTable(matches[0].name)}
           />
           {search && (
-            <button className="icon-btn" onClick={() => setSearch("")}>
+            <button className="icon-btn" onClick={() => setSearch("")} title={t("Clear the filter")} aria-label={t("Clear the filter")}>
               <X size={12} />
             </button>
           )}
@@ -327,13 +327,13 @@ export function ErDiagram({ connId, kind, namespace, onOpenTable }: Props) {
           {dragHint[1]}
         </span>
         <span className="muted small mono">{Math.round(view.z * 100)}%</span>
-        <button className="icon-btn" title={t("Fit to screen")} onClick={() => fit(pos, graph)}>
+        <button className="icon-btn" title={t("Fit to screen")} aria-label={t("Fit to screen")} onClick={() => fit(pos, graph)}>
           <Maximize size={14} />
         </button>
-        <button className="icon-btn" title={t("Auto layout")} onClick={relayout}>
+        <button className="icon-btn" title={t("Auto layout")} aria-label={t("Auto layout")} onClick={relayout}>
           <LayoutGrid size={14} />
         </button>
-        <button className="icon-btn" title={t("Reload")} onClick={load}>
+        <button className="icon-btn" title={t("Reload")} aria-label={t("Reload")} onClick={load}>
           <RefreshCw size={14} />
         </button>
       </div>
@@ -523,7 +523,7 @@ function NewRelationDialog(p: {
           <h2>
             <Link2 size={15} className="accent" /> {t("New relation")}
           </h2>
-          <button className="icon-btn" onClick={p.onClose}>
+          <button className="icon-btn" onClick={p.onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>

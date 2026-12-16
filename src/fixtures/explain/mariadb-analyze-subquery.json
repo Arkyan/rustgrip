@@ -1,0 +1,115 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.176532934
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.366950945,
+    "r_loops": 1,
+    "r_total_time_ms": 12.35236546,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "users",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY", "users_country"],
+          "key": "users_country",
+          "key_length": "15",
+          "used_key_parts": ["country", "id"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 29,
+          "r_rows": 29,
+          "cost": 0.006690905,
+          "r_table_time_ms": 0.020333962,
+          "r_other_time_ms": 0.028181044,
+          "r_engine_stats": {
+            "pages_accessed": 2
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "users.`id` < 300 and users.country = 'FR'",
+          "using_index": true
+        }
+      },
+      {
+        "table": {
+          "table_name": "u",
+          "access_type": "eq_ref",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "ref": ["rustgrip_explain.users.id"],
+          "loops": 29,
+          "r_loops": 29,
+          "rows": 1,
+          "r_rows": 1,
+          "cost": 0.04969556,
+          "r_table_time_ms": 0.033891051,
+          "r_other_time_ms": 0.00327413,
+          "r_engine_stats": {
+            "pages_accessed": 58
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "o",
+          "access_type": "ref",
+          "possible_keys": ["orders_user_idx"],
+          "key": "orders_user_idx",
+          "key_length": "4",
+          "used_key_parts": ["user_id"],
+          "ref": ["rustgrip_explain.users.id"],
+          "loops": 29,
+          "r_loops": 29,
+          "rows": 5,
+          "r_rows": 5,
+          "cost": 0.31056448,
+          "r_table_time_ms": 0.17904769,
+          "r_other_time_ms": 0.025749845,
+          "r_engine_stats": {
+            "pages_accessed": 348
+          },
+          "filtered": 100,
+          "r_filtered": 13.79310345,
+          "attached_condition": "o.total > (subquery#3)"
+        }
+      }
+    ],
+    "subqueries": [
+      {
+        "query_block": {
+          "select_id": 3,
+          "cost": 16.5627422,
+          "r_loops": 1,
+          "r_total_time_ms": 12.03897284,
+          "nested_loop": [
+            {
+              "table": {
+                "table_name": "orders",
+                "access_type": "ALL",
+                "loops": 1,
+                "r_loops": 1,
+                "rows": 100035,
+                "r_rows": 100000,
+                "cost": 16.5627422,
+                "r_table_time_ms": 8.49060057,
+                "r_other_time_ms": 3.546379588,
+                "r_engine_stats": {
+                  "pages_accessed": 248
+                },
+                "filtered": 100,
+                "r_filtered": 14.285,
+                "attached_condition": "orders.`status` = 'open'"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

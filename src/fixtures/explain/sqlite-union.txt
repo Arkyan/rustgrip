@@ -1,0 +1,6 @@
+id	parent	notused	detail
+1	0	0	COMPOUND QUERY
+2	1	0	LEFT-MOST SUBQUERY
+5	2	61	SEARCH orders USING INDEX orders_user_idx (user_id=?)
+16	1	0	UNION ALL
+18	16	33	SEARCH orders USING INTEGER PRIMARY KEY (rowid=?)

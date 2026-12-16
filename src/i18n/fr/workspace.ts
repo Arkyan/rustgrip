@@ -91,6 +91,25 @@ export default {
   "Saved {n} row (result was truncated)": "{n} ligne enregistrée (résultat tronqué)",
   "Saved {n} rows (result was truncated)": "{n} lignes enregistrées (résultat tronqué)",
 
+  "Close ({shortcut})": "Fermer ({shortcut})",
+
+  // Console toolbar groups, status bar, editor / results split
+  "Statement tools": "Outils d'instruction",
+  "History and favorites": "Historique et favoris",
+  Output: "Sortie",
+  "Drag to resize, double-click to fit the editor to its text": "Glisser pour redimensionner, double-cliquer pour ajuster l'éditeur à son texte",
+  "No connection": "Aucune connexion",
+  "Runs in {name}": "S'exécute dans {name}",
+  "Connection failed": "Échec de la connexion",
+  "Not connected": "Non connecté",
+  "Last run": "Dernière exécution",
+  Cancelled: "Annulée",
+  Failed: "Échec",
+  "Line and column of the cursor": "Ligne et colonne du curseur",
+  "Ln {line}, Col {col}": "Ln {line}, Col {col}",
+  "Show the results": "Afficher les résultats",
+  "Hide the results": "Masquer les résultats",
+
   // Editor completion (detail of a table suggestion)
   table: "table",
   view: "vue",

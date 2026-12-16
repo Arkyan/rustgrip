@@ -60,7 +60,7 @@ export function DialogHost() {
           <h2>
             {req.kind === "confirm" && req.danger && <TriangleAlert size={15} className="err" />} {req.title}
           </h2>
-          <button className="icon-btn" onClick={() => close(false)}>
+          <button className="icon-btn" onClick={() => close(false)} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>

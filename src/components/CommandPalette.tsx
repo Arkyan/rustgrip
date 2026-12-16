@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, Workflow, XCircle } from "lucide-react";
-import type { ConnectionConfig, TableInfo } from "../api";
+import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
 import { KindIcon } from "./KindIcon";
@@ -8,6 +8,7 @@ import { commands } from "../history";
 import { favorites } from "../favorites";
 import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
+import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
@@ -38,6 +39,7 @@ interface Props {
   onNewConnection: () => void;
   onHistory: () => void;
   onOpenBuilder: (connId: string, ns: string | null) => void;
+  onOpenKeys: (connId: string, db: number) => void;
   onCloseAll: () => void;
   quote: (connId: string, name: string) => string;
 }
@@ -74,7 +76,7 @@ export function CommandPalette(p: Props) {
     const found: { connId: string; ns: string; t: TableInfo }[] = [];
     for (const c of p.connections) {
       const info = p.conn[c.id]?.info;
-      if (p.conn[c.id]?.status !== "connected" || !info) continue;
+      if (p.conn[c.id]?.status !== "connected" || !info || !isSql(c.kind)) continue;
       for (const ns of info.namespaces.filter((n) => !SYSTEM_SCHEMAS.has(n)).slice(0, 40)) {
         jobs.push(
           schema.tables(c.id, ns).then(
@@ -111,7 +113,7 @@ export function CommandPalette(p: Props) {
     for (const tab of p.tabs) {
       out.push({
         key: `tab:${tab.id}`,
-        icon: tab.kind === "table" ? <Table size={14} /> : <SquareTerminal size={14} />,
+        icon: tab.kind === "table" ? <Table size={14} /> : tab.kind === "keys" ? <KeySquare size={14} /> : <SquareTerminal size={14} />,
         label: tab.title,
         detail: t("open tab"),
         group: "Tabs",
@@ -142,6 +144,15 @@ export function CommandPalette(p: Props) {
         group: "Connections",
         run: () => (connected ? p.onOpenConsole(c.id) : p.onConnect(c.id)),
       });
+      if (c.kind === "redis")
+        out.push({
+          key: `k:${c.id}`,
+          icon: <KeySquare size={14} />,
+          label: `${c.name} · ${t("Keys")}`,
+          detail: [c.folder, t("browse the keys")].filter(Boolean).join(" · "),
+          group: "Connections",
+          run: () => p.onOpenKeys(c.id, Number(c.database) || 0),
+        });
     }
     const actions: [string, ReactNode, () => void, string?][] = [
       [t("New console"), <SquareTerminal size={14} />, () => p.onOpenConsole(p.connections[0]?.id ?? null), "Ctrl+T"],
@@ -149,11 +160,15 @@ export function CommandPalette(p: Props) {
       [t("Query history"), <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
       [t("Favorite queries"), <Star size={14} />, () => commands.emit("favorites:open")],
       [t("Save the console's query to favorites"), <StarPlus size={14} />, () => commands.emit("favorites:save"), "Ctrl+Shift+S"],
+      [t("Explain the statement at the cursor"), <ListTree size={14} />, () => commands.emit("explain:plain")],
+      [t("Explain analyze the statement at the cursor (runs it)"), <Gauge size={14} />, () => commands.emit("explain:analyze")],
+      [t("Format the console's SQL"), <WandSparkles size={14} />, () => commands.emit("console:format"), "Shift+Alt+F"],
       [
         t("New query builder"),
         <Workflow size={14} />,
         () => {
-          const c = p.connections.find((x) => p.conn[x.id]?.status === "connected") ?? p.connections[0];
+          const sql = p.connections.filter((x) => isSql(x.kind));
+          const c = sql.find((x) => p.conn[x.id]?.status === "connected") ?? sql[0];
           if (c) p.onOpenBuilder(c.id, null);
         },
       ],
@@ -162,7 +177,7 @@ export function CommandPalette(p: Props) {
         <GitCompareArrows size={14} />,
         () => {
           // From the schema of the active tab when it has one.
-          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace);
+          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace && isSql(p.connections.find((c) => c.id === x.connId)?.kind));
           compareSchema(tab ? { connId: tab.connId!, namespace: tab.namespace! } : null);
         },
       ],
@@ -171,6 +186,9 @@ export function CommandPalette(p: Props) {
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
       ...LANGS.filter((l) => l.id !== getLang()).map(
         (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
+      ),
+      ...KEYWORD_CASES.filter((k) => k.id !== getKeywordCase()).map(
+        (k): [string, ReactNode, () => void] => [`${t("SQL format")}: ${t(k.label)}`, <WandSparkles size={14} />, () => setKeywordCase(k.id)],
       ),
       ...THEMES.filter((th) => th.id !== getThemePref()).map(
         (th): [string, ReactNode, () => void] => [`${t("Theme")}: ${t(th.label)}`, <SunMoon size={14} />, () => setThemePref(th.id)],

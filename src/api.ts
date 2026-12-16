@@ -1,8 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RebuildSpec } from "./ddl";
 import { translateBackend } from "./i18n";
+import type { ExplainOutput } from "./plan";
 
-export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
+export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres" | "redis" | "mongo";
+
+/** SQL databases get the schema tree, SQL consoles, table tabs, dumps...; Redis its key browser
+ *  and command console (see redis.ts), MongoDB its collections and console (see mongo.ts). */
+export const isSql = (kind: DbKind | null | undefined) => kind !== "redis" && kind !== "mongo";
 
 /** "agent": the keys of the user's SSH agent (OpenSSH agent / Pageant, SSH_AUTH_SOCK). */
 export type SshAuth = { type: "password" } | { type: "key"; path: string } | { type: "agent" };
@@ -44,6 +49,10 @@ export interface ConnectionConfig {
   sslKey?: string | null;
   /** Folder (project) the connection is filed under; null = top level. */
   folder?: string | null;
+  /** MongoDB: a mongodb:// or mongodb+srv:// URI used instead of host and port (never with a password). */
+  uri?: string | null;
+  /** MongoDB: the database the user is defined in (authSource); "admin" when empty. */
+  authSource?: string | null;
   /** SQLite only: `filePath` is on the SSH server (`ssh`), opened with the server's sqlite3. */
   sqliteSsh?: SqliteSsh | null;
 }
@@ -297,6 +306,9 @@ export const api = {
   cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
+  /** The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE). */
+  explain: (id: string, sql: string, namespace: string | null, analyze: boolean) =>
+    invoke<ExplainOutput>("explain", { id, sql, namespace, analyze }),
   fetchRows: (id: string, cursor: number, max: number) => invoke<ResultPage>("fetch_rows", { id, cursor, max }),
   releaseRows: (id: string, cursor: number) => invoke<void>("release_rows", { id, cursor }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),
@@ -332,6 +344,8 @@ export const KIND_LABEL: Record<DbKind, string> = {
   mysql: "MySQL",
   mariadb: "MariaDB",
   postgres: "PostgreSQL",
+  redis: "Redis",
+  mongo: "MongoDB",
 };
 
 export const DEFAULT_PORT: Record<DbKind, number> = {
@@ -339,6 +353,8 @@ export const DEFAULT_PORT: Record<DbKind, number> = {
   mysql: 3306,
   mariadb: 3306,
   postgres: 5432,
+  redis: 6379,
+  mongo: 27017,
 };
 
 export function quoteIdent(kind: DbKind, name: string): string {

@@ -1,17 +1,22 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
-import { monaco, setEditorContext } from "../monaco";
+import { monaco, setEditorContext, setEditorKind } from "../monaco";
 import { statementAt } from "../sql";
+import { statementAt as mongoStatementAt } from "../mongo";
 import type { DbKind } from "../api";
 import type { ConsoleTab } from "../App";
 import { monacoTheme } from "../theme";
 
 export interface SqlEditorHandle {
   runCurrent: () => void;
+  /** The statement at the cursor (or the selection), flashed: what Run would run. */
+  currentStatement: () => string | null;
   runAll: () => void;
-  /** Appends SQL at the end of the console (separated by a blank line) and selects it. */
+  /** Appends SQL (or Redis commands) at the end of the console (separated by a blank line) and selects it. */
   insert: (sql: string) => void;
   /** The selected text, or the whole console when nothing is selected. */
   selectionOrAll: () => string;
+  /** Formats the selection, or the whole console when nothing is selected (one undoable edit). */
+  format: () => void;
 }
 
 interface Props {
@@ -22,14 +27,37 @@ interface Props {
   onRun: (sql: string) => void;
 }
 
-const language = (kind: DbKind | null) => (kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : "sql");
+const language = (kind: DbKind | null) =>
+  kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : kind === "redis" ? "redis" : kind === "mongo" ? "mongo" : "sql";
 
 // One model per console: keeps undo history and cursor when switching tabs.
 const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
 
+/** The cursor of each console (line, column), for the status bar. */
+const cursors = new Map<string, [number, number]>();
+const cursorListeners = new Set<() => void>();
+export const cursorPos = {
+  get: (tabId: string) => cursors.get(tabId) ?? null,
+  subscribe(l: () => void) {
+    cursorListeners.add(l);
+    return () => {
+      cursorListeners.delete(l);
+    };
+  },
+};
+function setCursor(tabId: string, line: number, col: number) {
+  const prev = cursors.get(tabId);
+  if (prev && prev[0] === line && prev[1] === col) return;
+  cursors.set(tabId, [line, col]);
+  cursorListeners.forEach((l) => l());
+}
+
 export function disposeModel(tabId: string) {
-  models.get(tabId)?.dispose();
+  cursors.delete(tabId);
+  const model = models.get(tabId);
+  if (model) setEditorKind(model, null);
+  model?.dispose();
   models.delete(tabId);
   viewStates.delete(tabId);
 }
@@ -39,25 +67,43 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const cbs = useRef({ onChange, onRun });
   cbs.current = { onChange, onRun };
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
   const currentTab = useRef<string | null>(null);
   const flash = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
 
-  const runCurrent = () => {
+  const currentStatement = (): string | null => {
     const ed = editor.current;
     const model = ed?.getModel();
-    if (!ed || !model) return;
+    if (!ed || !model) return null;
     const sel = ed.getSelection();
-    if (sel && !sel.isEmpty()) return cbs.current.onRun(model.getValueInRange(sel));
+    if (sel && !sel.isEmpty()) return model.getValueInRange(sel);
+    // Redis: one command per line, the line under the cursor.
+    if (kindRef.current === "redis") {
+      const line = ed.getPosition()!.lineNumber;
+      const text = model.getLineContent(line);
+      if (!text.trim()) return null;
+      flash.current?.set([{ range: new monaco.Range(line, 1, line, model.getLineMaxColumn(line)), options: { className: "stmt-flash", isWholeLine: false } }]);
+      setTimeout(() => flash.current?.clear(), 450);
+      return text;
+    }
     const text = model.getValue();
-    const span = statementAt(text, model.getOffsetAt(ed.getPosition()!));
-    if (!span) return;
+    // MongoDB: statements end at a line's end or a `;`, as the backend splits them.
+    const mongoSpan = kindRef.current === "mongo" ? mongoStatementAt(text, model.getOffsetAt(ed.getPosition()!)) : null;
+    const span = mongoSpan ? { start: mongoSpan[0], end: mongoSpan[1] } : kindRef.current === "mongo" ? null : statementAt(text, model.getOffsetAt(ed.getPosition()!));
+    if (!span) return null;
     const start = model.getPositionAt(span.start);
     const end = model.getPositionAt(span.end);
     flash.current?.set([
       { range: monaco.Range.fromPositions(start, end), options: { className: "stmt-flash", isWholeLine: false } },
     ]);
     setTimeout(() => flash.current?.clear(), 450);
-    cbs.current.onRun(text.slice(span.start, span.end));
+    return text.slice(span.start, span.end);
+  };
+
+  const runCurrent = () => {
+    const sql = currentStatement();
+    if (sql) cbs.current.onRun(sql);
   };
 
   const runAll = () => {
@@ -69,7 +115,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     const ed = editor.current;
     const model = ed?.getModel();
     if (!ed || !model) return;
-    const text = sql.trim().replace(/;?$/, ";");
+    const text = kindRef.current === "redis" || kindRef.current === "mongo" ? sql.trim() : sql.trim().replace(/;?$/, ";");
     const last = model.getLineCount();
     const lastCol = model.getLineMaxColumn(last);
     const sep = model.getValue().trim() ? (model.getLineContent(last).trim() ? "\n\n" : "\n") : "";
@@ -89,15 +135,26 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     return sel && !sel.isEmpty() ? model.getValueInRange(sel) : model.getValue();
   };
 
-  const actions = useRef({ runCurrent, runAll, insert, selectionOrAll });
-  actions.current = { runCurrent, runAll, insert, selectionOrAll };
+  const format = () => {
+    const ed = editor.current;
+    if (!ed?.getModel()) return;
+    ed.focus();
+    const sel = ed.getSelection();
+    // Monaco's own actions (Shift+Alt+F / Format Selection), backed by the providers in monaco.ts.
+    void ed.getAction(sel && !sel.isEmpty() ? "editor.action.formatSelection" : "editor.action.formatDocument")?.run();
+  };
+
+  const actions = useRef({ runCurrent, currentStatement, runAll, insert, selectionOrAll, format });
+  actions.current = { runCurrent, currentStatement, runAll, insert, selectionOrAll, format };
   useImperativeHandle(
     ref,
     () => ({
       runCurrent: () => actions.current.runCurrent(),
+      currentStatement: () => actions.current.currentStatement(),
       runAll: () => actions.current.runAll(),
       insert: (sql: string) => actions.current.insert(sql),
       selectionOrAll: () => actions.current.selectionOrAll(),
+      format: () => actions.current.format(),
     }),
     [],
   );
@@ -128,6 +185,8 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => actions.current.runCurrent());
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => actions.current.runAll());
 
+    const cursorSub = ed.onDidChangeCursorPosition((e) => currentTab.current && setCursor(currentTab.current, e.position.lineNumber, e.position.column));
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sub = ed.onDidChangeModelContent(() => {
       clearTimeout(timer);
@@ -137,6 +196,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     return () => {
       clearTimeout(timer);
       sub.dispose();
+      cursorSub.dispose();
       if (currentTab.current) viewStates.set(currentTab.current, ed.saveViewState());
       ed.dispose();
       editor.current = null;
@@ -161,6 +221,8 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
       if (vs) ed.restoreViewState(vs);
     }
     currentTab.current = tab.id;
+    const at = ed.getPosition();
+    if (at) setCursor(tab.id, at.lineNumber, at.column);
     ed.focus();
   }, [tab.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -168,7 +230,11 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     const model = models.get(tab.id);
     if (!model) return;
     monaco.editor.setModelLanguage(model, language(kind));
+    // One Redis command per line: Enter after a complete command name starts the next line
+    // instead of accepting the (identical) suggestion.
+    editor.current?.updateOptions({ acceptSuggestionOnEnter: kind === "redis" ? "smart" : "on" });
     setEditorContext(model, tab.connId, tab.namespace);
+    setEditorKind(model, kind);
   }, [tab.id, tab.connId, tab.namespace, kind]);
 
   return <div className="editor-host" ref={host} />;

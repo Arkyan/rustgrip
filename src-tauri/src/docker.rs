@@ -27,12 +27,18 @@ pub struct DockerCandidate {
 
 fn guess_kind(image: &str) -> Option<DbKind> {
     let image = image.rsplit('/').next().unwrap_or(image).to_lowercase();
-    if image.starts_with("mariadb") {
+    if image.starts_with("mongo") || image.starts_with("percona-server-mongodb") {
+        // mongo, mongodb/mongodb-community-server, bitnami/mongodb, percona/percona-server-mongodb.
+        Some(DbKind::Mongo)
+    } else if image.starts_with("mariadb") {
         Some(DbKind::Mariadb)
     } else if image.starts_with("mysql") || image.starts_with("percona") {
         Some(DbKind::Mysql)
     } else if image.starts_with("postgres") || image.starts_with("postgis") || image.starts_with("timescale") {
         Some(DbKind::Postgres)
+    } else if image.starts_with("redis") || image.starts_with("valkey") {
+        // redis, redis/redis-stack(-server), bitnami/redis, valkey/valkey: they speak the same protocol.
+        Some(DbKind::Redis)
     } else {
         None
     }
@@ -73,6 +79,26 @@ pub async fn discover() -> Result<Vec<DockerCandidate>> {
                 var(&["POSTGRES_PASSWORD"]),
                 var(&["POSTGRES_DB"]).or_else(|| var(&["POSTGRES_USER"])),
             ),
+            // The official image has no password variable (a password comes from its command
+            // line); Bitnami's images take REDIS_PASSWORD / VALKEY_PASSWORD.
+            DbKind::Redis => (String::new(), var(&["REDIS_PASSWORD", "VALKEY_PASSWORD"]), None),
+            // The official images' root user (MONGO_INITDB_*), Bitnami's MONGODB_ROOT_* (or its
+            // MONGODB_USERNAME / MONGODB_PASSWORD / MONGODB_DATABASE user).
+            DbKind::Mongo => match var(&["MONGO_INITDB_ROOT_USERNAME", "MONGODB_INITDB_ROOT_USERNAME"]) {
+                Some(user) => (
+                    user,
+                    var(&["MONGO_INITDB_ROOT_PASSWORD", "MONGODB_INITDB_ROOT_PASSWORD"]),
+                    var(&["MONGO_INITDB_DATABASE"]),
+                ),
+                None => match var(&["MONGODB_ROOT_PASSWORD"]) {
+                    Some(pw) => (var(&["MONGODB_ROOT_USER"]).unwrap_or_else(|| "root".into()), Some(pw), None),
+                    None => (
+                        var(&["MONGODB_USERNAME"]).unwrap_or_default(),
+                        var(&["MONGODB_PASSWORD"]),
+                        var(&["MONGODB_DATABASE"]),
+                    ),
+                },
+            },
             _ => match var(&["MYSQL_USER", "MARIADB_USER"]) {
                 Some(user) => {
                     (user, var(&["MYSQL_PASSWORD", "MARIADB_PASSWORD"]), var(&["MYSQL_DATABASE", "MARIADB_DATABASE"]))
@@ -98,4 +124,24 @@ pub async fn discover() -> Result<Vec<DockerCandidate>> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_give_the_database_kind() {
+        assert_eq!(guess_kind("redis:7.4"), Some(DbKind::Redis));
+        assert_eq!(guess_kind("redis/redis-stack-server:latest"), Some(DbKind::Redis));
+        assert_eq!(guess_kind("bitnami/redis"), Some(DbKind::Redis));
+        assert_eq!(guess_kind("valkey/valkey:8"), Some(DbKind::Redis));
+        assert_eq!(guess_kind("postgres:16"), Some(DbKind::Postgres));
+        assert_eq!(guess_kind("mariadb:11"), Some(DbKind::Mariadb));
+        assert_eq!(guess_kind("mongo:8"), Some(DbKind::Mongo));
+        assert_eq!(guess_kind("mongodb/mongodb-community-server:7.0-ubi8"), Some(DbKind::Mongo));
+        assert_eq!(guess_kind("bitnami/mongodb"), Some(DbKind::Mongo));
+        assert_eq!(guess_kind("percona/percona-server-mongodb:7.0"), Some(DbKind::Mongo));
+        assert_eq!(guess_kind("nginx"), None);
+    }
 }

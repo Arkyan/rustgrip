@@ -17,6 +17,12 @@ pub enum DbKind {
     Mysql,
     Mariadb,
     Postgres,
+    /// Not SQL: its sessions, browsing and console are in redis_db.rs. `database` holds the
+    /// database index, `user` the optional ACL user.
+    Redis,
+    /// Not SQL either: mongo_db.rs. `database` is the default database, `uri` an optional
+    /// mongodb:// or mongodb+srv:// URI used instead of host and port.
+    Mongo,
 }
 
 impl DbKind {
@@ -25,6 +31,8 @@ impl DbKind {
             DbKind::Sqlite => 0,
             DbKind::Mysql | DbKind::Mariadb => 3306,
             DbKind::Postgres => 5432,
+            DbKind::Redis => 6379,
+            DbKind::Mongo => 27017,
         }
     }
 }
@@ -100,6 +108,13 @@ pub struct ConnectionConfig {
     /// Folder (project) the connection is filed under in the tree; `None` = top level.
     #[serde(default)]
     pub folder: Option<String>,
+    /// MongoDB: a mongodb:// or mongodb+srv:// URI, used instead of host and port. Never holds a
+    /// password (`take_uri_credentials` moves it to the keychain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+    /// MongoDB: the database the user is defined in (authSource), "admin" by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_source: Option<String>,
     /// SQLite only: the file (`file_path`) is on the SSH server (`ssh`), used through its sqlite3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sqlite_ssh: Option<SqliteSsh>,
@@ -123,6 +138,25 @@ pub struct SqliteSsh {
     /// file moved or deleted later is reported instead of silently replaced by an empty one.
     #[serde(default)]
     pub create: bool,
+}
+
+/// A MongoDB URI's user and password, out of it: the password goes with the secrets (to the
+/// keychain), the user to the user field unless one is set. The stored URI has neither.
+pub fn take_uri_credentials(cfg: &mut ConnectionConfig, secrets: &mut Secrets) {
+    if cfg.kind != DbKind::Mongo {
+        return;
+    }
+    let Some(uri) = cfg.uri.as_deref() else { return };
+    let (clean, user, password) = crate::mongo_db::take_credentials(uri);
+    cfg.uri = Some(clean).filter(|u| !u.is_empty());
+    if let Some(u) = user
+        && cfg.user.trim().is_empty()
+    {
+        cfg.user = u;
+    }
+    if let Some(p) = password {
+        secrets.password = Some(p);
+    }
 }
 
 /// A file a connection reads when connecting.
@@ -387,6 +421,8 @@ mod tests {
             ssl_cert: None,
             ssl_key: None,
             folder: None,
+            uri: None,
+            auth_source: None,
             sqlite_ssh: None,
         }
     }
@@ -465,6 +501,21 @@ mod tests {
         assert!(matches!(ssh.auth, SshAuth::Key { ref path } if path == "~/.ssh/id"));
         assert_eq!(DbKind::Mariadb.default_port(), 3306);
         assert_eq!(DbKind::Postgres.default_port(), 5432);
+        assert_eq!(DbKind::Redis.default_port(), 6379);
+        let redis: ConnectionConfig =
+            serde_json::from_str(r#"{"name":"cache","kind":"redis","host":"h","database":"3"}"#).unwrap();
+        assert_eq!((redis.kind, redis.database.as_deref()), (DbKind::Redis, Some("3")));
+        assert_eq!(DbKind::Mongo.default_port(), 27017);
+        let mut mongo: ConnectionConfig = serde_json::from_str(
+            r#"{"name":"docs","kind":"mongo","uri":"mongodb://ada:s%3Acret@h1,h2/shop","authSource":"admin"}"#,
+        )
+        .unwrap();
+        let mut secrets = Secrets::default();
+        take_uri_credentials(&mut mongo, &mut secrets);
+        assert_eq!(mongo.uri.as_deref(), Some("mongodb://h1,h2/shop"));
+        assert_eq!((mongo.user.as_str(), secrets.password.as_deref()), ("ada", Some("s:cret")));
+        assert_eq!(mongo.auth_source.as_deref(), Some("admin"));
+        assert!(!serde_json::to_string(&mongo).unwrap().contains("cret"));
     }
 
     #[test]

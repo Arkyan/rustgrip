@@ -1,0 +1,75 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "5732.56"
+    },
+    "ordering_operation": {
+      "using_filesort": true,
+      "grouping_operation": {
+        "using_temporary_table": true,
+        "using_filesort": false,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "u",
+              "access_type": "ALL",
+              "possible_keys": [
+                "PRIMARY",
+                "users_country"
+              ],
+              "rows_examined_per_scan": 19347,
+              "rows_produced_per_join": 2149,
+              "filtered": "11.11",
+              "cost_info": {
+                "read_cost": "1744.00",
+                "eval_cost": "214.95",
+                "prefix_cost": "1958.95",
+                "data_read_per_join": "890K"
+              },
+              "used_columns": [
+                "id",
+                "email",
+                "country"
+              ],
+              "attached_condition": "(`rustgrip_explain`.`u`.`email` like 'u1%')"
+            }
+          },
+          {
+            "table": {
+              "table_name": "o",
+              "access_type": "ref",
+              "possible_keys": [
+                "orders_user_idx"
+              ],
+              "key": "orders_user_idx",
+              "used_key_parts": [
+                "user_id"
+              ],
+              "key_length": "4",
+              "ref": [
+                "rustgrip_explain.u.id"
+              ],
+              "rows_examined_per_scan": 5,
+              "rows_produced_per_join": 1078,
+              "filtered": "10.00",
+              "cost_info": {
+                "read_cost": "2695.44",
+                "eval_cost": "107.82",
+                "prefix_cost": "5732.56",
+                "data_read_per_join": "58K"
+              },
+              "used_columns": [
+                "id",
+                "user_id",
+                "total",
+                "status"
+              ],
+              "attached_condition": "(`rustgrip_explain`.`o`.`status` = 'open')"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

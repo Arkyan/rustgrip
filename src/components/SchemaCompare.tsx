@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { api, errorMessage, KIND_LABEL, type ConnectInfo, type ConnectionConfig, type SchemaSnapshot } from "../api";
+import { api, errorMessage, isSql, KIND_LABEL, type ConnectInfo, type ConnectionConfig, type SchemaSnapshot } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { compareSchemas, countChanges, renderScript, type Change, type DiffItem, type TableDiff } from "../schemaDiff";
 import { monaco } from "../monaco";
@@ -54,7 +54,8 @@ export function CompareHost(p: HostProps) {
     };
   }, []);
   if (!req) return null;
-  return <ComparePicker {...p} initial={req.source} onClose={() => setReq(null)} />;
+  // Schemas are a SQL thing: Redis connections aren't offered.
+  return <ComparePicker {...p} connections={p.connections.filter((c) => isSql(c.kind))} initial={req.source} onClose={() => setReq(null)} />;
 }
 
 /** Same folder as `of` first, then the rest; the connection itself stays in the list (two schemas of one server). */
@@ -172,7 +173,7 @@ function ComparePicker({ connections, conn, onConnect, onOpen, initial, onClose 
       <div className="modal relation-dialog" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <h2>{t("Compare schemas")}</h2>
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
             <X size={16} />
           </button>
         </div>
@@ -182,7 +183,7 @@ function ComparePicker({ connections, conn, onConnect, onOpen, initial, onClose 
           </p>
           <div className="rel-flow">
             {side(t("Source (the reference)"), src, srcId, setSrcId, srcNs, setSrcNs)}
-            <button className="icon-btn cmp-swap" title={t("Swap source and target")} onClick={swap}>
+            <button className="icon-btn cmp-swap" title={t("Swap source and target")} aria-label={t("Swap source and target")} onClick={swap}>
               <ArrowLeftRight size={16} />
             </button>
             {side(t("Target (to update)"), tgt, tgtId, setTgtId, tgtNs, setTgtNs, src)}
@@ -404,10 +405,10 @@ export function SchemaCompareView({ tab, connections, conn, onConnect, onUpdate,
         {sideChip(tgt, tgtNs)}
         <span className="muted small">{t("becomes like")}</span>
         {sideChip(src, srcNs)}
-        <button className="icon-btn" title={t("Swap source and target")} onClick={swap}>
+        <button className="icon-btn" title={t("Swap source and target")} aria-label={t("Swap source and target")} onClick={swap}>
           <ArrowLeftRight size={14} />
         </button>
-        <button className="icon-btn" title={t("Compare again")} onClick={() => setReload((n) => n + 1)} disabled={!bothConnected}>
+        <button className="icon-btn" title={t("Compare again")} aria-label={t("Compare again")} onClick={() => setReload((n) => n + 1)} disabled={!bothConnected}>
           <RefreshCw size={14} />
         </button>
         <div className="grow" />

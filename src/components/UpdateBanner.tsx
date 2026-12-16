@@ -73,7 +73,7 @@ export function UpdateBanner() {
           <button className="btn btn-primary" onClick={install}>
             {t("Install & restart")}
           </button>
-          <button className="icon-btn" title={t("Later")} onClick={() => setDismissed(true)}>
+          <button className="icon-btn" title={t("Later")} aria-label={t("Later")} onClick={() => setDismissed(true)}>
             <X size={14} />
           </button>
         </>

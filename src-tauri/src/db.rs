@@ -29,6 +29,8 @@ pub mod transfer;
 
 #[path = "ddl.rs"]
 pub mod ddl;
+#[path = "explain.rs"]
+pub mod explain;
 #[cfg(test)]
 #[path = "my_live_tests.rs"]
 mod my_live_tests;
@@ -352,6 +354,10 @@ impl Session {
                 let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut console).await?;
                 (Backend::Postgres { pool, console: Arc::new(Mutex::new(console)) }, ConsoleHandle::Postgres(pid))
             }
+            // Redis sessions live in redis_db.rs; lib.rs never opens one here.
+            DbKind::Redis => return Err(Error::msg("Redis connections don't open SQL sessions")),
+            // MongoDB sessions live in mongo_db.rs.
+            DbKind::Mongo => return Err(Error::msg("MongoDB connections don't open SQL sessions")),
         };
 
         let mut session = Session {
@@ -365,7 +371,7 @@ impl Session {
         let version_sql = match cfg.kind {
             DbKind::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbKind::Mysql | DbKind::Mariadb => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
-            DbKind::Postgres => "SELECT version()",
+            DbKind::Postgres | DbKind::Redis | DbKind::Mongo => "SELECT version()",
         };
         session.version =
             session.meta_strings(version_sql, &[]).await?.into_iter().flatten().flatten().next().unwrap_or_default();
@@ -424,14 +430,8 @@ impl Session {
         if let Err(e) = self.cursors.release_for_query().await {
             return ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 };
         }
-        if let Some(ns) = namespace.filter(|n| !n.is_empty()) {
-            let mut current = self.current_ns.lock().await;
-            if current.as_deref() != Some(ns.as_str()) {
-                if let Err(e) = self.switch_namespace(&ns).await {
-                    return ScriptResult { results: vec![], error: Some(e.to_string()), elapsed_ms: 0.0 };
-                }
-                *current = Some(ns);
-            }
+        if let Err(e) = self.use_namespace(namespace).await {
+            return ScriptResult { results: vec![], error: Some(e.to_string()), elapsed_ms: 0.0 };
         }
         let mut result = match &self.backend {
             Backend::Sqlite { console, .. } => {
@@ -683,6 +683,18 @@ impl Session {
 
     fn qualified(&self, ns: &str, table: &str) -> String {
         if ns.is_empty() { self.quote(table) } else { format!("{}.{}", self.quote(ns), self.quote(table)) }
+    }
+
+    /// Makes `namespace` the console's current schema / database, if it isn't already.
+    async fn use_namespace(&self, namespace: Option<String>) -> Result<()> {
+        if let Some(ns) = namespace.filter(|n| !n.is_empty()) {
+            let mut current = self.current_ns.lock().await;
+            if current.as_deref() != Some(ns.as_str()) {
+                self.switch_namespace(&ns).await?;
+                *current = Some(ns);
+            }
+        }
+        Ok(())
     }
 
     async fn switch_namespace(&self, ns: &str) -> Result<()> {
@@ -1098,7 +1110,7 @@ fn tls_mode(cfg: &ConnectionConfig, tunneled: bool) -> Result<SslMode> {
     Ok(cfg.ssl_mode)
 }
 
-fn ssl_ca(cfg: &ConnectionConfig) -> Option<&str> {
+pub(crate) fn ssl_ca(cfg: &ConnectionConfig) -> Option<&str> {
     cfg.ssl_ca.as_deref().map(str::trim).filter(|p| !p.is_empty())
 }
 
@@ -1163,9 +1175,9 @@ fn pg_options(
 }
 
 /// Client certificate and key for mutual TLS, as PEM.
-struct ClientIdentity {
-    cert: Vec<u8>,
-    key: Vec<u8>,
+pub(crate) struct ClientIdentity {
+    pub cert: Vec<u8>,
+    pub key: Vec<u8>,
 }
 
 fn path_of(p: &Option<String>) -> Option<&str> {
@@ -1174,7 +1186,7 @@ fn path_of(p: &Option<String>) -> Option<&str> {
 
 /// The client certificate and key, read here rather than by sqlx so a missing file or an
 /// encrypted key gets a clear message. `None` without TLS: there is nothing to send them over.
-fn client_identity(cfg: &ConnectionConfig) -> Result<Option<ClientIdentity>> {
+pub(crate) fn client_identity(cfg: &ConnectionConfig) -> Result<Option<ClientIdentity>> {
     if cfg.kind == DbKind::Sqlite || cfg.ssl_mode == SslMode::Disable {
         return Ok(None);
     }
@@ -1224,12 +1236,16 @@ fn tls_error(cfg: &ConnectionConfig, e: sqlx::Error) -> Error {
     if path_of(&cfg.ssl_cert).is_none() {
         return e.into();
     }
-    let detail = e.to_string();
+    client_certificate_error(&e.to_string()).unwrap_or_else(|| e.into())
+}
+
+/// The client certificate problem a TLS error describes, if it's one (shared with Redis).
+pub(crate) fn client_certificate_error(detail: &str) -> Option<Error> {
     if detail.contains("KeyMismatch") {
-        return Error::msg("The client key doesn't match the client certificate");
+        return Some(Error::msg("The client key doesn't match the client certificate"));
     }
     if detail.contains("failed to parse private key") {
-        return Error::msg("The client key's type isn't supported (use RSA, ECDSA or Ed25519)");
+        return Some(Error::msg("The client key's type isn't supported (use RSA, ECDSA or Ed25519)"));
     }
     if let Some(alert) = detail.split("received fatal alert: ").nth(1) {
         let alert = alert.split_whitespace().next().unwrap_or_default();
@@ -1245,10 +1261,10 @@ fn tls_error(cfg: &ConnectionConfig, e: sqlx::Error) -> Error {
             "DecryptError",
         ];
         if REJECTED.contains(&alert) {
-            return Error::msg(format!("The server rejected the client certificate ({alert})"));
+            return Some(Error::msg(format!("The server rejected the client certificate ({alert})")));
         }
     }
-    e.into()
+    None
 }
 
 // ---- value conversion ------------------------------------------------------
@@ -1442,6 +1458,8 @@ mod tests {
             ssl_cert: None,
             ssl_key: None,
             folder: None,
+            uri: None,
+            auth_source: None,
             sqlite_ssh: None,
         }
     }

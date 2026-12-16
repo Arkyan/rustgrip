@@ -5,7 +5,12 @@ import { schema } from "./schema";
 import { analyze, dialectOf, quoteName } from "./sqlContext";
 import { buildCompletions, expandStar, type Need, type SchemaLookup, type SuggestionKind } from "./sqlCompletion";
 import { t } from "./i18n";
+import { REDIS_COMMANDS, commandNames, commandOf, splitRedisLine, subcommands } from "./redisCommands";
 import { monacoTheme, onThemeChange } from "./theme";
+import { FORMAT_INDENT, getKeywordCase } from "./formatPrefs";
+import { toast } from "./components/Toasts";
+import type { DbKind } from "./api";
+import type { FormatDialect } from "./sqlFormat";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
@@ -80,6 +85,62 @@ export function setEditorContext(model: monaco.editor.ITextModel, connId: string
 
 export function clearEditorContext(model: monaco.editor.ITextModel) {
   editorContext.delete(model.uri.toString());
+}
+
+/** The console's database kind, for the formatter (MariaDB and MySQL share the "mysql" language). */
+const formatKinds = new Map<string, DbKind>();
+
+export function setEditorKind(model: monaco.editor.ITextModel, kind: DbKind | null) {
+  if (kind) formatKinds.set(model.uri.toString(), kind);
+  else formatKinds.delete(model.uri.toString());
+}
+
+function formatDialectOf(model: monaco.editor.ITextModel): FormatDialect {
+  const kind = formatKinds.get(model.uri.toString());
+  // Redis and MongoDB consoles have their own language, without a formatter.
+  if (kind && kind !== "redis" && kind !== "mongo") return kind;
+  const lang = model.getLanguageId();
+  return lang === "mysql" ? "mysql" : lang === "pgsql" ? "postgres" : "sqlite";
+}
+
+/** Shift+Alt+F (whole script) and Format Selection. The edits are the changed blanks between
+ *  tokens (and recased keywords), so the cursor stays on its token; Monaco applies them as one
+ *  undo step. The formatter (sql-formatter) loads on first use. */
+async function formatEdits(model: monaco.editor.ITextModel, range: monaco.IRange | null): Promise<monaco.languages.TextEdit[]> {
+  // The WHERE box holds one condition: nothing to lay out.
+  if (editorContext.get(model.uri.toString())?.table) return [];
+  const { formatSelection, formatSql, layoutChanges } = await import("./sqlFormat");
+  const full = range ?? model.getFullModelRange();
+  // LF line ends whatever the model's: offsets below are turned into positions on this text.
+  const text = model.getValueInRange(full, monaco.editor.EndOfLinePreference.LF);
+  const settings = { keywordCase: getKeywordCase(), indent: FORMAT_INDENT, firstLine: full.startLineNumber };
+  const dialect = formatDialectOf(model);
+  const before = model.getLineContent(full.startLineNumber).slice(0, full.startColumn - 1);
+  const r = range ? formatSelection(text, before, dialect, settings) : formatSql(text, dialect, settings);
+  if (!r.ok) {
+    toast.error(r.detail ? `${t(r.reason)} (${r.detail})` : t(r.reason));
+    return [];
+  }
+  const lineStarts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) lineStarts.push(i + 1);
+  const at = (offset: number) => {
+    // Last line starting at or before `offset` (binary search: a script can be long).
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    const line = lo;
+    const column = offset - lineStarts[line] + 1;
+    return { lineNumber: full.startLineNumber + line, column: line === 0 ? full.startColumn + column - 1 : column };
+  };
+  return layoutChanges(text, r.text, dialect).map((c) => {
+    const from = at(c.start);
+    const to = at(c.end);
+    return { range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column), text: c.text };
+  });
 }
 
 const K = monaco.languages.CompletionItemKind;
@@ -158,6 +219,15 @@ function contextAt(model: monaco.editor.ITextModel, position: monaco.IPosition) 
 }
 
 for (const lang of ["sql", "mysql", "pgsql"]) {
+  monaco.languages.registerDocumentFormattingEditProvider(lang, {
+    displayName: "RustGrip SQL",
+    provideDocumentFormattingEdits: (model) => formatEdits(model, null),
+  });
+  monaco.languages.registerDocumentRangeFormattingEditProvider(lang, {
+    displayName: "RustGrip SQL",
+    provideDocumentRangeFormattingEdits: (model, range) => formatEdits(model, range),
+  });
+
   monaco.languages.registerCompletionItemProvider(lang, {
     triggerCharacters: [".", " ", '"', "`"],
     async provideCompletionItems(model, position) {
@@ -243,5 +313,242 @@ monaco.languages.setMonarchTokensProvider("json-lite", {
       [/\b(?:true|false|null)\b/, "keyword"],
       [/[{}[\],:]/, "delimiter"],
     ],
+  },
+});
+
+// ---- Redis console ------------------------------------------------------------
+// One command per line, redis-cli quoting. Command names are keywords, upper-case option words
+// of the command table (EX, NX, MATCH, WITHSCORES...) are predefined words.
+
+const redisHeads = [...new Set(REDIS_COMMANDS.map(([n]) => n.split(" ")[0].toLowerCase()))];
+const redisOptions = [
+  ...new Set(REDIS_COMMANDS.flatMap(([n, args]) => [...n.split(" ").slice(1), ...(args.match(/\b[A-Z][A-Z0-9_-]+\b/g) ?? [])]).map((w) => w.toLowerCase())),
+].filter((w) => !redisHeads.includes(w));
+
+monaco.languages.register({ id: "redis" });
+monaco.languages.setLanguageConfiguration("redis", {
+  comments: { lineComment: "#" },
+  autoClosingPairs: [
+    { open: '"', close: '"', notIn: ["string"] },
+    { open: "'", close: "'", notIn: ["string"] },
+  ],
+});
+monaco.languages.setMonarchTokensProvider("redis", {
+  ignoreCase: true,
+  commands: redisHeads,
+  options: redisOptions,
+  tokenizer: {
+    root: [
+      [/#.*$/, "comment"],
+      [/"/, "string", "@dq"],
+      [/'/, "string", "@sq"],
+      [/-?\d+(?:\.\d+)?(?=\s|$)/, "number"],
+      [/[A-Za-z][\w.-]*(?=\s|$)/, { cases: { "@commands": "keyword", "@options": "predefined", "@default": "identifier" } }],
+      [/[^\s"']+/, "identifier"],
+    ],
+    dq: [
+      [/\\(?:x[0-9a-fA-F]{2}|.)/, "string.escape"],
+      [/[^"\\]+/, "string"],
+      [/"/, "string", "@pop"],
+    ],
+    sq: [
+      [/\\'/, "string.escape"],
+      [/[^'\\]+/, "string"],
+      [/\\/, "string"],
+      [/'/, "string", "@pop"],
+    ],
+  },
+});
+
+monaco.languages.registerCompletionItemProvider("redis", {
+  triggerCharacters: [" "],
+  provideCompletionItems(model, position) {
+    const line = model.getLineContent(position.lineNumber);
+    const before = line.slice(0, position.column - 1);
+    const tokens = splitRedisLine(before);
+    if (tokens.some((t) => t.open)) return { suggestions: [] };
+    // The word being typed (or none, after a space) and the words before it.
+    const typing = /\S$/.test(before) && tokens.length ? tokens[tokens.length - 1] : null;
+    const words = (typing ? tokens.slice(0, -1) : tokens).map((t) => t.value);
+    const range = new monaco.Range(position.lineNumber, typing ? typing.start + 1 : position.column, position.lineNumber, position.column);
+    const upper = typing?.value === typing?.value.toLowerCase() && typing?.value ? (s: string) => s.toLowerCase() : (s: string) => s;
+    if (!words.length) {
+      return {
+        suggestions: commandNames().map((c) => ({
+          label: c.name,
+          kind: monaco.languages.CompletionItemKind.Keyword,
+          detail: `${c.name} ${c.args}`.trim(),
+          documentation: c.summary,
+          insertText: upper(c.name),
+          range,
+        })),
+      };
+    }
+    if (words.length === 1) {
+      const subs = subcommands(words[0]);
+      if (subs.length) {
+        return {
+          suggestions: subs.map((c) => ({
+            label: c.name,
+            kind: monaco.languages.CompletionItemKind.Method,
+            detail: `${words[0].toUpperCase()} ${c.name} ${c.args}`.trim(),
+            documentation: c.summary,
+            insertText: upper(c.name),
+            range,
+          })),
+        };
+      }
+    }
+    // Option words of the command's syntax.
+    const cmd = commandOf(words);
+    const opts = [...new Set(cmd?.args.match(/\b[A-Z][A-Z0-9_-]+\b/g) ?? [])];
+    return {
+      suggestions: opts.map((o) => ({
+        label: o,
+        kind: monaco.languages.CompletionItemKind.Property,
+        detail: `${cmd!.name} ${cmd!.args}`,
+        insertText: upper(o),
+        range,
+      })),
+    };
+  },
+});
+
+monaco.languages.registerHoverProvider("redis", {
+  provideHover(model, position) {
+    const line = model.getLineContent(position.lineNumber);
+    const tokens = splitRedisLine(line);
+    const cmd = commandOf(tokens.slice(0, 2).map((t) => t.value));
+    if (!cmd) return null;
+    const last = cmd.name.includes(" ") ? tokens[1] : tokens[0];
+    if (position.column - 1 < tokens[0].start || position.column - 1 > last.end) return null;
+    return {
+      range: new monaco.Range(position.lineNumber, tokens[0].start + 1, position.lineNumber, last.end + 1),
+      contents: [{ value: `\`${cmd.name} ${cmd.args}\`` }, { value: cmd.summary }],
+    };
+  },
+});
+
+// ---- MongoDB console ----------------------------------------------------------
+// mongosh-like statements: db.<collection>.<method>(...), shell constructors, query operators.
+
+const MONGO_COLLECTION_METHODS = [
+  ["find", "find(filter, projection)", "Documents matching the filter; chain .sort(), .limit(), .skip()"],
+  ["findOne", "findOne(filter, projection)", "The first document matching the filter"],
+  ["aggregate", "aggregate([stages], options)", "Runs an aggregation pipeline"],
+  ["countDocuments", "countDocuments(filter, options)", "Counts the documents matching the filter"],
+  ["estimatedDocumentCount", "estimatedDocumentCount()", "The collection's document count from its metadata"],
+  ["distinct", "distinct(field, filter)", "The distinct values of a field"],
+  ["insertOne", "insertOne(document)", "Inserts a document"],
+  ["insertMany", "insertMany([documents], options)", "Inserts documents"],
+  ["updateOne", "updateOne(filter, update, options)", "Updates the first matching document"],
+  ["updateMany", "updateMany(filter, update, options)", "Updates every matching document"],
+  ["replaceOne", "replaceOne(filter, document, options)", "Replaces the first matching document"],
+  ["deleteOne", "deleteOne(filter)", "Deletes the first matching document"],
+  ["deleteMany", "deleteMany(filter)", "Deletes every matching document"],
+  ["findOneAndUpdate", "findOneAndUpdate(filter, update, options)", "Updates a document and returns it"],
+  ["findOneAndReplace", "findOneAndReplace(filter, document, options)", "Replaces a document and returns it"],
+  ["findOneAndDelete", "findOneAndDelete(filter, options)", "Deletes a document and returns it"],
+  ["createIndex", "createIndex(keys, options)", "Creates an index"],
+  ["dropIndex", "dropIndex(name)", "Drops an index"],
+  ["dropIndexes", "dropIndexes()", "Drops every index but _id"],
+  ["getIndexes", "getIndexes()", "The collection's indexes"],
+  ["drop", "drop()", "Drops the collection"],
+  ["stats", "stats()", "Storage statistics ($collStats)"],
+  ["renameCollection", "renameCollection(newName)", "Renames the collection"],
+] as const;
+const MONGO_DB_METHODS = [
+  ["runCommand", "runCommand({ command: 1 })", "Runs a database command"],
+  ["adminCommand", "adminCommand({ command: 1 })", "Runs a command on the admin database"],
+  ["getCollectionNames", "getCollectionNames()", "The collections' names"],
+  ["getCollection", "getCollection(name)", "A collection whose name isn't a plain word"],
+  ["createCollection", "createCollection(name, options)", "Creates a collection"],
+  ["createView", "createView(name, source, [stages])", "Creates a view"],
+  ["dropDatabase", "dropDatabase()", "Drops the database"],
+  ["stats", "stats()", "Database statistics"],
+  ["aggregate", "aggregate([stages])", "A database-level pipeline ($currentOp...)"],
+  ["getUsers", "getUsers()", "The database's users"],
+  ["createUser", "createUser({ user, pwd, roles })", "Creates a user"],
+  ["serverStatus", "serverStatus()", "The server's status"],
+  ["version", "version()", "The server's version"],
+] as const;
+const MONGO_CURSOR_METHODS = ["sort", "limit", "skip", "projection", "hint", "collation", "maxTimeMS", "batchSize", "comment", "count", "explain", "toArray"];
+const MONGO_CONSTRUCTORS = ["ObjectId", "ISODate", "NumberLong", "NumberInt", "NumberDecimal", "Decimal128", "Timestamp", "BinData", "UUID", "MinKey", "MaxKey", "RegExp"];
+const MONGO_OPERATORS = [
+  "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin", "$and", "$or", "$nor", "$not", "$exists", "$type", "$regex", "$options", "$elemMatch", "$size",
+  "$all", "$expr", "$text", "$search", "$set", "$unset", "$inc", "$mul", "$push", "$pull", "$addToSet", "$pop", "$rename", "$min", "$max", "$currentDate",
+  "$setOnInsert", "$match", "$group", "$project", "$sort", "$limit", "$skip", "$unwind", "$lookup", "$addFields", "$count", "$facet", "$bucket",
+  "$replaceRoot", "$sum", "$avg", "$first", "$last", "$merge", "$out",
+];
+
+monaco.languages.register({ id: "mongo" });
+monaco.languages.setLanguageConfiguration("mongo", {
+  comments: { lineComment: "//", blockComment: ["/*", "*/"] },
+  brackets: [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+  ],
+  autoClosingPairs: [
+    { open: "{", close: "}" },
+    { open: "[", close: "]" },
+    { open: "(", close: ")" },
+    { open: '"', close: '"', notIn: ["string"] },
+    { open: "'", close: "'", notIn: ["string"] },
+  ],
+});
+monaco.languages.setMonarchTokensProvider("mongo", {
+  constructors: MONGO_CONSTRUCTORS,
+  keywords: ["db", "show", "use", "new", "true", "false", "null", "undefined"],
+  tokenizer: {
+    root: [
+      [/\/\/.*$/, "comment"],
+      [/\/\*/, "comment", "@comment"],
+      [/"(?:[^"\\]|\\.)*"/, "string"],
+      [/'(?:[^'\\]|\\.)*'/, "string"],
+      [/\$[\w$]+/, "predefined"],
+      [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"],
+      [/[A-Za-z_][\w$]*(?=\s*:)/, "type"],
+      [/[A-Za-z_][\w$]*/, { cases: { "@constructors": "type.identifier", "@keywords": "keyword", "@default": "identifier" } }],
+      [/[{}[\](),:.;]/, "delimiter"],
+    ],
+    comment: [
+      [/\*\//, "comment", "@pop"],
+      [/./, "comment"],
+    ],
+  },
+});
+
+monaco.languages.registerCompletionItemProvider("mongo", {
+  triggerCharacters: [".", "$"],
+  provideCompletionItems(model, position) {
+    const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
+    const word = model.getWordUntilPosition(position);
+    const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
+    const method = (m: readonly [string, string, string], kind = monaco.languages.CompletionItemKind.Method) => ({
+      label: m[0],
+      kind,
+      detail: m[1],
+      documentation: m[2],
+      insertText: m[0],
+      range,
+    });
+    // `$` operators: the word range doesn't include the `$`.
+    const op = /\$[\w$]*$/.exec(before);
+    if (op) {
+      const r = new monaco.Range(position.lineNumber, position.column - op[0].length, position.lineNumber, position.column);
+      return { suggestions: MONGO_OPERATORS.map((o) => ({ label: o, kind: monaco.languages.CompletionItemKind.Operator, insertText: o, range: r })) };
+    }
+    if (/\bdb\.\w*$/.test(before)) return { suggestions: MONGO_DB_METHODS.map((m) => method(m, monaco.languages.CompletionItemKind.Function)) };
+    if (/\bdb\.(?:[\w$]+\.)+[\w$]*$/.test(before) || /getCollection\([^)]*\)\.\w*$/.test(before)) return { suggestions: MONGO_COLLECTION_METHODS.map((m) => method(m)) };
+    if (/\)\s*\.\w*$/.test(before)) {
+      return { suggestions: MONGO_CURSOR_METHODS.map((m) => ({ label: m, kind: monaco.languages.CompletionItemKind.Method, insertText: m, range })) };
+    }
+    return {
+      suggestions: [
+        ...MONGO_CONSTRUCTORS.map((c) => ({ label: c, kind: monaco.languages.CompletionItemKind.Constructor, insertText: c, range })),
+        ...["db", "show dbs", "show collections", "use "].map((k) => ({ label: k, kind: monaco.languages.CompletionItemKind.Keyword, insertText: k, range })),
+      ],
+    };
   },
 });

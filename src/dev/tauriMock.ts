@@ -2,6 +2,11 @@
 // (`npm run dev`, outside Tauri). Never bundled into the app: main.tsx only
 // imports it in dev mode when the Tauri runtime is absent.
 
+import pgPlanSample from "../fixtures/explain/pg-plain.json?raw";
+import pgAnalyzeSample from "../fixtures/explain/pg-analyze-nested.json?raw";
+import { redisHandlers } from "./redisMock";
+import { mongoDatabases, mongoHandlers } from "./mongoMock";
+
 type Row = (string | number | null)[];
 type Col = { name: string; typeName: string; dataType: string; primaryKey: boolean; extra: string | null };
 
@@ -107,6 +112,10 @@ let connections: (typeof connection)[] = [
   { ...connection, id: "pg-prod", name: "Billing (production)", kind: "postgres", host: "db.internal", port: 5432, user: "app", filePath: "", color: "#3B82F6", folder: "Billing" },
   { ...connection, id: "maria-stats", name: "Analytics", kind: "mariadb", host: "127.0.0.1", port: 3306, user: "stats", filePath: "", color: "#A855F7", folder: "Billing" },
   { ...connection, id: "mysql-legacy", name: "Legacy CRM", kind: "mysql", host: "127.0.0.1", port: 3307, user: "crm", filePath: "", color: "#EAB308", folder: "Billing" },
+  // Answered by redisMock.ts.
+  { ...connection, id: "redis-cache", name: "Cache & queues", kind: "redis", host: "127.0.0.1", port: 6379, user: "", filePath: "", color: "#06B6D4", folder: "Shop" },
+  // Answered by mongoMock.ts.
+  { ...connection, id: "mongo-shop", name: "Shop documents", kind: "mongo", host: "127.0.0.1", port: 27017, user: "", filePath: "", color: "#22C55E", folder: "Shop" },
 ];
 let folders = ["Shop", "Billing", "Empty project"];
 
@@ -151,7 +160,12 @@ const handlers: Record<string, (a: any) => unknown> = {
     if (folder && !folders.includes(folder)) folders.push(folder);
     return c;
   },
-  connect: () => ({ version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null }),
+  connect: ({ id }) => {
+    const kind = connections.find((c) => c.id === id)?.kind;
+    if (kind === "redis") return { version: "Redis 7.4.1 (mock)", namespaces: Array.from({ length: 16 }, (_, i) => String(i)), tunnelPort: null };
+    if (kind === "mongo") return { version: "MongoDB 8.0.4 (mock)", namespaces: mongoDatabases(), tunnelPort: null };
+    return { version: "SQLite 3.46 (mock)", namespaces: ["main"], tunnelPort: null };
+  },
   list_namespaces: () => ["main"],
   list_tables: () => Object.keys(tables).map((name) => ({ name, kind: "table" })),
   list_columns: ({ table }) =>
@@ -290,6 +304,28 @@ const handlers: Record<string, (a: any) => unknown> = {
     mockCursor = null;
     return handlers.executeResult(null);
   },
+  // The demo SQLite file's plan; "Billing (production)" answers with a captured Postgres plan.
+  explain: ({ id, sql, analyze }) => {
+    const stmt = sql.trim().replace(/;+$/, "").trim();
+    if (!stmt) throw "Nothing to explain: put the cursor on a statement";
+    if (stmt.includes(";")) throw "Explain works on one statement: put the cursor on it or select only that statement";
+    if (id === "pg-prod") {
+      const prefix = analyze ? "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)" : "EXPLAIN (FORMAT JSON)";
+      return { format: "postgres-json", analyzed: analyze, query: `${prefix} ${stmt}`, raw: analyze ? pgAnalyzeSample : pgPlanSample, elapsedMs: 12.4, rolledBack: analyze };
+    }
+    if (analyze) throw "SQLite has no EXPLAIN ANALYZE: use Explain without Analyze";
+    const table = /\bfrom\s+"?(\w+)/i.exec(stmt)?.[1] ?? "users";
+    if (!tables[table]) throw `no such table: ${table}`;
+    const rows = [
+      [3, 0, 216, `SCAN ${table}`],
+      [8, 0, 45, "SEARCH o USING INDEX orders_user_id (user_id=?)"],
+      [21, 0, 0, "SCALAR SUBQUERY 1"],
+      [26, 21, 216, "SCAN order_items"],
+      [40, 0, 0, "USE TEMP B-TREE FOR ORDER BY"],
+    ];
+    const raw = ["id\tparent\tnotused\tdetail", ...rows.map((r) => r.join("\t"))].join("\n");
+    return { format: "sqlite", analyzed: false, query: `EXPLAIN QUERY PLAN ${stmt}`, raw, elapsedMs: 0.4, rolledBack: false };
+  },
   fetch_rows: ({ cursor, max }) => {
     const open = mockCursor;
     if (!open || open.id !== cursor) throw "This result is no longer open: run the query again to get more rows";
@@ -341,6 +377,8 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   read_text_file: () => "-- opened from a file\nSELECT 1;",
   save_text_file: ({ path }) => console.info("[mock] save", path),
+  ...redisHandlers,
+  ...mongoHandlers,
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
 

@@ -60,6 +60,31 @@ describe("i18n", () => {
     );
   });
 
+  it("translates Redis errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("This is a Redis connection: SQL features don't apply to it")).toBe("C'est une connexion Redis : les fonctions SQL ne s'y appliquent pas");
+    expect(translateBackend("The key is now a hash, not a list")).toBe("La clé est maintenant de type hash, pas list");
+    expect(translateBackend('A key named "user:1" already exists')).toBe("Une clé nommée « user:1 » existe déjà");
+    expect(translateBackend('"abc" isn\'t a number')).toBe("« abc » n'est pas un nombre");
+    expect(
+      translateBackend("Connection lost: broken pipe. The console reconnects on the next command (SELECT, MULTI and the other session state start over)."),
+    ).toBe("Connexion perdue : broken pipe. La console se reconnecte à la prochaine commande (SELECT, MULTI et le reste de l'état de session repartent de zéro).");
+    // Server errors pass through.
+    expect(translateBackend("WRONGTYPE Operation against a key holding the wrong kind of value")).toBe("WRONGTYPE Operation against a key holding the wrong kind of value");
+  });
+
+  it("translates MongoDB errors", () => {
+    setLang("fr", false);
+    expect(translateBackend("The document changed meanwhile: reload it and edit it again")).toBe(
+      "Le document a été modifié entre-temps : rechargez-le et modifiez-le à nouveau",
+    );
+    expect(translateBackend("Line 2, column 14: unexpected '}'")).toBe("Ligne 2, colonne 14 : unexpected '}'");
+    expect(translateBackend("Authentication failed: bad user")).toBe("Échec de l'authentification : bad user");
+    expect(translateBackend("eval() isn't supported (the console isn't a JavaScript shell)")).toBe(
+      "eval() n'est pas pris en charge (la console n'est pas un shell JavaScript)",
+    );
+  });
+
   it("translates SQLite over SSH messages", () => {
     setLang("fr", false);
     expect(translateBackend("SQLite 3.45.3 over SSH · /srv/app/database/database.sqlite · WAL mode (its -wal and -shm files sit next to it) · read-only: the file isn't writable by deploy@web")).toBe(
@@ -97,6 +122,18 @@ describe("i18n", () => {
       "La clé client /certs/c.key est protégée par une phrase de passe, que RustGrip ne sait pas utiliser. Enregistrez-en une copie sans phrase de passe (openssl pkey -in key.pem -out key-plain.pem) et gardez ce fichier privé.",
     );
     expect(translateBackend("The client key doesn't match the client certificate")).toBe("La clé client ne correspond pas au certificat client");
+  });
+
+  it("translates the execution plan errors", () => {
+    setLang("fr", false);
+    for (const msg of [
+      "Nothing to explain: put the cursor on a statement",
+      "Explain works on one statement: put the cursor on it or select only that statement",
+      "SQLite has no EXPLAIN ANALYZE: use Explain without Analyze",
+      "Analyze runs the statement, and MySQL / MariaDB can't always undo a write (MyISAM tables, implicit commits): only SELECT statements are analyzed there. Use Explain without Analyze for this one.",
+    ]) {
+      expect(translateBackend(msg)).not.toBe(msg);
+    }
   });
 
   it("French entries keep the English placeholders, and aren't empty", () => {

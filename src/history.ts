@@ -15,6 +15,8 @@ export interface HistoryEntry {
   error: string | null;
   cancelled: boolean;
   runs: number;
+  /** The kind of database (Redis commands are redacted with their own rules). */
+  kind?: DbKind;
 }
 
 const KEY = "rustgrip.history.v1";
@@ -31,8 +33,8 @@ function read(): HistoryEntry[] {
 
 let entries: HistoryEntry[] = read();
 // Entries saved before passwords were redacted: scrub them once.
-if (entries.some((e) => redactSecrets(e.sql) !== e.sql)) {
-  entries = entries.map((e) => ({ ...e, sql: redactSecrets(e.sql) }));
+if (entries.some((e) => redactSecrets(e.sql, e.kind) !== e.sql)) {
+  entries = entries.map((e) => ({ ...e, sql: redactSecrets(e.sql, e.kind) }));
   try {
     localStorage.setItem(KEY, JSON.stringify(entries));
   } catch {
@@ -61,7 +63,8 @@ const normalizedOf = (e: HistoryEntry) => {
 export const history = {
   all: () => entries,
 
-  /** Passwords in the SQL (CREATE USER ... IDENTIFIED BY 'pw'...) are stored as '***'. */
+  /** Passwords in the SQL (CREATE USER ... IDENTIFIED BY 'pw'...) are stored as '***', those of
+   *  Redis commands (AUTH, CONFIG SET requirepass...) as ***. */
   add(e: Omit<HistoryEntry, "id" | "runs">, kind?: DbKind) {
     const sql = redactSecrets(e.sql.trim(), kind);
     if (!sql) return;
@@ -69,7 +72,7 @@ export const history = {
     const same = entries.findIndex((x) => x.connId === e.connId && normalizedOf(x) === key);
     const runs = same >= 0 ? entries[same].runs + 1 : 1;
     if (same >= 0) entries.splice(same, 1);
-    entries.unshift({ ...e, sql, runs, id: `${e.at.toString(36)}${Math.random().toString(36).slice(2, 6)}` });
+    entries.unshift({ ...e, sql, runs, ...(kind ? { kind } : {}), id: `${e.at.toString(36)}${Math.random().toString(36).slice(2, 6)}` });
     if (entries.length > MAX) entries = entries.slice(0, MAX);
     write();
   },
@@ -94,7 +97,7 @@ export const history = {
 
 /** Tiny app-wide command bus: lets the command palette, menus and shortcuts
  *  trigger actions owned by other components. */
-type Command = "history:open" | "palette:open" | "update:check" | "favorites:open" | "favorites:save";
+type Command = "history:open" | "palette:open" | "update:check" | "favorites:open" | "favorites:save" | "console:format" | "explain:plain" | "explain:analyze";
 const commandListeners = new Map<Command, Set<() => void>>();
 
 export const commands = {

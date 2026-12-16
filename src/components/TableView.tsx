@@ -30,9 +30,11 @@ interface Props {
   table: string;
   connected: boolean;
   onEnsureConnected: () => Promise<unknown>;
+  /** Changes not saved yet (the tab shows a dot while there are some). */
+  onPendingChange?: (n: number) => void;
 }
 
-export function TableView({ connId, kind, mode, onModeChange, initialFilter, onOpenTable, namespace, table, connected, onEnsureConnected }: Props) {
+export function TableView({ connId, kind, mode, onModeChange, initialFilter, onOpenTable, namespace, table, connected, onEnsureConnected, onPendingChange }: Props) {
   const [page, setPage] = useState<TablePage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +65,10 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
   const pendingCount = countPending(edits, deleted, base, newRows);
   const pendingRef = useRef(pendingCount);
   pendingRef.current = pendingCount;
+  const reportPending = useRef(onPendingChange);
+  reportPending.current = onPendingChange;
+  useEffect(() => reportPending.current?.(pendingCount), [pendingCount]);
+  useEffect(() => () => reportPending.current?.(0), []);
 
   const resetChanges = () => {
     setEdits(new Map());
@@ -256,7 +262,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
         </div>
         {mode === "data" && (
           <>
-        <button className="icon-btn" title={t("Reload")} onClick={() => guard(load)} disabled={loading}>
+        <button className="icon-btn" title={t("Reload")} aria-label={t("Reload")} onClick={() => guard(load)} disabled={loading}>
           <RefreshCw size={14} className={loading ? "spin" : ""} />
         </button>
         <div className="where">
@@ -277,7 +283,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           />
         </div>
         <div className="pager">
-          <button className="icon-btn" disabled={offset === 0 || loading} onClick={() => guard(() => setOffset(Math.max(0, offset - PAGE)))}>
+          <button className="icon-btn" title={t("Previous page")} aria-label={t("Previous page")} disabled={offset === 0 || loading} onClick={() => guard(() => setOffset(Math.max(0, offset - PAGE)))}>
             <ChevronLeft size={15} />
           </button>
           <span className="small">
@@ -286,6 +292,8 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           </span>
           <button
             className="icon-btn"
+            title={t("Next page")}
+            aria-label={t("Next page")}
             disabled={loading || (total !== null ? offset + PAGE >= total : shown < PAGE)}
             onClick={() => guard(() => setOffset(offset + PAGE))}
           >

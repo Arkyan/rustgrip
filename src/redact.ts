@@ -1,4 +1,6 @@
 import type { DbKind } from "./api";
+import { splitRedisLine } from "./redisCommands";
+import { redactMongo } from "./mongo";
 
 /** Passwords written in SQL (`CREATE USER ... IDENTIFIED BY 'pw'`, `ALTER ROLE ... PASSWORD 'pw'`,
  *  `SET PASSWORD = 'pw'`, `CREATE SERVER ... OPTIONS (PASSWORD 'pw')`...) replaced by `'***'`, so the
@@ -15,6 +17,8 @@ interface Token {
 }
 
 export function redactSecrets(sql: string, kind?: DbKind): string {
+  if (kind === "redis") return redactRedis(sql);
+  if (kind === "mongo") return redactMongo(sql);
   const tokens = tokenize(sql, kind);
   const edits: { start: number; end: number; text: string }[] = [];
   let stmt: Token[] = [];
@@ -153,4 +157,51 @@ function quoted(sql: string, i: number, q: string, backslash: boolean) {
     } else j++;
   }
   return sql.length;
+}
+
+/** Redis console commands, line by line: the password of `AUTH`, `HELLO ... AUTH user pw`,
+ *  `MIGRATE ... AUTH pw` / `AUTH2 user pw`, the values of `CONFIG SET requirepass` / `masterauth`
+ *  (and the TLS key passphrases), and the `>password` / `<password` / `#hash` / `!hash` rules of
+ *  `ACL SETUSER` become `***` (the rule's sign kept). Everything else stays as typed. */
+export const REDIS_REDACTED = "***";
+const CONFIG_SECRETS = new Set(["requirepass", "masterauth", "tls-key-file-pass", "tls-client-key-file-pass"]);
+
+export function redactRedis(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const tokens = splitRedisLine(line);
+      const word = (i: number) => tokens[i]?.value.toUpperCase() ?? "";
+      const secret = new Map<number, string>();
+      const hide = (i: number, keep = "") => i < tokens.length && secret.set(i, keep + REDIS_REDACTED);
+      const cmd = word(0);
+      if (cmd === "AUTH" && tokens.length > 1) hide(tokens.length - 1);
+      else if (cmd === "HELLO") {
+        for (let i = 2; i < tokens.length; i++) if (word(i) === "AUTH") hide(i + 2);
+      } else if (cmd === "MIGRATE") {
+        for (let i = 6; i < tokens.length; i++) {
+          if (word(i) === "AUTH") hide(i + 1);
+          else if (word(i) === "AUTH2") hide(i + 2);
+          else if (word(i) === "KEYS") break;
+        }
+      } else if (cmd === "CONFIG" && word(1) === "SET") {
+        for (let i = 2; i + 1 < tokens.length; i += 2) if (CONFIG_SECRETS.has(tokens[i].value.toLowerCase())) hide(i + 1);
+      } else if (cmd === "ACL" && word(1) === "SETUSER") {
+        for (let i = 3; i < tokens.length; i++) {
+          const sign = tokens[i].value[0];
+          if (sign === ">" || sign === "<" || sign === "#" || sign === "!") hide(i, sign);
+        }
+      }
+      if (!secret.size) return line;
+      let out = "";
+      let at = 0;
+      tokens.forEach((tk, i) => {
+        const masked = secret.get(i);
+        if (masked === undefined) return;
+        out += line.slice(at, tk.start) + masked;
+        at = tk.end;
+      });
+      return out + line.slice(at);
+    })
+    .join("\n");
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { t as tr } from "../i18n";
 
 interface Toast {
   id: number;
@@ -41,7 +42,7 @@ export function Toasts() {
       {items.map((t) => (
         <div key={t.id} className={`toast toast-${t.kind}`}>
           <span>{t.text}</span>
-          <button className="icon-btn" onClick={() => setItems((s) => s.filter((x) => x.id !== t.id))}>
+          <button className="icon-btn" onClick={() => setItems((s) => s.filter((x) => x.id !== t.id))} title={tr("Close")} aria-label={tr("Close")}>
             <X size={14} />
           </button>
         </div>

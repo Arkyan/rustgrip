@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plug, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, Unplug, X, XCircle, ListVideo, Workflow } from "lucide-react";
-import type { ConnectionConfig, StatementResult } from "../api";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowRightToLine, Copy, FileJson, Gauge, GitCompareArrows, History, KeySquare, ListTree, Network, LoaderCircle, Play, Plug, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, Unplug, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
+import { isSql, type ConnectionConfig, type StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
-import { ResultsPanel } from "./ResultsPanel";
+import { Elapsed, ResultsPanel } from "./ResultsPanel";
+import { ConsoleFrame } from "./ConsoleFrame";
+import { lineCount } from "../consoleStatus";
 import { KindIcon } from "./KindIcon";
 import { Logo } from "./Logo";
 import { TableView } from "./TableView";
@@ -13,13 +15,19 @@ import { ErDiagram } from "./ErDiagram";
 import { QueryBuilder } from "./QueryBuilder";
 import { SchemaCompareView } from "./SchemaCompare";
 import { FavoritesPanel } from "./FavoritesPanel";
+import { RedisConsole } from "./RedisConsole";
+import { RedisBrowser } from "./RedisBrowser";
+import { MongoConsole } from "./MongoConsole";
+import { MongoCollection } from "./MongoCollection";
 import { favorites, type Favorite } from "../favorites";
 import { confirmDialog, promptDialog } from "./Dialogs";
 import { toast } from "./Toasts";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { commands, type HistoryEntry } from "../history";
 import { openMenu } from "./ContextMenu";
-import { locale, t } from "../i18n";
+import { t } from "../i18n";
+import { getKeywordCase, KEYWORD_CASES, setKeywordCase } from "../formatPrefs";
+import { resultEdits } from "../resultEdit";
 
 interface Props {
   tabs: ConsoleTab[];
@@ -34,6 +42,8 @@ interface Props {
   onNewConsole: () => void;
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
+  /** Execution plan of one statement (`analyze`: EXPLAIN ANALYZE). */
+  onExplain: (tabId: string, sql: string, analyze: boolean) => void;
   onCancel: (tabId: string) => void;
   onLoadMore: (tabId: string, all: boolean) => void;
   onStopLoading: (tabId: string) => void;
@@ -43,6 +53,12 @@ interface Props {
   onNewConnection: () => void;
   onConnect: (id: string) => Promise<unknown>;
   onOpenTable: (connId: string, namespace: string, table: string, view?: "data" | "structure", filter?: string) => void;
+  onOpenKeys: (connId: string, db: number) => void;
+  onOpenCollection: (connId: string, db: string, collection: string) => void;
+  /** The next page of documents of a MongoDB console's result. */
+  onMongoMore: (tabId: string, entryId: number) => void;
+  /** Empties a Redis or MongoDB console's output. */
+  onClearLog: (tabId: string) => void;
 }
 
 export function Workspace(p: Props) {
@@ -51,15 +67,22 @@ export function Workspace(p: Props) {
   const state = tab?.connId ? p.conn[tab.connId] : undefined;
   const run = tab ? p.runs[tab.id] : undefined;
   const editor = useRef<SqlEditorHandle>(null);
-  const [split, setSplit] = useState(() => readSplit());
-  const body = useRef<HTMLDivElement>(null);
+  // Tabs with unsaved changes: edited console results, and the open table's pending edits.
+  const [tablePending, setTablePending] = useState<Record<string, number>>({});
+  const editedResults = useSyncExternalStore(resultEdits.subscribe, () => p.tabs.map((x) => (resultEdits.pending(x.id) ? x.id : "")).join(","));
+  const dirty = (id: string) => !!tablePending[id] || editedResults.split(",").includes(id);
+  const tabbar = useRef<HTMLDivElement>(null);
+  // Keep the active tab in view when it changes (many tabs scroll).
+  useEffect(() => {
+    tabbar.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [p.active, p.tabs.length]);
 
   // Prefetch tables of the console's namespace so autocompletion is instant.
   useEffect(() => {
-    if (tab?.connId && tab.namespace && state?.status === "connected") {
+    if (tab?.connId && tab.namespace && state?.status === "connected" && isSql(connection?.kind)) {
       schema.tables(tab.connId, tab.namespace).catch(() => {});
     }
-  }, [tab?.connId, tab?.namespace, state?.status]);
+  }, [tab?.connId, tab?.namespace, state?.status, connection?.kind]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   useEffect(() => commands.on("history:open", () => setHistoryOpen(true)), []);
@@ -74,7 +97,10 @@ export function Workspace(p: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const isConsole = tab && (tab.kind ?? "console") === "console";
+  // A console tab on a Redis connection is a Redis console (both have the editor).
+  const redisConsole = !!tab && (tab.kind === "redis" || ((tab.kind ?? "console") === "console" && connection?.kind === "redis"));
+  const mongoConsole = !!tab && (tab.kind === "mongo" || ((tab.kind ?? "console") === "console" && connection?.kind === "mongo"));
+  const isConsole = !!tab && (redisConsole || mongoConsole || (tab.kind ?? "console") === "console");
   const insertFromHistory = (e: HistoryEntry) => {
     if (isConsole && tab.connId === e.connId) editor.current?.insert(e.sql);
     else p.onOpenConsole(e.connId, e.namespace, e.sql);
@@ -133,6 +159,43 @@ export function Workspace(p: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Format (toolbar button, command palette); right-click on the button picks the keyword case.
+  const isConsoleRef = useRef(isConsole);
+  isConsoleRef.current = isConsole && !redisConsole && !mongoConsole;
+  useEffect(() => commands.on("console:format", () => isConsoleRef.current && editor.current?.format()), []);
+  const formatMenu = (e: React.MouseEvent) =>
+    openMenu(
+      e,
+      KEYWORD_CASES.map((k) => ({ label: t(k.label), hint: getKeywordCase() === k.id ? "✓" : undefined, run: () => setKeywordCase(k.id) })),
+    );
+  // Explain: the plan of the statement at the cursor; Analyze (remembered) also runs it.
+  const [analyze, setAnalyze] = useState(() => readFlag(ANALYZE_KEY));
+  const canAnalyze = connection?.kind !== "sqlite";
+  const explainCurrent = (withAnalyze = analyze) => {
+    if (!isConsole || redisConsole || mongoConsole || !tab.connId || run?.running) return;
+    const sql = editor.current?.currentStatement();
+    if (sql?.trim()) p.onExplain(tab.id, sql, withAnalyze && canAnalyze);
+  };
+  const explainRef = useRef(explainCurrent);
+  explainRef.current = explainCurrent;
+  useEffect(() => commands.on("explain:plain", () => explainRef.current(false)), []);
+  useEffect(() => commands.on("explain:analyze", () => explainRef.current(true)), []);
+  // Ctrl+Shift+E explains the statement at the cursor.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        explainRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const toggleAnalyze = () => {
+    setAnalyze(!analyze);
+    writeFlag(ANALYZE_KEY, !analyze);
+  };
+
   // Ctrl+F2 stops the running query (DataGrip's shortcut).
   useEffect(() => {
     if (!tab || !run?.running) return;
@@ -146,39 +209,29 @@ export function Workspace(p: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [tab, run?.running, p]);
 
-  const startDrag = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const rect = body.current!.getBoundingClientRect();
-    const move = (ev: PointerEvent) => {
-      const ratio = Math.min(0.85, Math.max(0.15, (ev.clientY - rect.top) / rect.height));
-      setSplit(ratio);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setSplit((s) => {
-        try {
-          localStorage.setItem("rustgrip.split", String(s));
-        } catch {
-          /* ignore */
-        }
-        return s;
-      });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   return (
     <main className="workspace">
-      <div className="tabbar">
+      <div
+        className="tabbar"
+        ref={tabbar}
+        role="tablist"
+        onWheel={(e) => {
+          // A vertical wheel scrolls the tabs sideways.
+          if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY;
+        }}
+      >
         {p.tabs.map((tb) => {
           const c = p.connections.find((x) => x.id === tb.connId);
+          const unsaved = dirty(tb.id);
           return (
             <div
               key={tb.id}
-              className={`tab ${tb.id === p.active ? "active" : ""}`}
+              className={`tab ${tb.id === p.active ? "active" : ""} ${unsaved ? "dirty" : ""}`}
+              role="tab"
+              aria-selected={tb.id === p.active}
+              title={[tb.title, c && c.name !== tb.title ? c.name : null, unsaved ? t("Unsaved changes") : null].filter(Boolean).join(" · ")}
               onClick={() => p.onSelect(tb.id)}
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
               onAuxClick={(e) => e.button === 1 && p.onClose(tb.id)}
               onContextMenu={(e) => {
                 const i = p.tabs.findIndex((x) => x.id === tb.id);
@@ -205,6 +258,10 @@ export function Workspace(p: Props) {
             >
               {tb.kind === "table" ? (
                 <Table size={14} className="ic-table" />
+              ) : tb.kind === "keys" ? (
+                <KeySquare size={14} className="accent" />
+              ) : tb.kind === "collection" ? (
+                <FileJson size={14} className="ic-collection" />
               ) : tb.kind === "diagram" ? (
                 <Network size={14} className="accent" />
               ) : tb.kind === "builder" ? (
@@ -220,17 +277,20 @@ export function Workspace(p: Props) {
               {p.runs[tb.id]?.running && <LoaderCircle size={12} className="spin" />}
               <button
                 className="tab-close"
+                title={t("Close ({shortcut})", { shortcut: "Ctrl+W" })}
+                aria-label={t("Close")}
                 onClick={(e) => {
                   e.stopPropagation();
                   p.onClose(tb.id);
                 }}
               >
+                {unsaved && <span className="tab-dirty" aria-hidden />}
                 <X size={12} />
               </button>
             </div>
           );
         })}
-        <button className="icon-btn tab-new" title={t("New console ({shortcut})", { shortcut: "Ctrl+T" })} onClick={p.onNewConsole}>
+        <button className="icon-btn tab-new" title={t("New console ({shortcut})", { shortcut: "Ctrl+T" })} aria-label={t("New console")} onClick={p.onNewConsole}>
           <Plus size={15} />
         </button>
       </div>
@@ -274,6 +334,63 @@ export function Workspace(p: Props) {
           onUpdate={(patch) => p.onUpdate(tab.id, patch)}
           onOpenConsole={(connId, ns, sql) => p.onOpenConsole(connId, ns, sql)}
         />
+      ) : tab.kind === "keys" && tab.connId ? (
+        <RedisBrowser
+          key={tab.id}
+          connId={tab.connId}
+          db={Number(tab.namespace ?? 0) || 0}
+          state={state}
+          onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onDb={(db) => {
+            const c = connection;
+            p.onUpdate(tab.id, { namespace: String(db), title: `${c?.name ?? "Redis"} · db${db}` });
+          }}
+          onOpenConsole={(text) => p.onOpenConsole(tab.connId, tab.namespace, text)}
+        />
+      ) : tab.kind === "collection" && tab.connId && tab.table ? (
+        <MongoCollection
+          key={tab.id}
+          connId={tab.connId}
+          db={tab.namespace ?? ""}
+          collection={tab.table}
+          state={state}
+          onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onOpenConsole={(text) => p.onOpenConsole(tab.connId, tab.namespace, text)}
+        />
+      ) : mongoConsole ? (
+        <MongoConsole
+          key={tab.id}
+          tab={tab}
+          editor={editor}
+          connections={p.connections}
+          state={state}
+          run={run}
+          onUpdate={(patch) => p.onUpdate(tab.id, patch)}
+          onRun={(text) => p.onRun(tab.id, text)}
+          onCancel={() => p.onCancel(tab.id)}
+          onClear={() => p.onClearLog(tab.id)}
+          onMore={(entryId) => p.onMongoMore(tab.id, entryId)}
+          onHistory={() => setHistoryOpen(true)}
+          onFavorites={() => setFavoritesOpen(true)}
+          onSaveFavorite={saveFavorite}
+        />
+      ) : redisConsole ? (
+        <RedisConsole
+          key={tab.id}
+          tab={tab}
+          editor={editor}
+          connections={p.connections}
+          state={state}
+          run={run}
+          onUpdate={(patch) => p.onUpdate(tab.id, patch)}
+          onRun={(text) => p.onRun(tab.id, text)}
+          onCancel={() => p.onCancel(tab.id)}
+          onClear={() => p.onClearLog(tab.id)}
+          onOpenKeys={(db) => tab.connId && p.onOpenKeys(tab.connId, db)}
+          onHistory={() => setHistoryOpen(true)}
+          onFavorites={() => setFavoritesOpen(true)}
+          onSaveFavorite={saveFavorite}
+        />
       ) : tab.kind === "table" && tab.connId && tab.table ? (
         <TableView
           key={tab.id}
@@ -287,68 +404,115 @@ export function Workspace(p: Props) {
           table={tab.table}
           connected={state?.status === "connected"}
           onEnsureConnected={() => (state?.status === "connecting" ? Promise.resolve() : p.onConnect(tab.connId!))}
+          onPendingChange={(n) => setTablePending((m) => (!!m[tab.id] === !!n ? m : { ...m, [tab.id]: n }))}
         />
       ) : (
         <>
-          <div className="toolbar">
-            {run?.running ? (
-              <button className="btn btn-stop" onClick={() => p.onCancel(tab.id)} disabled={run.cancelled} title={t("Stop the running query ({shortcut})", { shortcut: "Ctrl+F2" })}>
-                <Square size={12} fill="currentColor" /> {run.cancelled ? t("Stopping…") : t("Stop")}
-                <Elapsed since={run.startedAt} />
+          <div className="toolbar console-toolbar">
+            <div className="tb-group" role="group" aria-label={t("Run")}>
+              {run?.running ? (
+                <button className="btn btn-stop" onClick={() => p.onCancel(tab.id)} disabled={run.cancelled} title={t("Stop the running query ({shortcut})", { shortcut: "Ctrl+F2" })}>
+                  <Square size={12} fill="currentColor" /> {run.cancelled ? t("Stopping…") : t("Stop")}
+                  <Elapsed since={run.startedAt} />
+                </button>
+              ) : (
+                <button className="btn btn-primary" disabled={!tab.connId} onClick={() => editor.current?.runCurrent()} title={t("Run statement at cursor ({shortcut})", { shortcut: "Ctrl+Enter" })}>
+                  <Play size={14} fill="currentColor" /> {t("Run")}
+                </button>
+              )}
+              <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title={t("Run whole script ({shortcut})", { shortcut: "Ctrl+Shift+Enter" })}>
+                <ListVideo size={14} /> <span className="tb-label">{t("Run all")}</span>
               </button>
-            ) : (
-              <button className="btn btn-run" disabled={!tab.connId} onClick={() => editor.current?.runCurrent()} title={t("Run statement at cursor ({shortcut})", { shortcut: "Ctrl+Enter" })}>
-                <Play size={14} fill="currentColor" /> {t("Run")}
-              </button>
-            )}
-            <button className="btn" disabled={!tab.connId || run?.running} onClick={() => editor.current?.runAll()} title={t("Run whole script ({shortcut})", { shortcut: "Ctrl+Shift+Enter" })}>
-              <ListVideo size={14} /> {t("Run all")}
-            </button>
+            </div>
             <div className="sep" />
-            <select
-              className="select"
-              value={tab.connId ?? ""}
-              onChange={(e) => {
-                const c = p.connections.find((x) => x.id === e.target.value);
-                p.onUpdate(tab.id, { connId: c?.id ?? null, namespace: c?.database ?? null, title: c?.name ?? "Console" });
-              }}
-            >
-              <option value="">{t("— no connection —")}</option>
-              {p.connections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            {state?.info && state.info.namespaces.length > 1 && (
-              <select className="select" value={tab.namespace ?? ""} onChange={(e) => p.onUpdate(tab.id, { namespace: e.target.value || null })}>
-                <option value="">{t("— schema —")}</option>
-                {state.info.namespaces.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
+            <div className="tb-group" role="group" aria-label={t("Statement tools")}>
+              <button
+                className="btn btn-ghost"
+                disabled={!tab.connId || run?.running}
+                onClick={() => explainCurrent()}
+                title={t("Show the execution plan of the statement at cursor ({shortcut})", { shortcut: "Ctrl+Shift+E" })}
+              >
+                <ListTree size={14} /> <span className="tb-label">{t("Explain")}</span>
+              </button>
+              {canAnalyze && (
+                <button
+                  className={`btn btn-ghost btn-toggle ${analyze ? "on" : ""}`}
+                  aria-pressed={analyze}
+                  onClick={toggleAnalyze}
+                  title={
+                    connection?.kind === "postgres"
+                      ? t("Analyze: Explain also runs the statement, for the actual times and row counts. On PostgreSQL it runs in a transaction that is rolled back.")
+                      : t("Analyze: Explain also runs the statement, for the actual times and row counts. Only SELECT statements are analyzed on MySQL / MariaDB.")
+                  }
+                >
+                  <Gauge size={14} /> <span className="tb-label">{t("Analyze")}</span>
+                </button>
+              )}
+              <button
+                className="btn btn-ghost"
+                onClick={() => editor.current?.format()}
+                onContextMenu={formatMenu}
+                title={t("Format the SQL, or the selection ({shortcut}). Right-click: keyword case", { shortcut: "Shift+Alt+F" })}
+              >
+                <WandSparkles size={14} /> <span className="tb-label">{t("Format")}</span>
+              </button>
+            </div>
+            <div className="sep" />
+            <div className="tb-group tb-pickers" role="group" aria-label={t("Connection")}>
+              <select
+                className="select"
+                value={tab.connId ?? ""}
+                aria-label={t("Connection")}
+                title={t("Connection")}
+                onChange={(e) => {
+                  const c = p.connections.find((x) => x.id === e.target.value);
+                  p.onUpdate(tab.id, { connId: c?.id ?? null, namespace: c?.database ?? null, title: c?.name ?? "Console" });
+                }}
+              >
+                <option value="">{t("— no connection —")}</option>
+                {p.connections.filter((c) => isSql(c.kind)).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
                   </option>
                 ))}
               </select>
-            )}
-            <button className="btn btn-ghost" onClick={() => setHistoryOpen(true)} title={t("Query history ({shortcut})", { shortcut: "Ctrl+Shift+H" })}>
-              <History size={14} /> {t("History")}
-            </button>
-            <button className="btn btn-ghost" onClick={saveFavorite} title={t("Save the query (or the selection) to favorites ({shortcut})", { shortcut: "Ctrl+Shift+S" })}>
-              <StarPlus size={14} />
-            </button>
-            <button className="btn btn-ghost" onClick={() => setFavoritesOpen(true)} title={t("Favorite queries")}>
-              <Star size={14} /> {t("Favorites")}
-            </button>
+              {state?.info && state.info.namespaces.length > 1 && (
+                <select className="select" value={tab.namespace ?? ""} aria-label={t("Schema")} title={t("Schema")} onChange={(e) => p.onUpdate(tab.id, { namespace: e.target.value || null })}>
+                  <option value="">{t("— schema —")}</option>
+                  {state.info.namespaces.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <div className="grow" />
-            {state?.status === "connecting" && (
-              <span className="muted small">
-                <LoaderCircle size={12} className="spin" /> {t("connecting…")}
-              </span>
-            )}
-            {state?.info && <span className="muted small ellipsis" title={state.info.version}>{state.info.version}</span>}
+            <div className="tb-group" role="group" aria-label={t("History and favorites")}>
+              <button className="btn btn-ghost" onClick={() => setHistoryOpen(true)} title={t("Query history ({shortcut})", { shortcut: "Ctrl+Shift+H" })}>
+                <History size={14} /> <span className="tb-label">{t("History")}</span>
+              </button>
+              <button
+                className="btn btn-ghost btn-icon"
+                onClick={saveFavorite}
+                title={t("Save the query (or the selection) to favorites ({shortcut})", { shortcut: "Ctrl+Shift+S" })}
+                aria-label={t("Save to favorites")}
+              >
+                <StarPlus size={14} />
+              </button>
+              <button className="btn btn-ghost" onClick={() => setFavoritesOpen(true)} title={t("Favorite queries")}>
+                <Star size={14} /> <span className="tb-label">{t("Favorites")}</span>
+              </button>
+            </div>
           </div>
-          <div className="console-body" ref={body}>
-            <div className="editor-pane" style={{ height: `${split * 100}%` }}>
+          <ConsoleFrame
+            tabId={tab.id}
+            lines={lineCount(tab.sql)}
+            connection={connection}
+            state={state}
+            namespace={tab.namespace}
+            run={run}
+            editor={
               <SqlEditor
                 ref={editor}
                 tab={tab}
@@ -356,17 +520,25 @@ export function Workspace(p: Props) {
                 onChange={(sql) => p.onUpdate(tab.id, { sql })}
                 onRun={(sql) => p.onRun(tab.id, sql)}
               />
-            </div>
-            <div className="splitter" onPointerDown={startDrag} />
-            <div className="results-pane">
+            }
+            results={
               <ResultsPanel
                 run={run}
                 key={tab.id}
                 paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
                 editing={tab.connId ? { tabId: tab.id, connId: tab.connId, onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
+                onExplainAgain={
+                  run?.sql && tab.connId
+                    ? (withAnalyze) => {
+                        if (withAnalyze !== analyze) toggleAnalyze();
+                        p.onExplain(tab.id, run.sql!, withAnalyze);
+                      }
+                    : undefined
+                }
+                canAnalyze={canAnalyze}
               />
-            </div>
-          </div>
+            }
+          />
         </>
       )}
       </ErrorBoundary>
@@ -391,31 +563,27 @@ export function Workspace(p: Props) {
   );
 }
 
-/** Live "12.3 s" counter while a query runs. */
-function Elapsed({ since }: { since?: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(t);
-  }, []);
-  if (!since) return null;
-  const s = (now - since) / 1000;
-  return <span className="elapsed">{s < 60 ? `${s.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
+const ANALYZE_KEY = "rustgrip.explainAnalyze";
+
+function readFlag(key: string) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
 }
 
-function readSplit() {
+function writeFlag(key: string, on: boolean) {
   try {
-    const v = Number(localStorage.getItem("rustgrip.split"));
-    if (v > 0.1 && v < 0.9) return v;
+    localStorage.setItem(key, on ? "1" : "0");
   } catch {
     /* ignore */
   }
-  return 0.45;
 }
 
 /** The tabs that connect their connection when they open (a console waits for a query). After the
  *  user disconnects, they wait for the Connect button instead of connecting again at once. */
-const RECONNECTING_TABS = new Set(["table", "builder"]);
+const RECONNECTING_TABS = new Set(["table", "builder", "keys", "collection"]);
 
 function Disconnected({ name, onConnect }: { name: string; onConnect: () => void }) {
   return (
@@ -433,7 +601,7 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
     <div className="welcome">
       <Logo size={72} tile />
       <h1>RustGrip</h1>
-      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · SSH · Docker</p>
+      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · Redis · MongoDB · SSH · Docker</p>
       <div className="welcome-actions">
         <button className="btn btn-primary" onClick={p.onNewConnection}>
           <Plus size={14} /> {t("New connection")}
@@ -446,7 +614,7 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
       </div>
       <div className="shortcuts">
         <kbd>Ctrl</kbd>+<kbd>Enter</kbd> {t("run statement")} · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> {t("run all")} · <kbd>Ctrl</kbd>+<kbd>T</kbd> {t("new console")} ·{" "}
-        <kbd>Ctrl</kbd>+<kbd>W</kbd> {t("close")}
+        <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> {t("explain")} · <kbd>Ctrl</kbd>+<kbd>W</kbd> {t("close")}
       </div>
     </div>
   );

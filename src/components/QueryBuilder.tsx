@@ -398,12 +398,12 @@ export function QueryBuilder(p: Props) {
         </label>
         <div className="grow" />
         <span className="muted small">{ns}</span>
-        <button className="icon-btn" title={t("Reload the schema")} onClick={load}>
+        <button className="icon-btn" title={t("Reload the schema")} aria-label={t("Reload the schema")} onClick={load}>
           <RefreshCw size={14} />
         </button>
         <button
           className="icon-btn danger"
-          title={t("Start over")}
+          title={t("Start over")} aria-label={t("Start over")}
           disabled={!q.tables.length}
           onClick={() => setQ(emptyQuery())}
         >
@@ -491,7 +491,7 @@ export function QueryBuilder(p: Props) {
                     {info?.kind === "view" ? <Eye size={13} className="ic-view" /> : <Table size={13} className="ic-table" />}
                     <span className="er-name">{tb.table}</span>
                     {tb.alias !== tb.table && <span className="qb-alias">{tb.alias}</span>}
-                    <button className="icon-btn qb-card-x" title={t("Remove from query")} onClick={() => setQ((cur) => removeTable(cur, tb.alias))}>
+                    <button className="icon-btn qb-card-x" title={t("Remove from query")} aria-label={t("Remove from query")} onClick={() => setQ((cur) => removeTable(cur, tb.alias))}>
                       <X size={12} />
                     </button>
                   </div>
@@ -572,10 +572,10 @@ export function QueryBuilder(p: Props) {
                   {q.columns.map((c, i) => (
                     <tr key={c.id} className={c.show ? "" : "qb-hidden"}>
                       <td className="qb-order">
-                        <button className="icon-btn" title={t("Move up")} disabled={i === 0} onClick={() => setQ({ ...q, columns: move(q.columns, i, i - 1) })}>
+                        <button className="icon-btn" title={t("Move up")} aria-label={t("Move up")} disabled={i === 0} onClick={() => setQ({ ...q, columns: move(q.columns, i, i - 1) })}>
                           <ArrowUp size={12} />
                         </button>
-                        <button className="icon-btn" title={t("Move down")} disabled={i === q.columns.length - 1} onClick={() => setQ({ ...q, columns: move(q.columns, i, i + 1) })}>
+                        <button className="icon-btn" title={t("Move down")} aria-label={t("Move down")} disabled={i === q.columns.length - 1} onClick={() => setQ({ ...q, columns: move(q.columns, i, i + 1) })}>
                           <ArrowDown size={12} />
                         </button>
                       </td>
@@ -610,7 +610,7 @@ export function QueryBuilder(p: Props) {
                         </select>
                       </td>
                       <td>
-                        <button className="icon-btn danger" title={t("Remove")} onClick={() => setQ({ ...q, columns: q.columns.filter((x) => x.id !== c.id) })}>
+                        <button className="icon-btn danger" title={t("Remove")} aria-label={t("Remove")} onClick={() => setQ({ ...q, columns: q.columns.filter((x) => x.id !== c.id) })}>
                           <Trash2 size={13} />
                         </button>
                       </td>
@@ -700,7 +700,7 @@ export function QueryBuilder(p: Props) {
                           </div>
                         </td>
                         <td>
-                          <button className="icon-btn danger" title={t("Remove")} onClick={() => setQ({ ...q, conditions: q.conditions.filter((x) => x.id !== c.id) })}>
+                          <button className="icon-btn danger" title={t("Remove")} aria-label={t("Remove")} onClick={() => setQ({ ...q, conditions: q.conditions.filter((x) => x.id !== c.id) })}>
                             <Trash2 size={13} />
                           </button>
                         </td>
@@ -725,7 +725,7 @@ export function QueryBuilder(p: Props) {
           <div className="qb-sql-head">
             <span className="small">SQL</span>
             <div className="grow" />
-            <button className="icon-btn" title={t("Copy")} disabled={!built.sql} onClick={copy}>
+            <button className="icon-btn" title={t("Copy")} aria-label={t("Copy")} disabled={!built.sql} onClick={copy}>
               <ClipboardCopy size={13} />
             </button>
           </div>

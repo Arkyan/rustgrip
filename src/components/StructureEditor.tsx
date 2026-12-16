@@ -187,7 +187,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
                     )}
                   </td>
                   <td className="center">
-                    <button className="icon-btn danger" title={!o ? t("Remove") : d.dropped ? t("Keep column") : t("Drop column")} onClick={() => removeOrDrop(d)}>
+                    <button className="icon-btn danger" title={!o ? t("Remove") : d.dropped ? t("Keep column") : t("Drop column")} aria-label={!o ? t("Remove") : d.dropped ? t("Keep column") : t("Drop column")} onClick={() => removeOrDrop(d)}>
                       {d.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
                     </button>
                   </td>
@@ -224,7 +224,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
               {f.onDelete !== "NO ACTION" && <span className="badge">ON DELETE {f.onDelete}</span>}
               {f.onUpdate !== "NO ACTION" && <span className="badge">ON UPDATE {f.onUpdate}</span>}
               <span className="muted small rel-name">{kind !== "sqlite" && f.name}</span>
-              <button className="icon-btn danger" title={!f.orig ? t("Remove") : f.dropped ? t("Keep") : t("Drop relation")} onClick={() => toggle(setFks, f)}>
+              <button className="icon-btn danger" title={!f.orig ? t("Remove") : f.dropped ? t("Keep") : t("Drop relation")} aria-label={!f.orig ? t("Remove") : f.dropped ? t("Keep") : t("Drop relation")} onClick={() => toggle(setFks, f)}>
                 {f.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
               </button>
             </div>
@@ -276,7 +276,7 @@ export function StructureEditor({ connId, kind, namespace, table, onChanged, onO
               {ix.orig?.primary ? <span className="badge">PRIMARY</span> : ix.unique && <span className="badge">UNIQUE</span>}
               <span className="grow" />
               {!ix.orig?.primary && (
-                <button className="icon-btn danger" title={!ix.orig ? t("Remove") : ix.dropped ? t("Keep") : t("Drop index")} onClick={() => toggle(setIndexes, ix)}>
+                <button className="icon-btn danger" title={!ix.orig ? t("Remove") : ix.dropped ? t("Keep") : t("Drop index")} aria-label={!ix.orig ? t("Remove") : ix.dropped ? t("Keep") : t("Drop index")} onClick={() => toggle(setIndexes, ix)}>
                   {ix.dropped ? <Undo2 size={14} /> : <Trash2 size={14} />}
                 </button>
               )}

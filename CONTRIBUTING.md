@@ -37,8 +37,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Tests that need a real database (Postgres, MySQL / MariaDB) only run when their environment variables name a
-server: see the *Development* section of the [README](README.md#development).
+Tests that need a real database server only run when their environment variables name one: see
+[Tests against real servers](docs/development.md#tests-against-real-servers).
 
 ## Pull requests
 

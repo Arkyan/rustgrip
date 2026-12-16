@@ -2,7 +2,7 @@
 //! `RUSTGRIP_TEST_MARIADB` name one: `RUSTGRIP_TEST_MYSQL=127.0.0.1:3306` (user `root`, password
 //! in `RUSTGRIP_TEST_MYSQL_PASSWORD` / `RUSTGRIP_TEST_MARIADB_PASSWORD` if needed). Each test
 //! runs on every server named. They create and drop the databases `rustgrip_test`,
-//! `rustgrip_edit_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`.
+//! `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b` and `rustgrip_explain_live`.
 
 use super::{Session, Value};
 use crate::config::{ConnectionConfig, DbKind};
@@ -41,6 +41,8 @@ pub(super) fn config(var: &str, kind: DbKind) -> Option<ConnectionConfig> {
         ssl_cert: None,
         ssl_key: None,
         folder: None,
+        uri: None,
+        auth_source: None,
         sqlite_ssh: None,
     })
 }
@@ -353,5 +355,69 @@ async fn mysql_client_certificates() {
         c.ssl_key = file("rogue.key");
         let e = err(Session::open(&c, None, None).await);
         assert!(e.starts_with("The server rejected the client certificate ("), "{label}: {e}");
+    }
+}
+
+#[tokio::test]
+async fn mysql_explain() {
+    for (label, s) in servers().await {
+        run(
+            &s,
+            "DROP DATABASE IF EXISTS rustgrip_explain_live;
+             CREATE DATABASE rustgrip_explain_live CHARACTER SET utf8mb4;
+             CREATE TABLE rustgrip_explain_live.users (id int PRIMARY KEY, email varchar(20)) ENGINE=InnoDB;
+             CREATE TABLE rustgrip_explain_live.notes (id int PRIMARY KEY) ENGINE=MyISAM;
+             INSERT INTO rustgrip_explain_live.users VALUES (1, 'a'), (2, 'b'), (3, 'c');
+             INSERT INTO rustgrip_explain_live.notes VALUES (1), (2);",
+        )
+        .await;
+        let count = |table: &'static str| {
+            let s = &s;
+            async move { rows(s, &format!("SELECT count(*) FROM rustgrip_explain_live.{table}")).await[0][0].clone() }
+        };
+        let mariadb = label == "mariadb";
+
+        // USE applies; plain EXPLAIN FORMAT=JSON.
+        let out = s
+            .explain("SELECT * FROM users WHERE id = 2;".into(), Some("rustgrip_explain_live".into()), false)
+            .await
+            .unwrap();
+        assert_eq!(out.format, if mariadb { "mariadb-json" } else { "mysql-json" }, "{label}");
+        let json: serde_json::Value =
+            serde_json::from_str(&out.raw).unwrap_or_else(|e| panic!("{label}: {e} {}", out.raw));
+        assert!(json["query_block"].is_object(), "{label}: {json}");
+        // EXPLAIN of a write doesn't run it.
+        s.explain("DELETE FROM users".into(), None, false).await.unwrap();
+        assert_eq!(count("users").await, Value::from(3), "{label}");
+
+        // ANALYZE of a SELECT runs it.
+        let out = s.explain("SELECT * FROM users u JOIN users v ON v.id = u.id".into(), None, true).await.unwrap();
+        assert!(out.analyzed && !out.rolled_back, "{label}");
+        if mariadb {
+            assert_eq!(out.format, "mariadb-json");
+            assert!(out.raw.contains("\"r_rows\""), "{label}: {}", out.raw);
+        } else {
+            assert_eq!(out.format, "mysql-tree");
+            assert!(out.raw.starts_with("-> ") && out.raw.contains("actual time="), "{label}: {}", out.raw);
+        }
+
+        // ANALYZE of a write is refused: nothing deleted, MyISAM included.
+        for sql in
+            ["DELETE FROM users", "DELETE FROM notes", "UPDATE users SET email = 'x'", "INSERT INTO notes VALUES (9)"]
+        {
+            let e = s.explain(sql.into(), None, true).await.unwrap_err();
+            assert_eq!(e.to_string(), super::explain::MY_WRITE, "{label}: {sql}");
+        }
+        assert_eq!(count("users").await, Value::from(3), "{label}");
+        assert_eq!(count("notes").await, Value::from(2), "{label}");
+        assert_eq!(rows(&s, "SELECT count(*) FROM users WHERE email = 'x'").await[0][0], Value::from(0), "{label}");
+
+        // Errors, and a second statement never runs.
+        assert!(s.explain("SELECT * FROM nope".into(), None, false).await.is_err(), "{label}");
+        assert!(s.explain("SELECT 1; DELETE FROM users".into(), None, false).await.is_err(), "{label}");
+        assert_eq!(count("users").await, Value::from(3), "{label}");
+
+        run(&s, "DROP DATABASE rustgrip_explain_live").await;
+        s.close().await;
     }
 }
