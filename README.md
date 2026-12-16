@@ -29,6 +29,10 @@ Passwords are kept in the system keychain, never in a file.
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script.
 - Autocompletion that knows where the cursor is: tables after `FROM`, the columns of the tables in scope, functions,
   join conditions from the foreign keys.
+- Query parameters (`:name`, `?`, `$1`) filled in a dialog and bound by the driver; a confirmation before a
+  `DELETE` or `UPDATE` without `WHERE`, `TRUNCATE` or `DROP`.
+- Unknown tables and columns underlined before you run; `Ctrl+click` / `Ctrl+B` goes to a table, a column or an
+  alias; live templates (`sel`, `ins`, `j`...) and your own.
 - Execution plans (*Explain*, `Ctrl+Shift+E`) as a tree, with the slow parts flagged; *Analyze* for the real timings.
 - SQL formatting (`Shift+Alt+F`) that changes the layout and nothing else.
 - Query history, favorite queries, and a Stop button that really cancels the query on the server.
@@ -108,6 +112,7 @@ The details of each feature are in **[docs/features.md](docs/features.md)**.
 | `Ctrl+Shift+H`          | Query history                                          |
 | `Ctrl+Shift+S`          | Save the query as a favorite                           |
 | `Ctrl+.`                | Expand `SELECT *` into the column list                 |
+| `Ctrl+B` / `Ctrl+click` | In a console: go to the table, column or alias         |
 | `Ctrl+S`                | Save the changes made in the grid                      |
 | `Alt+Insert` / `Delete` | Add a row / mark the selected rows for deletion        |
 | `Ctrl+Alt+N`            | Set the cell to NULL                                   |

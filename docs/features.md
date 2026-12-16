@@ -6,6 +6,7 @@ The [README](../README.md) gives the overview. This page has the details, by top
 - [SQLite over SSH](#sqlite-over-ssh)
 - [Consoles](#consoles)
 - [Autocompletion](#autocompletion)
+- [SQL editor](#sql-editor)
 - [Execution plans](#execution-plans)
 - [SQL formatting](#sql-formatting)
 - [Results](#results)
@@ -105,6 +106,43 @@ Suggestions follow the statement under the cursor:
 - After `JOIN x ON`: the join condition, taken from the foreign keys.
 - `SELECT *` expands to the list of columns (from the completion list, or with `Ctrl+.`).
 - Nothing is suggested inside strings and comments.
+
+## SQL editor
+
+**Query parameters**: a statement with parameters asks for their values before it runs (and before *Explain*).
+- Recognized: `:name` everywhere; `?` on MySQL, MariaDB and SQLite (`?3` too on SQLite); `$1`, `$2`... on
+  Postgres; `@name` on SQLite only, since on MySQL and MariaDB it's a user variable (`SET @n = 1`) and on Postgres
+  an operator (`@>`). Never inside strings, comments, quoted names or `$$` bodies, nor `::type` casts, `:=`,
+  array slices (`a[lo:hi]`) or Postgres's `?`, `?|` and `?&` jsonb operators.
+- Each value is typed as text, or set to NULL. The values are remembered for each parameter until the app closes.
+  Running a script asks once for all its parameters (a `:name` used in several statements gets one value).
+- The values are bound by the driver, never pasted into the SQL: the statement runs as a prepared statement on
+  the console's connection (session, transaction and temp tables as usual). On Postgres each value is cast from
+  text to the type the server infers for its placeholder, so numbers, dates, enums or arrays (`{1,2}`) all work.
+  On SQLite a value written as a number (`42`, `-1.5`) is bound as a number, anything else as text, as the
+  literal typed in its place would be. SQLite over SSH has no bind API (it talks to the `sqlite3` shell): there the values are written as quoted
+  literals, with the data editor's quoting.
+
+**Confirmation of dangerous statements**: a `DELETE` or `UPDATE` without a `WHERE`, a `TRUNCATE` or a `DROP`
+asks before it runs, listing the statements. Comments, strings and a `WHERE` that only belongs to a subquery don't
+count; the statement after a `WITH`, a data-modifying CTE (`WITH d AS (DELETE ...)`) and `EXPLAIN ANALYZE` (which
+runs it) are checked. Turn it off with *Don't ask again* in the dialog, or from the command palette.
+
+**Inspections**: unknown tables, and unknown columns of known tables, are underlined while you type (hover for the
+message). They use the schema the completion loads, and only say what is certain: nothing while the schema isn't
+loaded, nothing about CTEs, aliases, subqueries, table functions, schemas that aren't loaded, tables the script
+creates, or after a `USE` / `SET search_path`. Names follow each dialect's rules (Postgres folds unquoted names to
+lower case; MySQL, MariaDB and SQLite ignore case).
+
+**Go to definition** (`Ctrl+click`, `Ctrl+B` or `F12`): on a table, its tab opens; on a column, its table's
+Structure tab, with the column highlighted; on an alias, a CTE or a subquery, the cursor jumps to where the
+statement defines it. Holding `Ctrl` over a table or column underlines it and previews its columns.
+
+**Live templates**: type an abbreviation and pick it in the completion list (snippet icon); `Tab` goes from one
+placeholder to the next. Built in: `sel`, `selw`, `cnt`, `grp`, `ins`, `upd`, `del`, `j`, `lj`, `cte`. Add your own
+with *Live templates…* in the command palette: an abbreviation, a description and a body in snippet syntax (`$1`,
+`${1:table}`, `$0` for the final cursor, `\$` for a dollar). Yours are saved with the other preferences, and one
+with the abbreviation of a built-in replaces it.
 
 ## Execution plans
 
