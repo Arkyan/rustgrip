@@ -1,0 +1,66 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Please don't paste passwords, connection strings with secrets, or private data.
+        For a security problem, use the private report instead (see the links when opening an issue).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Connect to ...
+        2. Run ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RustGrip version
+      description: The version in the installer's name, or in the Windows / macOS app information.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - SQLite
+        - MySQL
+        - MariaDB
+        - PostgreSQL
+        - Other / not database-specific
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server version and connection
+      description: e.g. "Postgres 17 over an SSH tunnel", "MariaDB 11.4 in Docker".
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message or screenshot
+      description: The exact error text helps a lot.

@@ -37,7 +37,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ1ODQzMUFGNEE1NzFDQkQKUldTOUhGZEtyekdFUlpCWCtvWVVRNnlrTzhSR1VFM1pya20xeUVWRk9DQ3M4eHFWbXpRU21tU1gK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQxMDAwQkVBNzlERkU2QzcKUldUSDV0OTU2Z3NBMFRwR29nc2gwWEwwNWhDQmpPdEJjOHVtUksrMDBTcW82UXozL1MwYjNVcCsK",
       "endpoints": [
         "https://github.com/yazouv/rustgrip/releases/latest/download/latest.json"
       ],

@@ -289,8 +289,9 @@ signed by it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, a
   Merging it publishes the GitHub release and builds the signed Windows / macOS (universal) / Linux installers.
 - **Auto-update**: the app checks `latest.json` on the latest GitHub release at startup and every 6 hours, verifies the
   minisign signature against the public key in `tauri.conf.json`, then offers *Install & restart*
-  (also `Ctrl+K` → *Check for updates*). Needs the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; downloads only work once the repository is public.
+  (also `Ctrl+K` → *Check for updates*). The installers are signed with `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, secrets of the `release` environment: only `master` can use it, and each
+  release build waits for a maintainer's approval.
 - **Dependabot** keeps Cargo, npm and the GitHub Actions up to date (weekly, grouped).
 
 Supply-chain hygiene: every action is pinned to a commit SHA, workflows run with read-only tokens
@@ -373,6 +374,10 @@ src/
 - [x] Redis (key browser, editing, console)
 - [x] MongoDB (collections, guarded document edits, console)
 - [ ] ClickHouse
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Security
 
