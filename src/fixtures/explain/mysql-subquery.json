@@ -1,0 +1,134 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "67.13"
+    },
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "users",
+          "access_type": "range",
+          "possible_keys": [
+            "PRIMARY",
+            "users_country"
+          ],
+          "key": "users_country",
+          "used_key_parts": [
+            "country",
+            "id"
+          ],
+          "key_length": "15",
+          "rows_examined_per_scan": 29,
+          "rows_produced_per_join": 29,
+          "filtered": "100.00",
+          "using_index": true,
+          "cost_info": {
+            "read_cost": "3.17",
+            "eval_cost": "2.90",
+            "prefix_cost": "6.07",
+            "data_read_per_join": "12K"
+          },
+          "used_columns": [
+            "id",
+            "country"
+          ],
+          "attached_condition": "((`rustgrip_explain`.`users`.`country` = 'FR') and (`rustgrip_explain`.`users`.`id` < 300))"
+        }
+      },
+      {
+        "table": {
+          "table_name": "u",
+          "access_type": "eq_ref",
+          "possible_keys": [
+            "PRIMARY"
+          ],
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "key_length": "4",
+          "ref": [
+            "rustgrip_explain.users.id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 29,
+          "filtered": "100.00",
+          "using_index": true,
+          "cost_info": {
+            "read_cost": "7.25",
+            "eval_cost": "2.90",
+            "prefix_cost": "16.22",
+            "data_read_per_join": "12K"
+          },
+          "used_columns": [
+            "id"
+          ]
+        }
+      },
+      {
+        "table": {
+          "table_name": "o",
+          "access_type": "ref",
+          "possible_keys": [
+            "orders_user_idx"
+          ],
+          "key": "orders_user_idx",
+          "used_key_parts": [
+            "user_id"
+          ],
+          "key_length": "4",
+          "ref": [
+            "rustgrip_explain.users.id"
+          ],
+          "rows_examined_per_scan": 5,
+          "rows_produced_per_join": 48,
+          "filtered": "33.33",
+          "cost_info": {
+            "read_cost": "36.37",
+            "eval_cost": "4.85",
+            "prefix_cost": "67.14",
+            "data_read_per_join": "2K"
+          },
+          "used_columns": [
+            "id",
+            "user_id",
+            "total",
+            "status"
+          ],
+          "attached_condition": "(`rustgrip_explain`.`o`.`total` > (/* select#3 */ select avg(`rustgrip_explain`.`orders`.`total`) from `rustgrip_explain`.`orders` where (`rustgrip_explain`.`orders`.`status` = 'open')))",
+          "attached_subqueries": [
+            {
+              "dependent": false,
+              "cacheable": true,
+              "query_block": {
+                "select_id": 3,
+                "cost_info": {
+                  "query_cost": "10075.75"
+                },
+                "table": {
+                  "table_name": "orders",
+                  "access_type": "ALL",
+                  "rows_examined_per_scan": 100035,
+                  "rows_produced_per_join": 10003,
+                  "filtered": "10.00",
+                  "cost_info": {
+                    "read_cost": "9075.40",
+                    "eval_cost": "1000.35",
+                    "prefix_cost": "10075.75",
+                    "data_read_per_join": "547K"
+                  },
+                  "used_columns": [
+                    "total",
+                    "status"
+                  ],
+                  "attached_condition": "(`rustgrip_explain`.`orders`.`status` = 'open')"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

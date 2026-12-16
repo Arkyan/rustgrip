@@ -1,7 +1,7 @@
 //! Tests against a real PostgreSQL server, skipped unless `RUSTGRIP_TEST_PG` names one:
 //! `RUSTGRIP_TEST_PG=127.0.0.1:5432` (user `postgres`, password in `RUSTGRIP_TEST_PG_PASSWORD`
 //! if needed). They create and drop the schema `rustgrip_test`, and the databases
-//! `rustgrip_dump_src` / `rustgrip_dump_target`.
+//! `rustgrip_dump_src` / `rustgrip_dump_target` / `rustgrip_explain_live`.
 
 use super::{Session, Value};
 use crate::config::{ConnectionConfig, DbKind};
@@ -777,4 +777,74 @@ async fn postgres_dump_keeps_default_privileges_and_publications() {
     run(&s, cleanup).await;
     s.close().await;
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn postgres_explain() {
+    let Some(admin) = open().await else { return };
+    run(&admin, "DROP DATABASE IF EXISTS rustgrip_explain_live WITH (FORCE)").await;
+    run(&admin, "CREATE DATABASE rustgrip_explain_live").await;
+    let s = open_db("rustgrip_explain_live").await.unwrap();
+    run(
+        &s,
+        "CREATE SCHEMA app;
+         CREATE TABLE app.users (id int PRIMARY KEY, email text);
+         CREATE SEQUENCE app.seq;
+         INSERT INTO app.users SELECT g, 'u' || g FROM generate_series(1, 500) g;
+         ANALYZE app.users;",
+    )
+    .await;
+    async fn count(s: &Session) -> Value {
+        rows(s, "SELECT count(*) FROM app.users").await[0][0].clone()
+    }
+    // SAVEPOINT fails outside a transaction block.
+    async fn outside(s: &Session) -> bool {
+        s.execute("SAVEPOINT probe".into(), None).await.error.is_some_and(|e| e.contains("transaction block"))
+    }
+    let plan = |out: &super::explain::ExplainOutput| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&out.raw).unwrap()[0]["Plan"].clone()
+    };
+
+    // The console's schema applies (search_path), plain EXPLAIN doesn't run anything.
+    let out = s.explain("SELECT * FROM users WHERE id = 3;".into(), Some("app".into()), false).await.unwrap();
+    assert_eq!(out.format, "postgres-json");
+    assert!(!out.analyzed && !out.rolled_back);
+    assert_eq!(out.query, "EXPLAIN (FORMAT JSON) SELECT * FROM users WHERE id = 3");
+    assert_eq!(plan(&out)["Index Name"], "users_pkey");
+    assert!(out.raw.contains("\n"), "the server's own (indented) text: {}", out.raw);
+
+    // ANALYZE of a DELETE: it runs (actual rows), in a transaction rolled back.
+    let out = s.explain("DELETE FROM app.users WHERE id <= 100".into(), None, true).await.unwrap();
+    assert!(out.analyzed && out.rolled_back);
+    assert_eq!(plan(&out)["Node Type"], "ModifyTable");
+    assert_eq!(plan(&out)["Plans"][0]["Actual Rows"], 100);
+    assert_eq!(count(&s).await, Value::from(500), "nothing was deleted");
+    assert!(outside(&s).await, "no transaction left open");
+    // Data-modifying CTE too.
+    s.explain("WITH d AS (DELETE FROM app.users RETURNING id) SELECT count(*) FROM d".into(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(count(&s).await, Value::from(500));
+
+    // Inside the user's transaction: a savepoint, the transaction goes on with its own changes.
+    run(&s, "BEGIN; INSERT INTO app.users VALUES (1000, 'mine')").await;
+    s.explain("DELETE FROM app.users".into(), None, true).await.unwrap();
+    assert_eq!(count(&s).await, Value::from(501), "the transaction's insert is kept, the DELETE undone");
+    // A statement failing under ANALYZE doesn't abort the user's transaction.
+    let e = s.explain("SELECT 1 / (id - id) FROM app.users".into(), None, true).await.unwrap_err();
+    assert!(e.to_string().contains("division by zero"), "{e}");
+    assert_eq!(count(&s).await, Value::from(501));
+    run(&s, "ROLLBACK").await;
+    assert_eq!(count(&s).await, Value::from(500));
+
+    // Errors, and never more than one statement.
+    assert!(s.explain("BEGIN".into(), None, false).await.is_err());
+    assert!(s.explain("SELECT * FROM nope".into(), None, true).await.is_err());
+    let e = s.explain("SELECT 1; DELETE FROM app.users".into(), None, false).await.unwrap_err();
+    assert_eq!(e.to_string(), super::explain::SEVERAL);
+    assert_eq!(count(&s).await, Value::from(500));
+    assert!(outside(&s).await, "a failed ANALYZE leaves no transaction open");
+
+    s.close().await;
+    run(&admin, "DROP DATABASE rustgrip_explain_live WITH (FORCE)").await;
 }

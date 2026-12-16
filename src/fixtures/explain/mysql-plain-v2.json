@@ -1,0 +1,85 @@
+{
+  "query": "/* select#1 */ select `u`.`country` AS `country`,count(0) AS `count(*)`,sum(`o`.`total`) AS `sum(o.total)` from `rustgrip_explain`.`users` `u` join `rustgrip_explain`.`orders` `o` where ((`o`.`user_id` = `u`.`id`) and (`o`.`status` = 'open') and (`u`.`email` like 'u1%')) group by `u`.`country` order by count(0) desc",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "inputs": [
+            {
+              "inputs": [
+                {
+                  "inputs": [
+                    {
+                      "alias": "u",
+                      "operation": "Table scan on u",
+                      "table_name": "users",
+                      "access_type": "table",
+                      "schema_name": "rustgrip_explain",
+                      "used_columns": [
+                        "id",
+                        "email",
+                        "country"
+                      ],
+                      "estimated_rows": 19347.0,
+                      "estimated_total_cost": 1958.949970976913
+                    }
+                  ],
+                  "condition": "(u.email like 'u1%')",
+                  "operation": "Filter: (u.email like 'u1%')",
+                  "access_type": "filter",
+                  "estimated_rows": 2149.451616279781,
+                  "estimated_total_cost": 1958.949970976913
+                },
+                {
+                  "inputs": [
+                    {
+                      "alias": "o",
+                      "covering": false,
+                      "operation": "Index lookup on o using orders_user_idx (user_id=u.id)",
+                      "index_name": "orders_user_idx",
+                      "table_name": "orders",
+                      "access_type": "index",
+                      "schema_name": "rustgrip_explain",
+                      "used_columns": [
+                        "id",
+                        "user_id",
+                        "total",
+                        "status"
+                      ],
+                      "estimated_rows": 5.016045570373535,
+                      "lookup_condition": "user_id=u.id",
+                      "index_access_type": "index_lookup",
+                      "estimated_total_cost": 1.2540347289903033
+                    }
+                  ],
+                  "condition": "(o.`status` = 'open')",
+                  "operation": "Filter: (o.`status` = 'open')",
+                  "access_type": "filter",
+                  "estimated_rows": 0.5016045645118439,
+                  "estimated_total_cost": 1.2540347289903033
+                }
+              ],
+              "join_type": "inner join",
+              "operation": "Nested loop inner join",
+              "access_type": "join",
+              "estimated_rows": 1078.1747419232984,
+              "join_algorithm": "nested_loop",
+              "estimated_total_cost": 5732.561531577905
+            }
+          ],
+          "operation": "Aggregate using temporary table",
+          "access_type": "temp_table_aggregate"
+        }
+      ],
+      "operation": "Table scan on <temporary>",
+      "table_name": "<temporary>",
+      "access_type": "table"
+    }
+  ],
+  "operation": "Sort: count(*) DESC",
+  "query_type": "select",
+  "access_type": "sort",
+  "sort_fields": [
+    "count(*) DESC"
+  ]
+}

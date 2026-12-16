@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, GitCompareArrows, History, Languages, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
 import type { ConnectionConfig, TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -150,6 +150,8 @@ export function CommandPalette(p: Props) {
       [t("Query history"), <History size={14} />, p.onHistory, "Ctrl+Shift+H"],
       [t("Favorite queries"), <Star size={14} />, () => commands.emit("favorites:open")],
       [t("Save the console's query to favorites"), <StarPlus size={14} />, () => commands.emit("favorites:save"), "Ctrl+Shift+S"],
+      [t("Explain the statement at the cursor"), <ListTree size={14} />, () => commands.emit("explain:plain")],
+      [t("Explain analyze the statement at the cursor (runs it)"), <Gauge size={14} />, () => commands.emit("explain:analyze")],
       [t("Format the console's SQL"), <WandSparkles size={14} />, () => commands.emit("console:format"), "Shift+Alt+F"],
       [
         t("New query builder"),

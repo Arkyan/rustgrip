@@ -76,6 +76,18 @@ describe("i18n", () => {
     expect(translateBackend("The client key doesn't match the client certificate")).toBe("La clé client ne correspond pas au certificat client");
   });
 
+  it("translates the execution plan errors", () => {
+    setLang("fr", false);
+    for (const msg of [
+      "Nothing to explain: put the cursor on a statement",
+      "Explain works on one statement: put the cursor on it or select only that statement",
+      "SQLite has no EXPLAIN ANALYZE: use Explain without Analyze",
+      "Analyze runs the statement, and MySQL / MariaDB can't always undo a write (MyISAM tables, implicit commits): only SELECT statements are analyzed there. Use Explain without Analyze for this one.",
+    ]) {
+      expect(translateBackend(msg)).not.toBe(msg);
+    }
+  });
+
   it("French entries keep the English placeholders, and aren't empty", () => {
     const problems: string[] = [];
     for (const [file, dict] of Object.entries(dicts)) {

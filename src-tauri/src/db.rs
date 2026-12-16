@@ -29,6 +29,8 @@ pub mod transfer;
 
 #[path = "ddl.rs"]
 pub mod ddl;
+#[path = "explain.rs"]
+pub mod explain;
 #[cfg(test)]
 #[path = "my_live_tests.rs"]
 mod my_live_tests;
@@ -386,14 +388,8 @@ impl Session {
         if let Err(e) = self.cursors.release_for_query().await {
             return ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 };
         }
-        if let Some(ns) = namespace.filter(|n| !n.is_empty()) {
-            let mut current = self.current_ns.lock().await;
-            if current.as_deref() != Some(ns.as_str()) {
-                if let Err(e) = self.switch_namespace(&ns).await {
-                    return ScriptResult { results: vec![], error: Some(e.to_string()), elapsed_ms: 0.0 };
-                }
-                *current = Some(ns);
-            }
+        if let Err(e) = self.use_namespace(namespace).await {
+            return ScriptResult { results: vec![], error: Some(e.to_string()), elapsed_ms: 0.0 };
         }
         let mut result = match &self.backend {
             Backend::Sqlite { console, .. } => {
@@ -610,6 +606,18 @@ impl Session {
 
     fn qualified(&self, ns: &str, table: &str) -> String {
         if ns.is_empty() { self.quote(table) } else { format!("{}.{}", self.quote(ns), self.quote(table)) }
+    }
+
+    /// Makes `namespace` the console's current schema / database, if it isn't already.
+    async fn use_namespace(&self, namespace: Option<String>) -> Result<()> {
+        if let Some(ns) = namespace.filter(|n| !n.is_empty()) {
+            let mut current = self.current_ns.lock().await;
+            if current.as_deref() != Some(ns.as_str()) {
+                self.switch_namespace(&ns).await?;
+                *current = Some(ns);
+            }
+        }
+        Ok(())
     }
 
     async fn switch_namespace(&self, ns: &str) -> Result<()> {

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RebuildSpec } from "./ddl";
 import { translateBackend } from "./i18n";
+import type { ExplainOutput } from "./plan";
 
 export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres";
 
@@ -288,6 +289,9 @@ export const api = {
   cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
   execute: (id: string, sql: string, namespace: string | null) =>
     invoke<ScriptResult>("execute", { id, sql, namespace }),
+  /** The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE). */
+  explain: (id: string, sql: string, namespace: string | null, analyze: boolean) =>
+    invoke<ExplainOutput>("explain", { id, sql, namespace, analyze }),
   fetchRows: (id: string, cursor: number, max: number) => invoke<ResultPage>("fetch_rows", { id, cursor, max }),
   releaseRows: (id: string, cursor: number) => invoke<void>("release_rows", { id, cursor }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),

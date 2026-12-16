@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage, quoteIdent, type ConnectInfo, type ConnectionConfig, type ScriptResult, type StatementResult } from "./api";
+import type { ExplainOutput } from "./plan";
 import { schema } from "./schema";
 import { Sidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
@@ -56,6 +57,10 @@ export interface RunState {
   loading?: "more" | "all";
   /** The SQL that gave `result` (to match each result to its statement). */
   sql?: string;
+  /** The execution plan of `sql` (Explain), shown instead of results. */
+  explain?: ExplainOutput;
+  /** Explain is running (with ANALYZE or not). */
+  explaining?: { analyze: boolean };
 }
 
 const STORAGE_KEY = "rustgrip.consoles.v1";
@@ -258,7 +263,7 @@ export default function App() {
       const startedAt = Date.now();
       runGen.current.set(tabId, (runGen.current.get(tabId) ?? 0) + 1);
       cancelledTabs.current.delete(tabId);
-      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt } }));
+      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt, explaining: undefined } }));
       try {
         const result = await api.execute(tab.connId, sql, tab.namespace);
         setRuns((r) => ({ ...r, [tabId]: { running: false, result, sql, cancelled: r[tabId]?.cancelled } }));
@@ -281,6 +286,41 @@ export default function App() {
       }
     },
     [conn, connect, connections],
+  );
+
+  /** The execution plan of one statement, shown in the results panel. Errors show like a query's. */
+  const explain = useCallback(
+    async (tabId: string, sql: string, analyze: boolean) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab?.connId || !sql.trim()) return;
+      const pending = resultEdits.pending(tabId);
+      if (pending) {
+        const discard = await confirmDialog({
+          title: t("Unsaved changes"),
+          message: tn(pending, "Discard {n} unsaved change?", "Discard {n} unsaved changes?"),
+          confirmLabel: t("Discard and explain"),
+          danger: true,
+        });
+        if (!discard) return;
+      }
+      resultEdits.clear(tabId);
+      if (conn[tab.connId]?.status !== "connected") {
+        if (!(await connect(tab.connId))) return;
+      }
+      runGen.current.set(tabId, (runGen.current.get(tabId) ?? 0) + 1);
+      cancelledTabs.current.delete(tabId);
+      setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt: Date.now(), explaining: { analyze } } }));
+      try {
+        const out = await api.explain(tab.connId, sql, tab.namespace, analyze);
+        setRuns((r) => ({ ...r, [tabId]: { running: false, explain: out, sql } }));
+      } catch (e) {
+        setRuns((r) => ({
+          ...r,
+          [tabId]: { running: false, sql, cancelled: r[tabId]?.cancelled, result: { results: [], error: errorMessage(e), elapsedMs: 0 } },
+        }));
+      }
+    },
+    [conn, connect],
   );
 
   const cancelledTabs = useRef(new Set<string>());
@@ -464,6 +504,7 @@ export default function App() {
         onNewConsole={() => openConsole(connections[0]?.id ?? null)}
         onUpdate={updateTab}
         onRun={run}
+        onExplain={explain}
         onCancel={cancel}
         onLoadMore={loadMore}
         onStopLoading={stopLoading}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, Copy, GitCompareArrows, History, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
+import { ArrowRightToLine, Copy, Gauge, GitCompareArrows, History, ListTree, Network, LoaderCircle, Play, Plus, Square, SquareTerminal, Star, StarPlus, Table, TableProperties, X, XCircle, ListVideo, Workflow, WandSparkles } from "lucide-react";
 import type { ConnectionConfig, StatementResult } from "../api";
 import type { ConnState, ConsoleTab, RunState } from "../App";
 import { schema } from "../schema";
@@ -35,6 +35,8 @@ interface Props {
   onNewConsole: () => void;
   onUpdate: (id: string, patch: Partial<ConsoleTab>) => void;
   onRun: (tabId: string, sql: string) => void;
+  /** Execution plan of one statement (`analyze`: EXPLAIN ANALYZE). */
+  onExplain: (tabId: string, sql: string, analyze: boolean) => void;
   onCancel: (tabId: string) => void;
   onLoadMore: (tabId: string, all: boolean) => void;
   onStopLoading: (tabId: string) => void;
@@ -143,6 +145,33 @@ export function Workspace(p: Props) {
       e,
       KEYWORD_CASES.map((k) => ({ label: t(k.label), hint: getKeywordCase() === k.id ? "✓" : undefined, run: () => setKeywordCase(k.id) })),
     );
+  // Explain: the plan of the statement at the cursor; Analyze (remembered) also runs it.
+  const [analyze, setAnalyze] = useState(() => readFlag(ANALYZE_KEY));
+  const canAnalyze = connection?.kind !== "sqlite";
+  const explainCurrent = (withAnalyze = analyze) => {
+    if (!isConsole || !tab.connId || run?.running) return;
+    const sql = editor.current?.currentStatement();
+    if (sql?.trim()) p.onExplain(tab.id, sql, withAnalyze && canAnalyze);
+  };
+  const explainRef = useRef(explainCurrent);
+  explainRef.current = explainCurrent;
+  useEffect(() => commands.on("explain:plain", () => explainRef.current(false)), []);
+  useEffect(() => commands.on("explain:analyze", () => explainRef.current(true)), []);
+  // Ctrl+Shift+E explains the statement at the cursor.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        explainRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const toggleAnalyze = () => {
+    setAnalyze(!analyze);
+    writeFlag(ANALYZE_KEY, !analyze);
+  };
 
   // Ctrl+F2 stops the running query (DataGrip's shortcut).
   useEffect(() => {
@@ -314,6 +343,28 @@ export function Workspace(p: Props) {
               <ListVideo size={14} /> {t("Run all")}
             </button>
             <button
+              className="btn"
+              disabled={!tab.connId || run?.running}
+              onClick={() => explainCurrent()}
+              title={t("Show the execution plan of the statement at cursor ({shortcut})", { shortcut: "Ctrl+Shift+E" })}
+            >
+              <ListTree size={14} /> {t("Explain")}
+            </button>
+            {canAnalyze && (
+              <button
+                className={`btn btn-ghost btn-toggle ${analyze ? "on" : ""}`}
+                aria-pressed={analyze}
+                onClick={toggleAnalyze}
+                title={
+                  connection?.kind === "postgres"
+                    ? t("Analyze: Explain also runs the statement, for the actual times and row counts. On PostgreSQL it runs in a transaction that is rolled back.")
+                    : t("Analyze: Explain also runs the statement, for the actual times and row counts. Only SELECT statements are analyzed on MySQL / MariaDB.")
+                }
+              >
+                <Gauge size={14} /> {t("Analyze")}
+              </button>
+            )}
+            <button
               className="btn btn-ghost"
               onClick={() => editor.current?.format()}
               onContextMenu={formatMenu}
@@ -381,6 +432,15 @@ export function Workspace(p: Props) {
                 key={tab.id}
                 paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
                 editing={tab.connId ? { tabId: tab.id, connId: tab.connId, onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
+                onExplainAgain={
+                  run?.sql && tab.connId
+                    ? (withAnalyze) => {
+                        if (withAnalyze !== analyze) toggleAnalyze();
+                        p.onExplain(tab.id, run.sql!, withAnalyze);
+                      }
+                    : undefined
+                }
+                canAnalyze={canAnalyze}
               />
             </div>
           </div>
@@ -420,6 +480,24 @@ function Elapsed({ since }: { since?: number }) {
   return <span className="elapsed">{s < 60 ? `${s.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`}</span>;
 }
 
+const ANALYZE_KEY = "rustgrip.explainAnalyze";
+
+function readFlag(key: string) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(key: string, on: boolean) {
+  try {
+    localStorage.setItem(key, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
 function readSplit() {
   try {
     const v = Number(localStorage.getItem("rustgrip.split"));
@@ -448,7 +526,7 @@ function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewCo
       </div>
       <div className="shortcuts">
         <kbd>Ctrl</kbd>+<kbd>Enter</kbd> {t("run statement")} · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> {t("run all")} · <kbd>Ctrl</kbd>+<kbd>T</kbd> {t("new console")} ·{" "}
-        <kbd>Ctrl</kbd>+<kbd>W</kbd> {t("close")}
+        <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> {t("explain")} · <kbd>Ctrl</kbd>+<kbd>W</kbd> {t("close")}
       </div>
     </div>
   );

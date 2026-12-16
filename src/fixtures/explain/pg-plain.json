@@ -1,0 +1,85 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Sort",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 2502.27,
+      "Total Cost": 2502.28,
+      "Plan Rows": 2,
+      "Plan Width": 43,
+      "Sort Key": ["(count(*)) DESC"],
+      "Plans": [
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Hashed",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 2502.24,
+          "Total Cost": 2502.26,
+          "Plan Rows": 2,
+          "Plan Width": 43,
+          "Group Key": ["u.country"],
+          "Planned Partitions": 0,
+          "Plans": [
+            {
+              "Node Type": "Hash Join",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Join Type": "Inner",
+              "Startup Cost": 516.89,
+              "Total Cost": 2441.91,
+              "Plan Rows": 8044,
+              "Plan Width": 7,
+              "Inner Unique": true,
+              "Hash Cond": "(o.user_id = u.id)",
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "orders",
+                  "Alias": "o",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 1887.00,
+                  "Plan Rows": 14480,
+                  "Plan Width": 8,
+                  "Filter": "(status = 'open'::text)"
+                },
+                {
+                  "Node Type": "Hash",
+                  "Parent Relationship": "Inner",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Startup Cost": 378.00,
+                  "Total Cost": 378.00,
+                  "Plan Rows": 11111,
+                  "Plan Width": 7,
+                  "Plans": [
+                    {
+                      "Node Type": "Seq Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": false,
+                      "Async Capable": false,
+                      "Relation Name": "users",
+                      "Alias": "u",
+                      "Startup Cost": 0.00,
+                      "Total Cost": 378.00,
+                      "Plan Rows": 11111,
+                      "Plan Width": 7,
+                      "Filter": "(email ~~ 'u1%'::text)"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

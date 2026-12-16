@@ -1,0 +1,76 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.366950945,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "users",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY", "users_country"],
+          "key": "users_country",
+          "key_length": "15",
+          "used_key_parts": ["country", "id"],
+          "loops": 1,
+          "rows": 29,
+          "cost": 0.006690905,
+          "filtered": 100,
+          "attached_condition": "users.`id` < 300 and users.country = 'FR'",
+          "using_index": true
+        }
+      },
+      {
+        "table": {
+          "table_name": "u",
+          "access_type": "eq_ref",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "ref": ["rustgrip_explain.users.id"],
+          "loops": 29,
+          "rows": 1,
+          "cost": 0.04969556,
+          "filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "o",
+          "access_type": "ref",
+          "possible_keys": ["orders_user_idx"],
+          "key": "orders_user_idx",
+          "key_length": "4",
+          "used_key_parts": ["user_id"],
+          "ref": ["rustgrip_explain.users.id"],
+          "loops": 29,
+          "rows": 5,
+          "cost": 0.31056448,
+          "filtered": 100,
+          "attached_condition": "o.total > (subquery#3)"
+        }
+      }
+    ],
+    "subqueries": [
+      {
+        "query_block": {
+          "select_id": 3,
+          "cost": 16.5627422,
+          "nested_loop": [
+            {
+              "table": {
+                "table_name": "orders",
+                "access_type": "ALL",
+                "loops": 1,
+                "rows": 100035,
+                "cost": 16.5627422,
+                "filtered": 100,
+                "attached_condition": "orders.`status` = 'open'"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
