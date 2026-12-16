@@ -1,0 +1,197 @@
+/* SQL editor tools: query parameters, dangerous statement confirmation, live templates,
+   inspections and go to definition. */
+
+.modal.params-modal {
+  width: min(540px, calc(100vw - 32px));
+}
+.params-sql {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 96px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.params-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.params-row {
+  display: grid;
+  grid-template-columns: minmax(64px, max-content) 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.params-name {
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.params-row .text-input {
+  min-width: 0;
+  width: 100%;
+}
+.params-row .text-input:disabled {
+  opacity: 0.55;
+}
+.params-null {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.params-hint {
+  font-size: 11.5px;
+  color: var(--fg-3);
+  line-height: 1.5;
+}
+
+/* Statements asked about before they run. */
+.danger-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.danger-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.danger-why {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--err, #ef4444);
+}
+.danger-sql {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 72px;
+  overflow: auto;
+}
+.danger-off {
+  margin-top: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+/* Live templates editor. */
+.modal.templates-modal {
+  width: min(760px, calc(100vw - 32px));
+}
+.templates-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 14px;
+  min-height: 320px;
+}
+.templates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  max-height: 52vh;
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.templates-group {
+  margin: 8px 0 4px;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-3);
+}
+.templates-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-2);
+  text-align: left;
+  cursor: pointer;
+}
+.templates-item:hover {
+  background: rgba(var(--tint), 0.05);
+}
+.templates-item.on {
+  background: rgba(var(--tint), 0.09);
+  color: var(--fg);
+}
+.templates-item .mono {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.templates-item .desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.templates-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.templates-form .text-input {
+  min-width: 0;
+}
+.templates-body {
+  min-height: 150px;
+  padding: 8px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  resize: vertical;
+  outline: none;
+}
+.templates-body:focus {
+  border-color: var(--accent);
+}
+.templates-body:read-only {
+  color: var(--fg-2);
+}
+.templates-help {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--fg-3);
+}
+.templates-help code {
+  font-family: var(--mono);
+  color: var(--fg-2);
+}
+
+/* Go to definition: the column it opened the Structure tab for. */
+.struct-table tr.def-target td {
+  animation: def-flash 2.4s ease-out;
+}
+@keyframes def-flash {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+}

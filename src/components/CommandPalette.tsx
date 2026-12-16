@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -10,6 +10,7 @@ import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
 import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
+import { guardsEnabled, setGuardsEnabled } from "../sqlGuards";
 
 const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog"]);
 
@@ -184,6 +185,11 @@ export function CommandPalette(p: Props) {
       [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],
       [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
+      [
+        guardsEnabled() ? t("Don't ask before DELETE / UPDATE without WHERE, TRUNCATE and DROP") : t("Ask before DELETE / UPDATE without WHERE, TRUNCATE and DROP"),
+        <ShieldAlert size={14} />,
+        () => setGuardsEnabled(!guardsEnabled()),
+      ],
       ...LANGS.filter((l) => l.id !== getLang()).map(
         (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
       ),
