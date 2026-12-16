@@ -100,7 +100,7 @@ fn selects_read_keys_in_byte_order() {
     );
     assert_eq!(hints, [Hint::Plain, Hint::Numeric, Hint::Plain]);
     let (my, _) = Plan::select(Dialect::MySql, &t, &names, &["varchar".into(), "decimal".into(), "int".into()], 1);
-    assert_eq!(my, "SELECT `code`, `n`, `addr` FROM `app`.`t` ORDER BY CAST(`code` AS BINARY)");
+    assert_eq!(my, "SELECT `code`, `n`, `addr` FROM `app`.`t` ORDER BY CAST(CONVERT(`code` USING utf8mb4) AS BINARY)");
     let (lite, _) = Plan::select(Dialect::Sqlite, &t, &names, &["text".into(), "".into(), "".into()], 1);
     assert_eq!(lite, r#"SELECT "code", "n", "addr" FROM "app"."t" ORDER BY "code" COLLATE BINARY"#);
 }

@@ -272,6 +272,8 @@ pub fn display(v: &V) -> Value {
 enum Hint {
     Plain,
     Numeric,
+    /// JSON stored as text (MariaDB): compared as a document.
+    Json,
 }
 
 macro_rules! v_cascade {
@@ -305,10 +307,17 @@ fn sqlite_v(row: &SqliteRow, i: usize) -> V {
 }
 
 fn mysql_v(row: &MySqlRow, i: usize) -> V {
-    if row.column(i).type_info().name() == "FLOAT"
+    let ty = row.column(i).type_info().name();
+    if ty == "FLOAT"
         && let Ok(v) = row.try_get::<Option<f32>, _>(i)
     {
         return v.map(V::F32).unwrap_or(V::Null);
+    }
+    // As the server writes it: sqlx's Decimal rounds what has more than 28 digits.
+    if ty == "DECIMAL"
+        && let Ok(v) = row.try_get_unchecked::<Option<String>, _>(i)
+    {
+        return v.map(V::Text).unwrap_or(V::Null);
     }
     v_cascade!(row, i;
         i64 => |v| V::Int(v as i128),
@@ -360,6 +369,10 @@ fn fix(v: V, hint: Hint) -> V {
     match (hint, v) {
         (Hint::Numeric, V::Text(s)) => match Decimal::from_str_exact(s.trim()) {
             Ok(d) => V::Dec(d),
+            Err(_) => V::Text(s),
+        },
+        (Hint::Json, V::Text(s)) => match serde_json::from_str::<Value>(&s) {
+            Ok(j) => V::Json(j),
             Err(_) => V::Text(s),
         },
         (_, v) => v,
@@ -666,6 +679,15 @@ async fn table_columns(s: &Session, t: &TableRef) -> Result<Vec<Col>> {
              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
         }
+        // MariaDB's JSON is a LONGTEXT checked by json_valid(): compared as JSON too.
+        Dialect::MySql if s.version.contains("MariaDB") => {
+            "SELECT c.COLUMN_NAME, CASE WHEN c.DATA_TYPE = 'longtext' AND EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS k \
+                 WHERE k.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME \
+                   AND k.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) THEN 'json' ELSE c.DATA_TYPE END, \
+               CASE WHEN c.EXTRA LIKE '%STORED GENERATED%' OR c.EXTRA LIKE '%VIRTUAL GENERATED%' \
+                 OR c.EXTRA LIKE '%PERSISTENT GENERATED%' THEN 'YES' ELSE 'NO' END, 'NO' \
+             FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ? ORDER BY c.ORDINAL_POSITION"
+        }
         Dialect::MySql => {
             "SELECT COLUMN_NAME, DATA_TYPE, CASE WHEN EXTRA LIKE '%STORED GENERATED%' OR EXTRA LIKE '%VIRTUAL GENERATED%' \
                OR EXTRA LIKE '%PERSISTENT GENERATED%' THEN 'YES' ELSE 'NO' END, 'NO' \
@@ -745,7 +767,11 @@ impl Plan {
                     (format!("{col}::text"), Hint::Plain, format!("{col}::text COLLATE \"C\" NULLS FIRST"))
                 }
                 Dialect::MySql if ty == "decimal" => (col.clone(), Hint::Numeric, col.clone()),
-                Dialect::MySql if my_text_like(ty) => (col.clone(), Hint::Plain, format!("CAST({col} AS BINARY)")),
+                Dialect::MySql if ty == "json" => (col.clone(), Hint::Json, col.clone()),
+                // Bytes of UTF-8, whatever the column's character set.
+                Dialect::MySql if my_text_like(ty) => {
+                    (col.clone(), Hint::Plain, format!("CAST(CONVERT({col} USING utf8mb4) AS BINARY)"))
+                }
                 Dialect::MySql => (col.clone(), Hint::Plain, col.clone()),
                 Dialect::Sqlite => (col.clone(), Hint::Plain, format!("{col} COLLATE BINARY")),
             };
@@ -1458,3 +1484,7 @@ pub async fn save_full(
 #[cfg(test)]
 #[path = "datacmp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "datacmp_live_tests.rs"]
+mod live_tests;
