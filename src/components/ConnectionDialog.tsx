@@ -158,7 +158,9 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
   const jump = ssh?.jump ?? null;
   const setJump = (patch: Partial<JumpHost>) => ssh && jump && set({ ssh: { ...ssh, jump: { ...jump, ...patch } } });
   const redis = cfg.kind === "redis";
-  const tls = cfg.sslMode ?? (redis ? "disable" : "prefer");
+  // Redis has no "if available": a Redis connection still set to it (picked from a Docker
+  // container while another kind was selected, an older config) connects in clear, so it shows "Off".
+  const tls = redis && (cfg.sslMode ?? "prefer") === "prefer" ? "disable" : (cfg.sslMode ?? "prefer");
   const remote = !ssh && !["", "localhost", "127.0.0.1", "::1"].includes(cfg.host.trim().toLowerCase());
   const storedHint = editing ? t("•••••• (stored, type to change)") : "";
 
