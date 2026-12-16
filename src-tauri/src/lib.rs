@@ -4,6 +4,7 @@ mod docker;
 mod error;
 mod redis_cmd;
 mod redis_db;
+mod tls;
 mod tunnel;
 mod ui_state;
 
