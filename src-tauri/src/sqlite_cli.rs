@@ -96,10 +96,10 @@ pub enum FileState {
 pub fn parse_file_state(s: &str) -> Option<FileState> {
     let parts: Vec<&str> = s.trim().split(':').collect();
     let flag = |i: usize| parts.get(i).map(|p| *p == "1");
-    match parts.first()? {
-        &"dir" => Some(FileState::Directory),
-        &"missing" => Some(FileState::Missing { dir_writable: flag(1)? }),
-        &"exists" => Some(FileState::Exists { readable: flag(1)?, writable: flag(2)?, dir_writable: flag(3)? }),
+    match *parts.first()? {
+        "dir" => Some(FileState::Directory),
+        "missing" => Some(FileState::Missing { dir_writable: flag(1)? }),
+        "exists" => Some(FileState::Exists { readable: flag(1)?, writable: flag(2)?, dir_writable: flag(3)? }),
         _ => None,
     }
 }
@@ -622,7 +622,7 @@ fn unistr(s: &str) -> Option<String> {
 }
 
 fn decode_hex(hex: &[u8]) -> Option<Vec<u8>> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return None;
     }
     hex.chunks(2).map(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok()).collect()

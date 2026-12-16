@@ -655,7 +655,7 @@ impl Remote {
         let (version, journal) = proc.go(&resolved, access).await?;
         let mut summary = format!("SQLite {version} over SSH · {resolved}");
         if journal.eq_ignore_ascii_case("wal") {
-            summary.push_str(" · WAL");
+            summary.push_str(" · WAL mode (its -wal and -shm files sit next to it)");
         }
         match access {
             Access::ReadWrite => {}

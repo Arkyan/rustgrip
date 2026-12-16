@@ -902,6 +902,20 @@ kbd {
   background: var(--accent-bg);
   color: var(--fg);
 }
+/* SQLite: local file / on a server over SSH */
+.seg {
+  display: flex;
+  gap: 6px;
+}
+.seg .btn {
+  flex: 1;
+  justify-content: center;
+}
+.seg .btn.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--fg);
+}
 .kind-docker {
   border-style: dashed;
 }

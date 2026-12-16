@@ -47,6 +47,29 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   for MySQL / MariaDB / Postgres, with an unencrypted PEM key)
 - **SSH tunnels** (russh, password, private key or SSH agent (OpenSSH agent / Pageant on Windows, `SSH_AUTH_SOCK`
   elsewhere), optional jump host (ProxyJump), host keys *trust-on-first-use* with a mismatch alert, jump host included)
+- **SQLite over SSH**: open a SQLite file that lives on a server (a Laravel `database/database.sqlite` on a dev
+  server, say) without copying it. In the connection dialog, pick SQLite, then *On a server, over SSH*: the path of
+  the file on the server (absolute, `~/...`, or relative to the SSH user's home), the SSH settings (password, key or
+  agent, jump host, host key check, as for tunnels) and optionally the `sqlite3` binary to use. RustGrip runs the
+  server's own `sqlite3` command-line tool (3.28 or later) over SSH and talks to it; the file never leaves the server.
+  - *Test* says which SQLite version runs, the absolute path the file resolved to, whether it's in WAL mode, and
+    whether it's writable, and if not, why: the file isn't writable, or its folder isn't (SQLite writes its journal,
+    `-wal` and `-shm` files next to the database, so writing needs both). A missing file is an error, unless
+    *Create the database file if it doesn't exist* is ticked.
+  - The server needs `sqlite3`, which PHP's `pdo_sqlite` doesn't provide: `sudo apt install sqlite3` (Debian /
+    Ubuntu), `sudo dnf install sqlite` (RHEL / Fedora), `apk add sqlite` (Alpine). The SSH user's login shell must
+    be able to run `sh -c '...'` (bash, dash, ash, zsh...).
+  - Another program (the application) can keep using the database: every session waits up to 5 s for a lock
+    (`.timeout 5000`) before reporting *database is locked*, and WAL databases are read without waiting for writers.
+  - Everything local SQLite offers works the same: consoles (their session state kept), schema tree, data editor,
+    structure editor and table rebuilds, DDL view, ER diagram, query builder, schema compare, exports, dumps, CSV
+    import (from a file on this computer), autocompletion, results past the row cap, editable console results.
+  - Differences: *Stop* ends the remote `sqlite3` process (the only way to interrupt it), so an open transaction is
+    rolled back and the temp tables, `ATTACH`es and `PRAGMA` settings of that console are reset (the result says so);
+    a dropped SSH connection is reported once, and the next query reconnects. The shell's dot-commands (`.tables`,
+    `.import`...) aren't available: use SQL. Text values containing a NUL character are cut at the NUL when read
+    (the shell prints C strings; BLOBs are exact). Results from temp tables or attached databases aren't editable in
+    place. There's no *Browse* button for a path on the server.
 - **Docker detection**: lists running MySQL/MariaDB/Postgres containers and pre-fills port, user, password and database from their env vars
 - **Connection folders** (one per project): drag connections between folders, rename / delete a folder (its
   connections stay). *Duplicate* a connection to reach the same server with another user or database.
@@ -192,6 +215,27 @@ columns, editable results, schema compare round trip) run on each server named b
 `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a` and `rustgrip_cmp_b`. The mutual TLS test also needs
 `RUSTGRIP_TEST_MY_MTLS_CERTS`: see `mysql_client_certificates` in `src-tauri/src/my_live_tests.rs`.
 
+SQLite over SSH tests (`src-tauri/src/sqlite_ssh_live_tests.rs`: connection checks and their messages, missing or
+too old `sqlite3`, missing / read-only files and folders, hostile paths, every value type byte for byte against local
+SQLite, empty results' columns, scripts failing midway, console state, data editor quoting, rebuilds, exports, dumps,
+CSV import, Stop, reconnection, paging, busy timeout and WAL) run when `RUSTGRIP_TEST_SQLITE_SSH` names an SSH server
+with `sh` and `sqlite3`, e.g. `RUSTGRIP_TEST_SQLITE_SSH=127.0.0.1:52222`, user in `RUSTGRIP_TEST_SQLITE_SSH_USER`
+(default `rg`), password in `RUSTGRIP_TEST_SQLITE_SSH_PASSWORD`, and optionally a private key the server accepts in
+`RUSTGRIP_TEST_SQLITE_SSH_KEY`. Each test works in its own folder under `~/rgtest/` and removes it. A container that
+fits (add your public key to `/home/rg/.ssh/authorized_keys` for the key test):
+
+```dockerfile
+FROM alpine:3.20
+RUN apk add --no-cache openssh sqlite && ssh-keygen -A \
+ && adduser -D -s /bin/sh rg && echo 'rg:rgpass' | chpasswd \
+ && sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+CMD ["/usr/sbin/sshd", "-D", "-e"]
+```
+
+```bash
+docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222:22 rg-sqlssh
+```
+
 ## CI/CD
 
 - **CI** (`.github/workflows/ci.yml`, every push / PR): TypeScript typecheck, Vitest, build, `npm audit`,
@@ -227,7 +271,11 @@ src-tauri/src/
   rebuild.rs  SQLite table rebuild (CREATE TABLE parser, 12-step procedure)
   snapshot.rs whole-schema structure in a few catalog queries (schema compare)
   pgdump.rs   Postgres schema dumps: types, functions, views, triggers, dependency order
-  tunnel.rs   SSH local port forwarding (russh, direct-tcpip)
+  tunnel.rs   SSH connections (russh) and local port forwarding (direct-tcpip)
+  sqlite_ssh.rs  SQLite over SSH: the remote sqlite3 processes (console / app), Stop, reconnection,
+              result paging, editable results (schema replayed in a local in-memory SQLite)
+  sqlite_cli.rs  its protocol with sqlite3: launcher, statement framing, `.mode quote` parsing,
+              SQL literals and inlined parameters, error messages
   docker.rs   container detection (bollard)
 src/
   App.tsx                 global state, consoles, shortcuts
@@ -272,6 +320,7 @@ src/
 - [x] SSH agent / ProxyJump
 - [x] TLS client certificates
 - [x] Pagination of large results (server-side cursor) instead of the 10k cap
+- [x] SQLite over SSH (the server's `sqlite3`, no copy)
 - [ ] Redis, MongoDB, ClickHouse
 
 ## Security

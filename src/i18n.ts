@@ -124,6 +124,46 @@ const BACKEND: [RegExp, string][] = [
   [/^The server rejected the client certificate \((\w+)\)$/, "Le serveur a refusé le certificat client ($1)"],
   [/^CSV: ([\s\S]*)$/, "CSV : $1"],
   [/^Statement (\d+) failed: ([\s\S]*)$/, "L'instruction $1 a échoué : $2"],
+  // SQLite over SSH
+  [
+    /^SQLite over SSH: the sqlite3 process on the server ended \(([\s\S]*)\)\. The session will be reopened[\s\S]*$/,
+    "SQLite via SSH : le processus sqlite3 du serveur s'est arrêté ($1). La session sera rouverte à la prochaine requête : une transaction ouverte a été annulée, et les tables temporaires, bases attachées (ATTACH) et réglages PRAGMA sont perdus.",
+  ],
+  [
+    /^SQLite over SSH: the SSH connection was lost \(([\s\S]*)\)\. The session will be reopened[\s\S]*$/,
+    "SQLite via SSH : la connexion SSH a été perdue ($1). La session sera rouverte à la prochaine requête : une transaction ouverte a été annulée, et les tables temporaires, bases attachées (ATTACH) et réglages PRAGMA sont perdus.",
+  ],
+  [
+    /^SQLite over SSH: [^.]*\. The session will be reopened on the next query: an open transaction was rolled back, and temporary tables, ATTACHed databases and PRAGMA settings are gone\.$/,
+    "SQLite via SSH : la connexion ou le processus sqlite3 du serveur a été perdu. La session sera rouverte à la prochaine requête : une transaction ouverte a été annulée, et les tables temporaires, bases attachées (ATTACH) et réglages PRAGMA sont perdus.",
+  ],
+  [
+    /^The sqlite3 command-line tool isn't installed on the server \(or isn't in the PATH of (.+?)\)\. [\s\S]*$/,
+    "L'outil en ligne de commande sqlite3 n'est pas installé sur le serveur (ou n'est pas dans le PATH de $1). Le pdo_sqlite de PHP ne le contient pas. Installez-le (Debian / Ubuntu : sudo apt install sqlite3, RHEL / Fedora : sudo dnf install sqlite, Alpine : apk add sqlite), ou indiquez le chemin d'un binaire sqlite3 dans « Binaire sqlite3 ».",
+  ],
+  [/^(.+) wasn't found on the server \(or isn't executable by (.+)\)$/, "$1 est introuvable sur le serveur (ou n'est pas exécutable par $2)"],
+  [
+    /^sqlite3 (\S+) on the server is too old: RustGrip needs (\S+) or later \(install a newer sqlite3, or give the path of one in "sqlite3 binary"\)$/,
+    "sqlite3 $1 sur le serveur est trop ancien : RustGrip a besoin de la version $2 ou plus récente (installez un sqlite3 plus récent, ou indiquez le chemin d'un autre dans « Binaire sqlite3 »)",
+  ],
+  [/^(.+) is a folder on the server, not a database file$/, "$1 est un dossier sur le serveur, pas un fichier de base de données"],
+  [
+    /^(.+) doesn't exist on the server\. Check the path, or tick "Create the database file if it doesn't exist" to start a new database there\.$/,
+    "$1 n'existe pas sur le serveur. Vérifiez le chemin, ou cochez « Créer le fichier de base de données s'il n'existe pas » pour y démarrer une nouvelle base.",
+  ],
+  [/^(.+) doesn't exist, and (.+?) can't create it: the folder (.+) isn't writable$/, "$1 n'existe pas, et $2 ne peut pas le créer : le dossier $3 n'est pas accessible en écriture"],
+  [
+    /^(.+) isn't readable by (.+?) \(check its owner and permissions with ls -l on the server\)$/,
+    "$1 n'est pas lisible par $2 (vérifiez son propriétaire et ses droits avec ls -l sur le serveur)",
+  ],
+  [/^Can't read (.+?) as a SQLite database: ([\s\S]*)$/, "Impossible de lire $1 comme une base SQLite : $2"],
+  [/^Couldn't start sqlite3 on the server: ([\s\S]*)$/, "Impossible de lancer sqlite3 sur le serveur : $1"],
+  [/^No answer from the SSH server (.+) within (\d+) s$/, "Pas de réponse du serveur SSH $1 en $2 s"],
+  [
+    /^([\s\S]*): another process \(the application\?\) kept the database locked for more than (\d+) s\. Try again\.$/,
+    "$1 : un autre processus (l'application ?) a gardé la base verrouillée plus de $2 s. Réessayez.",
+  ],
+  [/^No value for parameter \?(\d+)$/, "Aucune valeur pour le paramètre ?$1"],
   // SQLite table rebuild
   [/^Can't rebuild this table: its SQL couldn't be read \(([\s\S]*)\)$/, "Impossible de reconstruire cette table : son SQL n'a pas pu être lu ($1)"],
   [/^Unknown column "(.+)"$/, "Colonne « $1 » inconnue"],
@@ -144,6 +184,19 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  "SQLite over SSH needs the SSH server's settings": "SQLite via SSH a besoin des réglages du serveur SSH",
+  "Query cancelled. Stopping a query ends the remote sqlite3 process: an open transaction was rolled back, and temporary tables, ATTACHed databases and PRAGMA settings were reset. The next query starts a new one.":
+    "Requête annulée. Arrêter une requête met fin au processus sqlite3 distant : une transaction ouverte a été annulée, et les tables temporaires, bases attachées (ATTACH) et réglages PRAGMA ont été réinitialisés. La prochaine requête en démarre un nouveau.",
+  "The SSH server didn't run the sqlite3 launcher in time (20 s)": "Le serveur SSH n'a pas lancé sqlite3 à temps (20 s)",
+  "Enter the path of the database file on the server": "Saisissez le chemin du fichier de base de données sur le serveur",
+  "The path of the database file can't contain line breaks": "Le chemin du fichier de base de données ne peut pas contenir de saut de ligne",
+  "The path names the home folder: add the database file's name": "Le chemin désigne le dossier personnel : ajoutez le nom du fichier de base de données",
+  "Only ~/ (your own home folder) is understood in the path: write the full path instead":
+    "Seul ~/ (votre propre dossier personnel) est compris dans le chemin : écrivez plutôt le chemin complet",
+  "The path names a folder: add the database file's name": "Le chemin désigne un dossier : ajoutez le nom du fichier de base de données",
+  "SQL sent over SSH can't contain NUL characters": "Le SQL envoyé via SSH ne peut pas contenir de caractère NUL",
+  "sqlite3 dot-commands (.tables, .schema...) aren't available here: use SQL (e.g. SELECT name FROM sqlite_master)":
+    "Les commandes point de sqlite3 (.tables, .schema...) ne sont pas disponibles ici : utilisez du SQL (par ex. SELECT name FROM sqlite_master)",
   "Not connected": "Non connecté",
   "Unknown connection": "Connexion inconnue",
   "No SQLite file selected": "Aucun fichier SQLite choisi",
@@ -182,7 +235,24 @@ const BACKEND_EXACT: Record<string, string> = {
 
 export function translateBackend(msg: string): string {
   if (lang !== "fr") return msg;
+  if (/^(SQLite|sqlite3) \S+ over SSH · /.test(msg)) return remoteSummary(msg);
   if (msg in BACKEND_EXACT) return BACKEND_EXACT[msg];
   for (const [re, out] of BACKEND) if (re.test(msg)) return msg.replace(re, out);
   return msg;
+}
+
+/** What testing a SQLite-over-SSH connection found: "SQLite 3.45.3 over SSH · /path · WAL mode (…) · read-only: …". */
+function remoteSummary(msg: string): string {
+  const parts: [RegExp, string][] = [
+    [/^SQLite (\S+) over SSH/, "SQLite $1 via SSH"],
+    [/^sqlite3 (\S+) over SSH/, "sqlite3 $1 via SSH"],
+    [/ doesn't exist yet: it will be created when you connect$/, " n'existe pas encore : il sera créé à la connexion"],
+    [/ · WAL mode \(its -wal and -shm files sit next to it\)/, " · mode WAL (ses fichiers -wal et -shm sont à côté)"],
+    [/ · read-only: the file isn't writable by (.+)$/, " · lecture seule : le fichier n'est pas accessible en écriture pour $1"],
+    [
+      / · read-only: its folder isn't writable by (.+?) \(SQLite writes its journal \/ WAL files next to the database\)$/,
+      " · lecture seule : son dossier n'est pas accessible en écriture pour $1 (SQLite écrit ses fichiers de journal / WAL à côté de la base)",
+    ],
+  ];
+  return parts.reduce((m, [re, out]) => m.replace(re, out), msg);
 }
