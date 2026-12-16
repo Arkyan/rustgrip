@@ -169,5 +169,6 @@ Versions come from the commit messages, written as [conventional commits](https:
 
 **Automatic updates**: the app checks `latest.json` on the latest GitHub release at startup and every 6 hours,
 checks its minisign signature against the public key in `tauri.conf.json`, then offers *Install & restart* (also
-`Ctrl+K` → *Check for updates*). This needs the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and downloads only work once the repository is public.
+`Ctrl+K` → *Check for updates*). The installers are signed with `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, secrets of the `release` environment: only `master` can use it, and each
+release build waits for a maintainer's approval.

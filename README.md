@@ -146,6 +146,10 @@ jump hosts, paging of large results, SQLite over SSH, execution plans, SQL forma
 
 Next: ClickHouse.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
