@@ -49,7 +49,8 @@ A fast, modern database client: a lightweight alternative to DataGrip.
   elsewhere), optional jump host (ProxyJump), host keys *trust-on-first-use* with a mismatch alert, jump host included)
 - **Redis** (and Valkey): host / port, optional ACL user, password in the keychain, database number, the same TLS
   modes, CA and client certificates as the SQL databases (no "if available" mode: a Redis port is plain or TLS), SSH
-  tunnel and jump host, Docker detection. The connection tree lists the databases with their key counts.
+  tunnel and jump host, Docker detection. The connection tree lists the databases with their key counts. Tested
+  with Redis 7.4 and Valkey 8.1.
   - **Key browser** (a tab per database): filter by text or glob pattern and by type; keys are read with `SCAN`, a
     thousand at a time with *Load more* (never `KEYS`), grouped by `:` in folders with the count of loaded keys, each
     with its type, TTL and memory size (`MEMORY USAGE` when the server allows it). Virtualized, so large key spaces
