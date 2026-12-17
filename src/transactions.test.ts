@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-const { NO_TX, defaultTxMode, nextTx, ranStatements, setDefaultTxMode, setTxAsker, settleTransactions, txLabel, txStore } = await import("./transactions");
+const { NO_TX, defaultTxMode, nextTx, ranStatements, refreshTx, setDefaultTxMode, setTxAsker, setTxFailureAsker, settleTransactions, txLabel, txStore } =
+  await import("./transactions");
 
 const open = { open: true, aborted: false };
 const aborted = { open: true, aborted: true };
@@ -15,6 +16,7 @@ describe("console transactions", () => {
     txStore.clear("b");
     invoke.mockReset();
     setTxAsker(null);
+    setTxFailureAsker(null);
   });
 
   it("counts the statements run while a transaction is open", () => {
@@ -80,13 +82,58 @@ describe("console transactions", () => {
     expect(await settleTransactions(["a"], (id) => id, "quit")).toBe(false);
     expect(invoke).not.toHaveBeenCalled();
 
+    // The session is still there but Rollback fails (a network drop): closing a console stops.
     setTxAsker(async () => "rollback");
     invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "end_transaction") throw "Not connected";
-      return open;
+      if (cmd === "end_transaction") throw "Connection reset";
+      return null; // tx_state: unknown
     });
-    expect(await settleTransactions(["a"], (id) => id, "disconnect")).toBe(false);
+    const anyway = vi.fn(async () => false);
+    setTxFailureAsker(anyway);
+    expect(await settleTransactions(["a"], (id) => id, "close")).toBe(false);
+    expect(anyway).not.toHaveBeenCalled();
     expect(txStore.get("a").open).toBe(true);
+  });
+
+  it("lets the user disconnect or quit anyway when ending the transaction fails", async () => {
+    txStore.update("a", open, 1);
+    setTxAsker(async () => "rollback");
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "end_transaction") throw "Connection reset";
+      return null; // tx_state: unknown, the transaction may still be open
+    });
+    // Cancelled: nothing happens, the transaction is still shown.
+    const anyway = vi.fn(async () => false);
+    setTxFailureAsker(anyway);
+    expect(await settleTransactions(["a"], (id) => `conn ${id}`, "disconnect")).toBe(false);
+    expect(anyway).toHaveBeenCalledWith("conn a", "Connection reset", "disconnect");
+    expect(txStore.get("a").open).toBe(true);
+    // Confirmed: goes on, and the transaction is forgotten.
+    anyway.mockResolvedValue(true);
+    expect(await settleTransactions(["a"], (id) => `conn ${id}`, "quit")).toBe(true);
+    expect(anyway).toHaveBeenLastCalledWith("conn a", "Connection reset", "quit");
+    expect(txStore.get("a")).toBe(NO_TX);
+  });
+
+  it("goes on without asking when the session is gone", async () => {
+    txStore.update("a", open, 1);
+    setTxAsker(async () => "rollback");
+    const anyway = vi.fn(async () => false);
+    setTxFailureAsker(anyway);
+    invoke.mockRejectedValue("Not connected");
+    expect(await settleTransactions(["a"], (id) => id, "disconnect")).toBe(true);
+    expect(anyway).not.toHaveBeenCalled();
+    expect(txStore.get("a")).toBe(NO_TX);
+  });
+
+  it("forgets the transaction of a session that closed", async () => {
+    txStore.update("a", open, 1);
+    invoke.mockResolvedValue(null);
+    await refreshTx("a");
+    expect(txStore.get("a").open).toBe(true); // unknown: kept
+    invoke.mockRejectedValue("Not connected");
+    await refreshTx("a");
+    expect(txStore.get("a")).toBe(NO_TX);
   });
 
   it("remembers the mode of new consoles", () => {

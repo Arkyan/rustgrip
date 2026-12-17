@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, CircleAlert, GitCommitVertical, Undo2 } from "lucide-react";
 import { commands } from "../history";
 import { t, tn } from "../i18n";
-import { defaultTxMode, endTx, setDefaultTxMode, setTxAsker, settleTransactions, subscribeDefaultTxMode, txLabel, txStore, type TxMode } from "../transactions";
-import { choiceDialog } from "./Dialogs";
+import { defaultTxMode, endTx, setDefaultTxMode, setTxAsker, setTxFailureAsker, settleTransactions, subscribeDefaultTxMode, txLabel, txStore, type TxMode } from "../transactions";
+import { choiceDialog, confirmDialog } from "./Dialogs";
 import { openMenu } from "./ContextMenu";
 
 // The question asked before a transaction would be lost (closing, disconnecting, quitting, Auto).
@@ -37,6 +37,21 @@ setTxAsker(async (name, info, action) => {
   });
   return choice === "commit" || choice === "rollback" ? choice : null;
 });
+
+// Commit or Rollback failed (the session may be gone): disconnect or quit anyway?
+setTxFailureAsker((name, error, action) =>
+  confirmDialog({
+    title: t("Couldn't end the transaction on {name}", { name }),
+    message: (
+      <>
+        <p>{error}</p>
+        <p>{t("The connection may be lost. What wasn't committed is lost with the session.")}</p>
+      </>
+    ),
+    confirmLabel: action === "quit" ? t("Quit anyway") : t("Disconnect anyway"),
+    danger: true,
+  }),
+);
 
 export const useTx = (connId: string | null | undefined) => useSyncExternalStore(txStore.subscribe, () => txStore.get(connId));
 

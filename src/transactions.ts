@@ -80,7 +80,8 @@ export async function refreshTx(connId: string) {
   try {
     txStore.update(connId, await txApi.state(connId));
   } catch {
-    /* not connected: nothing to show */
+    // No SQL session (it closed): no transaction either.
+    txStore.clear(connId);
   }
 }
 
@@ -93,18 +94,24 @@ export const onSessionDrained = (l: (connId: string) => void) => {
 };
 export const sessionDrained = (connId: string) => drainListeners.forEach((l) => l(connId));
 
-/** Commit or Rollback. False if it failed (said in a toast). */
-export async function endTx(connId: string, commit: boolean): Promise<boolean> {
+/** Commit or Rollback: null when done, else the error. */
+async function tryEndTx(connId: string, commit: boolean): Promise<string | null> {
   sessionDrained(connId);
   try {
     txStore.update(connId, (await txApi.end(connId, commit)) ?? { open: false, aborted: false });
     toast.success(commit ? t("Transaction committed") : t("Transaction rolled back"));
-    return true;
+    return null;
   } catch (e) {
-    toast.error(errorMessage(e));
     await refreshTx(connId);
-    return false;
+    return errorMessage(e);
   }
+}
+
+/** Commit or Rollback. False if it failed (said in a toast). */
+export async function endTx(connId: string, commit: boolean): Promise<boolean> {
+  const error = await tryEndTx(connId, commit);
+  if (error !== null) toast.error(error);
+  return error === null;
 }
 
 // ---- the mode -------------------------------------------------------------
@@ -144,15 +151,36 @@ export const setTxAsker = (f: typeof ask) => {
   ask = f;
 };
 
+/** Commit or Rollback failed before disconnecting or quitting (the session may be gone, a
+ *  network drop): asks whether to go on anyway, losing what isn't committed (Dialogs.tsx). */
+let askAnyway: ((connName: string, error: string, action: "disconnect" | "quit") => Promise<boolean>) | null = null;
+export const setTxFailureAsker = (f: typeof askAnyway) => {
+  askAnyway = f;
+};
+
 /** Before closing a console, disconnecting or quitting: for each connection with an open
- *  transaction, asks to Commit or Roll back (or Cancel). False: cancelled, or it failed. */
+ *  transaction, asks to Commit or Roll back (or Cancel). False: cancelled, or it failed.
+ *  Disconnecting or quitting ends the session anyway: when Commit or Rollback fails, the user can
+ *  go on (the transaction is then forgotten here), so a broken session never keeps the app open. */
 export async function settleTransactions(connIds: string[], nameOf: (id: string) => string, action: "close" | "disconnect" | "quit" | "auto"): Promise<boolean> {
   for (const id of [...new Set(connIds)]) {
     const info = txStore.get(id);
     if (!info.open) continue;
     const choice = ask ? await ask(nameOf(id), info, action) : null;
     if (!choice) return false;
-    if (!(await endTx(id, choice === "commit"))) return false;
+    const error = await tryEndTx(id, choice === "commit");
+    if (error === null) continue;
+    // It ended anyway (the session closed, or the server rolled it back): nothing left to lose.
+    if (!txStore.get(id).open) {
+      toast.error(error);
+      continue;
+    }
+    if (action !== "disconnect" && action !== "quit") {
+      toast.error(error);
+      return false;
+    }
+    if (!(askAnyway && (await askAnyway(nameOf(id), error, action)))) return false;
+    txStore.clear(id);
   }
   return true;
 }

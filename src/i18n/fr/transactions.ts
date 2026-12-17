@@ -32,6 +32,11 @@ export default {
   "Disconnecting ends the transaction.": "Se déconnecter met fin à la transaction.",
   "Quitting ends the transaction.": "Quitter met fin à la transaction.",
   "Auto mode commits each statement: end this transaction first.": "Le mode Auto valide chaque instruction : terminez d'abord cette transaction.",
+  "Couldn't end the transaction on {name}": "Impossible de terminer la transaction sur {name}",
+  "The connection may be lost. What wasn't committed is lost with the session.":
+    "La connexion est peut-être perdue. Ce qui n'a pas été validé est perdu avec la session.",
+  "Quit anyway": "Quitter quand même",
+  "Disconnect anyway": "Se déconnecter quand même",
 
   // Command palette
   "Commit the console's transaction": "Valider la transaction de la console",
