@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextSelect, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextCursorInput, TextSelect, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -10,6 +10,7 @@ import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
 import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
+import { guardsEnabled, setGuardsEnabled } from "../sqlGuards";
 import { compareData } from "./DataCompare";
 import { gridCommands } from "../gridCommands";
 import { FORMAT_LABEL, type CopyFormat } from "../gridFormats";
@@ -166,6 +167,7 @@ export function CommandPalette(p: Props) {
       [t("Explain the statement at the cursor"), <ListTree size={14} />, () => commands.emit("explain:plain")],
       [t("Explain analyze the statement at the cursor (runs it)"), <Gauge size={14} />, () => commands.emit("explain:analyze")],
       [t("Format the console's SQL"), <WandSparkles size={14} />, () => commands.emit("console:format"), "Shift+Alt+F"],
+      [t("Live templates…"), <TextCursorInput size={14} />, () => commands.emit("templates:open")],
       [
         t("New query builder"),
         <Workflow size={14} />,
@@ -207,6 +209,11 @@ export function CommandPalette(p: Props) {
       [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],
       [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
+      [
+        guardsEnabled() ? t("Don't ask before DELETE / UPDATE without WHERE, TRUNCATE and DROP") : t("Ask before DELETE / UPDATE without WHERE, TRUNCATE and DROP"),
+        <ShieldAlert size={14} />,
+        () => setGuardsEnabled(!guardsEnabled()),
+      ],
       ...LANGS.filter((l) => l.id !== getLang()).map(
         (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
       ),

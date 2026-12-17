@@ -26,14 +26,15 @@ variable names one; without it, they are skipped.
 Passwords go in `RUSTGRIP_TEST_PG_PASSWORD`, `RUSTGRIP_TEST_MYSQL_PASSWORD` and `RUSTGRIP_TEST_MARIADB_PASSWORD`.
 
 **What they test**: the DDL view, dumps restored into an empty database (with views, triggers and generated
-columns on MySQL and MariaDB), results past the row cap, editable results, a schema compare round trip, and
-execution plans, and data compare round trips (`src-tauri/src/datacmp_live_tests.rs`, on SQLite over SSH too).
+columns on MySQL and MariaDB), results past the row cap, editable results, a schema compare round trip,
+execution plans, query parameters, and data compare round trips (`src-tauri/src/datacmp_live_tests.rs`, on SQLite
+over SSH too).
 
 **What they touch** (created, then dropped):
-- Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, and the databases
+- Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, `rustgrip_params_test`, and the databases
   `rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`; the schemas `rustgrip_dcmp_a` and `rustgrip_dcmp_b`.
 - MySQL and MariaDB: the databases `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`,
-  `rustgrip_explain_live`, `rustgrip_dcmp_a`, `rustgrip_dcmp_b`.
+  `rustgrip_explain_live`, `rustgrip_params_test`, `rustgrip_params_types`, `rustgrip_dcmp_a`, `rustgrip_dcmp_b`.
 
 **Client certificates** (mutual TLS) need a server set up for them:
 - Postgres: `RUSTGRIP_TEST_PG_MTLS` and `RUSTGRIP_TEST_PG_MTLS_CERTS`; see `postgres_client_certificates` in
@@ -62,7 +63,7 @@ signed by it, and optionally a `rogue.crt` / `rogue.key` signed by another CA, a
 **SQLite over SSH** (`src-tauri/src/sqlite_ssh_live_tests.rs`): connection checks and their messages, missing or too
 old `sqlite3`, missing or read-only files and folders, hostile paths, every value type byte for byte against local
 SQLite, empty results' columns, scripts failing midway, console state, data editor quoting, rebuilds, exports, dumps,
-CSV import, Stop, reconnection, paging, busy timeout and WAL. The user is in `RUSTGRIP_TEST_SQLITE_SSH_USER` (default
+CSV import, Stop, reconnection, paging, busy timeout and WAL, query parameters. The user is in `RUSTGRIP_TEST_SQLITE_SSH_USER` (default
 `rg`), the password in `RUSTGRIP_TEST_SQLITE_SSH_PASSWORD`, and optionally a private key the server accepts in
 `RUSTGRIP_TEST_SQLITE_SSH_KEY`. Each test works in its own folder under `~/rgtest/` and removes it. A container that
 fits (add your public key to `/home/rg/.ssh/authorized_keys` for the key test):
@@ -91,6 +92,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `db.rs`            | sessions for each database, running scripts, values to JSON, introspection, edits, Stop  |
 | `explain.rs`       | `EXPLAIN` / `ANALYZE` of one statement on the console's connection (rolled back on Postgres) |
 | `paging.rs`        | console results past the row cap: the paused row stream and its pages                    |
+| `params.rs`        | console statements with query parameters: placeholders per dialect, binding, Postgres types |
 | `result_source.rs` | which table a console result comes from (to edit it in place)                            |
 | `transfer.rs`      | export (CSV, JSON, SQL, Excel), schema dumps, CSV import                                 |
 | `xlsx.rs`          | Excel workbooks written as they stream (zip parts, sheet XML, typed cells)               |
@@ -138,6 +140,9 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `components/MongoCollection`, `MongoConsole`, `MongoValue` | MongoDB collection tab, console, values, trees and editor      |
 | `mongo.ts`                                                | MongoDB API, ordered Extended JSON, statement splitting         |
 | `sqlContext.ts`, `sqlCompletion.ts`, `sqlFunctions.ts`    | completion: cursor context, suggestions, functions per dialect  |
+| `sqlParams.ts`, `sqlGuards.ts`, `consoleRun.tsx`          | query parameters, dangerous statements, what's asked before a run |
+| `sqlInspect.ts`, `sqlDefinition.ts`, `editorNav.ts`       | inspections (unknown tables / columns), go to definition       |
+| `liveTemplates.ts`, `components/TemplatesDialog`          | live templates and their editor                                 |
 | `history.ts`, `favorites.ts`, `redact.ts`                 | history, favorites, passwords masked before saving              |
 | `uiState.ts`                                              | the interface's storage, loaded from and saved to disk          |
 | `paging.ts`, `csv.ts`                                     | loading more rows of a result; CSV writing                      |

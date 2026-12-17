@@ -235,6 +235,9 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // Query parameters
+  "A value contains a NUL character (\\0), which Postgres text can't hold":
+    "Une valeur contient un caractère NUL (\\0), que le texte de Postgres ne peut pas contenir",
   // Data compare
   "Comparison cancelled": "Comparaison annulée",
   "Pick the key columns that match the rows of both tables": "Choisissez les colonnes de clé qui apparient les lignes des deux tables",

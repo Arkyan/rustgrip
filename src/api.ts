@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RebuildSpec } from "./ddl";
 import { translateBackend } from "./i18n";
 import type { ExplainOutput } from "./plan";
+import type { BoundStatement } from "./sqlParams";
 
 export type DbKind = "sqlite" | "mysql" | "mariadb" | "postgres" | "redis" | "mongo";
 
@@ -340,11 +341,12 @@ export const api = {
   listColumns: (id: string, namespace: string, table: string) =>
     invoke<ColumnInfo[]>("list_columns", { id, namespace, table }),
   cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
-  execute: (id: string, sql: string, namespace: string | null) =>
-    invoke<ScriptResult>("execute", { id, sql, namespace }),
+  /** `bound`: the statements with their query parameters (see sqlParams.ts), run one by one. */
+  execute: (id: string, sql: string, namespace: string | null, bound?: BoundStatement[]) =>
+    invoke<ScriptResult>("execute", { id, sql, namespace, bound: bound ?? null }),
   /** The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE). */
-  explain: (id: string, sql: string, namespace: string | null, analyze: boolean) =>
-    invoke<ExplainOutput>("explain", { id, sql, namespace, analyze }),
+  explain: (id: string, sql: string, namespace: string | null, analyze: boolean, bound?: BoundStatement) =>
+    invoke<ExplainOutput>("explain", { id, sql, namespace, analyze, bound: bound ?? null }),
   fetchRows: (id: string, cursor: number, max: number) => invoke<ResultPage>("fetch_rows", { id, cursor, max }),
   releaseRows: (id: string, cursor: number) => invoke<void>("release_rows", { id, cursor }),
   fetchTable: (id: string, query: TableQuery) => invoke<TablePage>("fetch_table", { id, query }),

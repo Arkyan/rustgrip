@@ -11,6 +11,10 @@ import { FORMAT_INDENT, getKeywordCase } from "./formatPrefs";
 import { toast } from "./components/Toasts";
 import type { DbKind } from "./api";
 import type { FormatDialect } from "./sqlFormat";
+import { inspect, type Problem } from "./sqlInspect";
+import { definitionAt, type Definition } from "./sqlDefinition";
+import { editorNav } from "./editorNav";
+import { matchingTemplates, preview } from "./liveTemplates";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
@@ -81,6 +85,7 @@ const editorContext = new Map<string, { connId: string | null; namespace: string
 /** `table`: the table being filtered (WHERE box); its columns rank first. */
 export function setEditorContext(model: monaco.editor.ITextModel, connId: string | null, namespace: string | null, table?: string) {
   editorContext.set(model.uri.toString(), { connId, namespace, table });
+  scheduleInspect(model, 50);
 }
 
 export function clearEditorContext(model: monaco.editor.ITextModel) {
@@ -152,7 +157,7 @@ const KIND: Record<SuggestionKind, monaco.languages.CompletionItemKind> = {
   function: K.Function,
   keyword: K.Keyword,
   join: K.Reference,
-  star: K.Snippet,
+  star: K.Value,
   alias: K.Variable,
   cte: K.Class,
 };
@@ -236,6 +241,25 @@ for (const lang of ["sql", "mysql", "pgsql"]) {
       const { items } = await withSchema(c.connId, c.namespace, (l) => buildCompletions(c.sql, l));
       const end = c.at(c.sql.replaceEnd);
       const suggestions: monaco.languages.CompletionItem[] = [];
+      // Live templates: by abbreviation, anywhere a word starts (not in the WHERE box, not after `x.`).
+      if (!c.table && !c.sql.qualifier.length && !c.sql.quote && c.sql.expect !== "name") {
+        const start = c.at(c.sql.replaceStart);
+        for (const tpl of matchingTemplates(c.sql.prefix)) {
+          if (start.lineNumber !== position.lineNumber) break;
+          const exact = tpl.abbr.toLowerCase() === c.sql.prefix.toLowerCase();
+          suggestions.push({
+            label: { label: tpl.abbr, description: tpl.builtin ? t(tpl.description) : tpl.description },
+            kind: K.Snippet,
+            detail: t("Live template"),
+            documentation: { value: "```sql\n" + preview(tpl.body) + "\n```" },
+            insertText: tpl.body,
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            filterText: tpl.abbr,
+            sortText: exact ? "!" : "~" + tpl.abbr,
+            range: new monaco.Range(position.lineNumber, start.column, position.lineNumber, end.column),
+          });
+        }
+      }
       for (const it of items) {
         const start = c.at(it.from ?? c.sql.replaceStart);
         if (start.lineNumber !== position.lineNumber || end.lineNumber !== position.lineNumber) continue;
@@ -285,6 +309,155 @@ for (const lang of ["sql", "mysql", "pgsql"]) {
         ],
         dispose() {},
       };
+    },
+  });
+}
+
+// ---- Inspections -----------------------------------------------------------------
+// Unknown tables and columns, underlined as warnings (see sqlInspect.ts). Run a moment after
+// typing stops, on the schema cache (what's missing is fetched once, like for the completion).
+
+const INSPECT_OWNER = "rustgrip-inspect";
+const SQL_LANGS = new Set(["sql", "mysql", "pgsql"]);
+const inspectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function problemMessage(p: Problem): string {
+  if (p.kind === "table") return t("Unknown table {name}", { name: p.name });
+  return p.table ? t("Unknown column {name} in {table}", { name: p.name, table: p.table }) : t("Unknown column {name}", { name: p.name });
+}
+
+function scheduleInspect(model: monaco.editor.ITextModel, delay = 700) {
+  const key = model.uri.toString();
+  clearTimeout(inspectTimers.get(key));
+  inspectTimers.set(
+    key,
+    setTimeout(() => {
+      inspectTimers.delete(key);
+      void runInspect(model);
+    }, delay),
+  );
+}
+
+async function runInspect(model: monaco.editor.ITextModel) {
+  if (model.isDisposed()) return;
+  const ctx = editorContext.get(model.uri.toString());
+  const text = model.getValue();
+  if (!ctx?.connId || ctx.table || !SQL_LANGS.has(model.getLanguageId()) || text.length > 300_000) {
+    monaco.editor.setModelMarkers(model, INSPECT_OWNER, []);
+    return;
+  }
+  const version = model.getVersionId();
+  const dialect = dialectOf(model.getLanguageId());
+  let problems: Problem[];
+  try {
+    ({ problems } = await withSchema(ctx.connId, ctx.namespace, (l) => {
+      const missing: Need[] = [];
+      return { problems: inspect(text, dialect, l, missing), missing };
+    }));
+  } catch {
+    return;
+  }
+  if (model.isDisposed() || model.getVersionId() !== version) return;
+  monaco.editor.setModelMarkers(
+    model,
+    INSPECT_OWNER,
+    problems.map((p) => {
+      const from = model.getPositionAt(p.start);
+      const to = model.getPositionAt(p.end);
+      return {
+        severity: monaco.MarkerSeverity.Warning,
+        message: problemMessage(p),
+        source: "RustGrip",
+        startLineNumber: from.lineNumber,
+        startColumn: from.column,
+        endLineNumber: to.lineNumber,
+        endColumn: to.column,
+      };
+    }),
+  );
+}
+
+monaco.editor.onDidCreateModel((model) => {
+  const sub = model.onDidChangeContent(() => scheduleInspect(model));
+  const lang = model.onDidChangeLanguage(() => scheduleInspect(model, 50));
+  model.onWillDispose(() => {
+    sub.dispose();
+    lang.dispose();
+    clearTimeout(inspectTimers.get(model.uri.toString()));
+    editorContext.delete(model.uri.toString());
+  });
+});
+
+/** The schema changed: inspect the consoles on that connection again. */
+function reinspect(connId: string) {
+  for (const model of monaco.editor.getModels()) {
+    if (editorContext.get(model.uri.toString())?.connId === connId) scheduleInspect(model, 300);
+  }
+}
+schema.onInvalidate((connId) => reinspect(connId));
+schema.onTablesChanged((connId) => reinspect(connId));
+
+// ---- Go to definition --------------------------------------------------------------
+// Ctrl+click (or Ctrl+B / F12) on a table opens its tab, on a column its table's Structure tab
+// (the column highlighted); an alias, CTE or subquery jumps to its definition in the statement.
+// Tables and columns are "located" in small read-only models of their own (`rustgrip-def:`), so
+// Monaco shows their columns when Ctrl is held over the name; opening one opens the app's tab.
+
+const DEF_SCHEME = "rustgrip-def";
+
+function definitionModel(connId: string, ns: string, table: string, column?: string): monaco.Uri {
+  const uri = monaco.Uri.from({ scheme: DEF_SCHEME, path: `/${encodeURIComponent(ns)}/${encodeURIComponent(table)}`, query: new URLSearchParams({ c: connId, col: column ?? "" }).toString() });
+  const cols = schema.cachedColumns(connId, ns, table);
+  const lines = [`-- ${ns}.${table}`, ...(cols ?? []).map((c) => `${c.name} ${c.dataType}${c.primaryKey ? " PRIMARY KEY" : ""}${c.nullable ? "" : " NOT NULL"}`)];
+  const text = lines.join("\n");
+  const existing = monaco.editor.getModel(uri);
+  if (existing) {
+    if (existing.getValue() !== text) existing.setValue(text);
+  } else monaco.editor.createModel(text, "sql", uri);
+  return uri;
+}
+
+function definitionLocation(model: monaco.editor.ITextModel, connId: string, d: Definition): monaco.languages.Location {
+  if (d.kind === "local") {
+    const from = model.getPositionAt(d.start);
+    const to = model.getPositionAt(d.end);
+    return { uri: model.uri, range: monaco.Range.fromPositions(from, to) };
+  }
+  const uri = definitionModel(connId, d.ns!, d.table, d.kind === "column" ? d.column : undefined);
+  const cols = schema.cachedColumns(connId, d.ns, d.table) ?? [];
+  const line = d.kind === "column" ? cols.findIndex((c) => c.name === d.column) + 2 : 1;
+  return { uri, range: new monaco.Range(Math.max(1, line), 1, Math.max(1, line), 1) };
+}
+
+monaco.editor.registerEditorOpener({
+  openCodeEditor(_source, resource) {
+    if (resource.scheme !== DEF_SCHEME) return false;
+    const q = new URLSearchParams(resource.query);
+    const [, ns, table] = resource.path.split("/").map(decodeURIComponent);
+    const connId = q.get("c");
+    if (connId && ns && table) editorNav.open({ connId, namespace: ns, table, column: q.get("col") || undefined });
+    return true;
+  },
+});
+
+for (const lang of SQL_LANGS) {
+  monaco.languages.registerDefinitionProvider(lang, {
+    async provideDefinition(model, position) {
+      const ctx = editorContext.get(model.uri.toString());
+      if (!ctx?.connId || ctx.table) return null;
+      const word = model.getWordAtPosition(position);
+      if (!word) return null;
+      // At the end of the word under the pointer (or the closing quote of a quoted name).
+      const end = model.getOffsetAt({ lineNumber: position.lineNumber, column: word.endColumn });
+      const text = model.getValue();
+      const dialect = dialectOf(model.getLanguageId());
+      const connId = ctx.connId;
+      const { d } = await withSchema(connId, ctx.namespace, (l) => {
+        const missing: Need[] = [];
+        return { d: definitionAt(text, end, dialect, l, missing), missing };
+      });
+      if (!d || model.isDisposed()) return null;
+      return definitionLocation(model, connId, d);
     },
   });
 }

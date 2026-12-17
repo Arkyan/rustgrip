@@ -15,9 +15,10 @@ use futures_util::TryStreamExt;
 use futures_util::stream::BoxStream;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Column, Database, Either, Executor, Row, TypeInfo};
+use sqlx::{AssertSqlSafe, Column, Database, Either, Executor, IntoArguments, Row, TypeInfo};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+use super::params::{BindValues, BoundStatement, Prepare};
 use super::{ColumnMeta, MAX_ROWS, ScriptResult, StatementResult};
 use crate::error::{Error, Result};
 
@@ -294,6 +295,89 @@ where
         let stream: Rows<'_, DB> = sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard);
         let mut src = SqlxSource::<DB> { stream, cell, affected, pending: None, described: false };
         drive(&mut src, &cursors, id, start, first_tx).await;
+    });
+    first(first_rx, start).await
+}
+
+/// The items of a script read by another task, one at a time (the channel holds one item, so
+/// rows past a pause aren't read ahead).
+struct ChannelSource {
+    rx: mpsc::Receiver<std::result::Result<Item, String>>,
+}
+
+impl Source for ChannelSource {
+    async fn next(&mut self) -> Option<std::result::Result<Item, String>> {
+        self.rx.recv().await
+    }
+}
+
+/// Like [`run`], for statements with query parameters: each runs on its own, with its values
+/// bound or written in (see params.rs; statements without parameters run as they are). Pausing
+/// past the row cap works the same. Stops at the first statement that fails.
+pub async fn run_bound<C, DB>(
+    cursors: &Cursors,
+    waiting: Waiting<'_>,
+    conn: &Arc<Mutex<C>>,
+    statements: Vec<BoundStatement>,
+    cell: fn(&DB::Row, usize) -> Value,
+    affected: fn(&DB::QueryResult) -> u64,
+) -> ScriptResult
+where
+    C: Prepare + Send + 'static,
+    DB: BindValues,
+    for<'c> &'c mut C: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+{
+    let mut guard = conn.clone().lock_owned().await;
+    drop(waiting);
+    let start = Instant::now();
+    let (id, cursors) = (cursors.next(), cursors.clone());
+    let (first_tx, first_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let (tx, rx) = mpsc::channel(1);
+        // Reads the statements one after the other on the connection, into the channel...
+        let producer = async move {
+            for stmt in statements {
+                let prepared = match stmt.check() {
+                    Ok(()) if stmt.has_params() => guard.bind_sql(&stmt).await,
+                    Ok(()) => Ok((stmt.parts.concat(), vec![])),
+                    Err(e) => Err(e),
+                };
+                let bound = prepared.and_then(|(sql, values)| {
+                    if values.is_empty() { Ok((sql, None)) } else { DB::arguments(&values).map(|a| (sql, Some(a))) }
+                });
+                let (sql, args) = match bound {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let _ = tx.send(Err(e)).await;
+                        return;
+                    }
+                };
+                // Values to bind: a prepared statement, not kept (a cached one would go stale
+                // after an ALTER TABLE). None (no parameters, or Postgres, which has them
+                // written in): the simple protocol, as without parameters.
+                let stream: Rows<'_, DB> = match args {
+                    Some(args) => {
+                        (&mut *guard).fetch_many(sqlx::query_with::<DB, _>(AssertSqlSafe(sql), args).persistent(false))
+                    }
+                    None => sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard),
+                };
+                let mut src = SqlxSource::<DB> { stream, cell, affected, pending: None, described: false };
+                while let Some(item) = src.next().await {
+                    let failed = item.is_err();
+                    if tx.send(item).await.is_err() || failed {
+                        return;
+                    }
+                }
+            }
+        };
+        // ...while the results are read from it as from one script. Once they're no longer
+        // wanted the channel closes, which ends the producer and releases the connection.
+        let consumer = async move {
+            let mut src = ChannelSource { rx };
+            drive(&mut src, &cursors, id, start, first_tx).await;
+        };
+        tokio::join!(producer, consumer);
     });
     first(first_rx, start).await
 }
