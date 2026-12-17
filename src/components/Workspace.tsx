@@ -8,7 +8,6 @@ import { Elapsed, ResultsPanel } from "./ResultsPanel";
 import { ConsoleFrame } from "./ConsoleFrame";
 import { lineCount } from "../consoleStatus";
 import { KindIcon } from "./KindIcon";
-import { Logo } from "./Logo";
 import { TableView } from "./TableView";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErDiagram } from "./ErDiagram";
@@ -610,25 +609,35 @@ function Disconnected({ name, onConnect }: { name: string; onConnect: () => void
 }
 
 function Welcome(p: { hasConnections: boolean; onNewConsole: () => void; onNewConnection: () => void }) {
+  // What to do with no tab open: the actions and their shortcuts, nothing else.
+  const rows: [string, string, (() => void)?][] = [
+    [t("New connection"), "Ctrl+Shift+N", p.onNewConnection],
+    ...(p.hasConnections ? [[t("New console"), "Ctrl+T", p.onNewConsole] as [string, string, () => void]] : []),
+    [t("Search everything"), "Ctrl+K"],
+    [t("Query history"), "Ctrl+Shift+H"],
+    [t("Run"), "Ctrl+Enter"],
+    [t("Run all"), "Ctrl+Shift+Enter"],
+    [t("Explain"), "Ctrl+Shift+E"],
+    [t("Close tab"), "Ctrl+W"],
+  ];
   return (
     <div className="welcome">
-      <Logo size={72} tile />
-      <h1>RustGrip</h1>
-      <p className="muted">{t("Fast, native database client.")} SQLite · MySQL · MariaDB · PostgreSQL · Redis · MongoDB · SSH · Docker</p>
-      <div className="welcome-actions">
-        <button className="btn btn-primary" onClick={p.onNewConnection}>
-          <Plus size={14} /> {t("New connection")}
-        </button>
-        {p.hasConnections && (
-          <button className="btn" onClick={p.onNewConsole}>
-            <SquareTerminal size={14} /> {t("New console")}
-          </button>
-        )}
-      </div>
-      <div className="shortcuts">
-        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> {t("run statement")} · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> {t("run all")} · <kbd>Ctrl</kbd>+<kbd>T</kbd> {t("new console")} ·{" "}
-        <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> {t("explain")} · <kbd>Ctrl</kbd>+<kbd>W</kbd> {t("close")}
-      </div>
+      <dl className="welcome-keys">
+        {rows.map(([label, keys, run]) => (
+          <div key={keys}>
+            <dt>
+              {run ? (
+                <button className="welcome-link" onClick={run}>
+                  {label}
+                </button>
+              ) : (
+                label
+              )}
+            </dt>
+            <dd>{keys}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

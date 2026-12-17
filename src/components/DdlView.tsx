@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, ClipboardCopy, LoaderCircle } from "lucide-react";
-import { monaco } from "../monaco";
+import { monaco, trackEditorFont } from "../monaco";
 import { api, errorMessage, type DbKind } from "../api";
 import { toast } from "./Toasts";
 import { t } from "../i18n";
@@ -45,8 +45,6 @@ export function DdlView({ connId, kind, namespace, table, connected }: Props) {
       readOnly: true,
       automaticLayout: true,
       minimap: { enabled: false },
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
-      fontSize: 13.5,
       lineHeight: 21,
       padding: { top: 10 },
       scrollBeyondLastLine: false,
@@ -54,6 +52,7 @@ export function DdlView({ connId, kind, namespace, table, connected }: Props) {
       folding: true,
       tabSize: 2,
     });
+    trackEditorFont(ed, 0.5, 21);
     return () => ed.dispose();
   }, [ddl, kind]);
 

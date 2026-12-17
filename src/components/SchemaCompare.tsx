@@ -19,7 +19,7 @@ import {
 import { api, errorMessage, isSql, KIND_LABEL, type ConnectInfo, type ConnectionConfig, type SchemaSnapshot } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { compareSchemas, countChanges, renderScript, type Change, type DiffItem, type TableDiff } from "../schemaDiff";
-import { monaco } from "../monaco";
+import { monaco, trackEditorFont } from "../monaco";
 import { monacoTheme } from "../theme";
 import { t, tn } from "../i18n";
 import { toast } from "./Toasts";
@@ -305,14 +305,13 @@ export function SchemaCompareView({ tab, connections, conn, onConnect, onUpdate,
       readOnly: true,
       automaticLayout: true,
       minimap: { enabled: false },
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
-      fontSize: 13,
       lineHeight: 20,
       padding: { top: 10 },
       scrollBeyondLastLine: false,
       renderLineHighlight: "none",
       tabSize: 2,
     });
+    trackEditorFont(ed, 0, 20);
     editor.current = ed;
     return () => {
       ed.dispose();

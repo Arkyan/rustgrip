@@ -11,7 +11,7 @@
   --fg-3: #646a78;
   --accent: #f97316;
   --accent-2: #fb923c;
-  --accent-bg: #f973161f;
+  --accent-bg: color-mix(in srgb, var(--accent) 12%, transparent);
   --ok: #4ade80;
   --err: #f87171;
   --warn: #fbbf24;
@@ -30,26 +30,37 @@
   /* Overlays (zebra rows, hover, hairlines, scrollbars, canvas dots): white on dark, black on light. */
   --tint: 255, 255, 255;
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-  --radius: 7px;
+  --radius: 4px; /* data-radius on <html> changes the radii (appearance.ts) */
   /* Design scale: controls, radii, type, icons, elevation. */
   --ctl-h: 28px; /* buttons, selects and inputs of toolbars */
   --ctl-h-sm: 24px; /* dense controls: grid toolbar, segmented, chips */
   --toolbar-h: 42px; /* main toolbar of a tab */
   --subbar-h: 36px; /* secondary bars: grid toolbar, paging, status */
-  --r-sm: 4px;
-  --r-ctl: 6px;
-  --r-lg: 9px;
-  --r-xl: 12px;
+  /* Rows; data-density on <html> changes them (appearance.ts), the grid row also in ResultGrid. */
+  --tree-row-h: 26px;
+  --tree-conn-h: 30px;
+  --tree-col-h: 23px;
+  --tree-folder-h: 28px;
+  --tabbar-h: 38px;
+  --tab-h: 32px;
+  --grid-row-h: 26px;
+  --grid-head-h: 30px;
+  --menu-item-h: 28px;
+  --pal-item-h: 34px;
+  --r-sm: 2px;
+  --r-ctl: 3px;
+  --r-lg: 4px;
+  --r-xl: 5px;
   --fs-xs: 11px;
   --fs-sm: 12px;
   --fs-ctl: 12.5px;
   --icon: 14px; /* icons of buttons; 12 inline, 16 headers */
   --focus-ring: color-mix(in srgb, var(--accent) 70%, transparent);
   --shadow-sm: 0 1px 2px #0006;
-  --shadow-pop: 0 14px 40px #000b; /* menus, toasts, popovers */
-  --shadow-modal: 0 24px 64px #000a;
+  --shadow-pop: 0 4px 12px #0009; /* menus, toasts, popovers */
+  --shadow-modal: 0 8px 24px #0009;
   --backdrop: #0008;
-  --shadow-card: 0 6px 20px #0007; /* cards on a canvas */
+  --shadow-card: 0 1px 4px #0006; /* cards on a canvas */
   color-scheme: dark;
 }
 
@@ -67,7 +78,7 @@
   --fg-3: #656c7a;
   --accent: #c2410c;
   --accent-2: #9a3412;
-  --accent-bg: #c2410c1a;
+  --accent-bg: color-mix(in srgb, var(--accent) 10%, transparent);
   --ok: #137333;
   --err: #c81e1e;
   --warn: #a15c07;
@@ -86,13 +97,61 @@
   --tint: 0, 0, 0;
   --mariadb-mark: #000000;
   --shadow-sm: 0 1px 2px #0000001f;
-  --shadow-pop: 0 10px 30px #0000002e, 0 1px 3px #0000001a;
-  --shadow-modal: 0 24px 64px #00000038;
+  --shadow-pop: 0 4px 12px #00000024;
+  --shadow-modal: 0 8px 24px #0000002e;
   --backdrop: #0f111566;
-  --shadow-card: 0 4px 14px #0000001c, 0 1px 2px #00000014;
+  --shadow-card: 0 1px 3px #0000001f;
   color-scheme: light;
 }
 
+
+/* Appearance settings (appearance.ts): corner radii and density. */
+:root[data-radius="sharp"] {
+  --radius: 0;
+  --r-sm: 0;
+  --r-ctl: 0;
+  --r-lg: 0;
+  --r-xl: 0;
+}
+:root[data-radius="rounded"] {
+  --radius: 7px;
+  --r-sm: 4px;
+  --r-ctl: 6px;
+  --r-lg: 9px;
+  --r-xl: 12px;
+}
+:root[data-density="compact"] {
+  --ctl-h: 26px;
+  --ctl-h-sm: 22px;
+  --toolbar-h: 38px;
+  --subbar-h: 32px;
+  --tree-row-h: 22px;
+  --tree-conn-h: 26px;
+  --tree-col-h: 20px;
+  --tree-folder-h: 24px;
+  --tabbar-h: 34px;
+  --tab-h: 28px;
+  --grid-row-h: 22px;
+  --grid-head-h: 26px;
+  --menu-item-h: 24px;
+  --pal-item-h: 30px;
+}
+:root[data-density="comfortable"] {
+  --ctl-h: 32px;
+  --ctl-h-sm: 26px;
+  --toolbar-h: 48px;
+  --subbar-h: 40px;
+  --tree-row-h: 30px;
+  --tree-conn-h: 34px;
+  --tree-col-h: 26px;
+  --tree-folder-h: 32px;
+  --tabbar-h: 42px;
+  --tab-h: 36px;
+  --grid-row-h: 30px;
+  --grid-head-h: 34px;
+  --menu-item-h: 32px;
+  --pal-item-h: 38px;
+}
 * {
   box-sizing: border-box;
 }
@@ -325,7 +384,7 @@ kbd {
   font-family: var(--mono);
   font-size: 11px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
   color: var(--fg-2);
@@ -410,7 +469,7 @@ kbd {
 mark.hl {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: inherit;
-  border-radius: 2px;
+  border-radius: var(--r-sm);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 .brand {
@@ -434,9 +493,9 @@ mark.hl {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: var(--tree-row-h);
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   cursor: default;
   white-space: nowrap;
 }
@@ -448,7 +507,7 @@ mark.hl {
   color: var(--fg-3);
 }
 .row-conn {
-  height: 30px;
+  height: var(--tree-conn-h);
   font-weight: 550;
 }
 .row .label {
@@ -486,7 +545,7 @@ mark.hl {
 .conn-color {
   width: 3px;
   height: 16px;
-  border-radius: 2px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
 }
 .count {
@@ -498,7 +557,7 @@ mark.hl {
   font-weight: 600;
   letter-spacing: 0.4px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: var(--bg-3);
   color: var(--fg-2);
 }
@@ -511,7 +570,6 @@ mark.hl {
 }
 .dot-ok {
   background: var(--ok);
-  box-shadow: 0 0 6px #4ade8088;
 }
 .dot-err {
   background: var(--err);
@@ -536,7 +594,7 @@ mark.hl {
   flex-shrink: 0;
 }
 .row-col {
-  height: 23px;
+  height: var(--tree-col-h);
   font-size: 12.5px;
 }
 .col-dot {
@@ -584,7 +642,7 @@ mark.hl {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  height: 38px;
+  height: var(--tabbar-h);
   padding: 0 8px;
   background: var(--bg-1);
   border-bottom: 1px solid var(--line);
@@ -601,9 +659,9 @@ mark.hl {
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 32px;
+  height: var(--tab-h);
   padding: 0 6px 0 11px;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   color: var(--fg-2);
   cursor: default;
   flex: 0 1 auto;
@@ -622,7 +680,7 @@ mark.hl {
   right: 8px;
   top: 0;
   height: 2px;
-  border-radius: 0 0 2px 2px;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
   background: var(--tab-color);
   opacity: 0.35;
 }
@@ -849,8 +907,8 @@ mark.hl {
   height: 20px;
 }
 .stmt-flash {
-  background: #f9731630;
-  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 19%, transparent);
+  border-radius: var(--r-sm);
 }
 
 /* ---------- results ---------- */
@@ -881,7 +939,7 @@ mark.hl {
   height: 24px;
   padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: transparent;
   color: var(--fg-2);
   cursor: pointer;
@@ -936,7 +994,7 @@ mark.hl {
   overflow: auto;
   outline: none;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--grid-fs, 12.5px);
   border-top: 1px solid var(--line);
 }
 .grid-head {
@@ -944,7 +1002,7 @@ mark.hl {
   top: 0;
   z-index: 2;
   display: flex;
-  height: 30px;
+  height: var(--grid-head-h);
   background: var(--bg-2);
   border-bottom: 1px solid var(--line-2);
 }
@@ -957,7 +1015,7 @@ mark.hl {
   align-items: center;
   align-content: flex-start;
   column-gap: 6px;
-  height: 30px;
+  height: var(--grid-head-h);
   padding: 0 8px;
   border-right: 1px solid var(--line);
   flex-shrink: 0;
@@ -979,7 +1037,7 @@ mark.hl {
   gap: 5px;
   flex: 0 1 auto;
   min-width: 0;
-  height: 30px;
+  height: var(--grid-head-h);
 }
 .gh-main > svg,
 .gh-main > .fk-head {
@@ -997,10 +1055,10 @@ mark.hl {
 .gh-type {
   display: flex;
   align-items: center;
-  height: 30px;
+  height: var(--grid-head-h);
   flex: 0 0 auto;
   font-weight: 400;
-  font-size: 10.5px;
+  font-size: calc(var(--grid-fs, 12.5px) - 2px);
   color: var(--fg-3);
   font-family: var(--mono);
   white-space: nowrap;
@@ -1153,7 +1211,7 @@ mark.hl {
   top: 0;
   left: 0;
   display: flex;
-  height: 26px;
+  height: var(--grid-row-h);
 }
 .gr.odd {
   background: rgba(var(--tint), 0.016);
@@ -1172,7 +1230,7 @@ mark.hl {
   white-space: nowrap;
   text-overflow: ellipsis;
   display: block;
-  line-height: 25px;
+  line-height: calc(var(--grid-row-h) - 1px);
 }
 .gc.n {
   text-align: right;
@@ -1195,33 +1253,39 @@ mark.hl {
 .welcome {
   flex: 1;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  text-align: center;
-  background: radial-gradient(600px 300px at 50% 35%, #f973160d, transparent);
-}
-.welcome h1 {
-  margin: 6px 0 0;
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.4px;
-}
-.welcome-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-.welcome-actions .btn {
-  height: 34px;
-  padding: 0 14px;
-  font-size: 13px;
-}
-.shortcuts {
-  margin-top: 28px;
   color: var(--fg-3);
-  font-size: 12px;
+}
+.welcome-keys {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 24px;
+  row-gap: 7px;
+  margin: 0;
+}
+.welcome-keys > div {
+  display: contents;
+}
+.welcome-keys dt {
+  text-align: right;
+}
+.welcome-keys dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.welcome-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+.welcome-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 /* ---------- modal ---------- */
@@ -1232,7 +1296,6 @@ mark.hl {
   display: grid;
   place-items: center;
   background: var(--backdrop);
-  backdrop-filter: blur(3px);
   animation: fade 0.12s ease-out;
 }
 .modal {
@@ -1254,7 +1317,7 @@ mark.hl {
 @keyframes pop {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(4px);
   }
 }
 .modal-head {
@@ -1281,19 +1344,22 @@ mark.hl {
   padding: 12px 16px;
   border-top: 1px solid var(--line);
 }
+.modal.conn-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
 .kinds {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .kind {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 7px;
-  padding: 12px 4px 10px;
+  gap: 6px;
+  height: var(--ctl-h);
+  padding: 0 10px;
   border: 1px solid var(--line-2);
-  border-radius: 9px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   color: var(--fg-2);
   cursor: pointer;
@@ -1324,14 +1390,14 @@ mark.hl {
   color: var(--fg);
 }
 .kind-docker {
-  border-style: dashed;
+  margin-left: auto;
 }
 .docker-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 6px;
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   background: var(--bg);
   border: 1px solid var(--line);
 }
@@ -1341,7 +1407,7 @@ mark.hl {
   gap: 10px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -1374,7 +1440,7 @@ mark.hl {
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg);
   color: var(--fg);
   outline: none;
@@ -1386,7 +1452,7 @@ mark.hl {
 .form-grid input:focus,
 .form-grid .select:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px #f9731622;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
 }
 .hint {
   color: var(--fg-3);
@@ -1427,7 +1493,7 @@ mark.hl {
 }
 .section {
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1460,7 +1526,7 @@ mark.hl {
 }
 .test-result {
   padding: 9px 12px;
-  border-radius: 7px;
+  border-radius: var(--r-lg);
   font-size: 12.5px;
   user-select: text;
   white-space: pre-wrap;
@@ -1527,7 +1593,7 @@ mark.hl {
   flex: 0 1 460px;
   height: 28px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg-1);
   overflow: hidden;
 }
@@ -1570,7 +1636,7 @@ mark.hl {
   font-size: 11.5px;
   color: var(--fg-3);
   padding: 3px 8px;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
 }
 .pending {
@@ -1580,7 +1646,7 @@ mark.hl {
   white-space: nowrap;
 }
 .gc.edited {
-  background: #f9731626;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--edited-fg);
   font-style: normal;
 }
@@ -1606,7 +1672,7 @@ mark.hl {
   width: 16px;
   height: 20px;
   margin-left: -2px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   cursor: pointer;
 }
 .chev-hit:hover {
@@ -1640,7 +1706,7 @@ mark.hl {
 .gc.def {
   color: var(--fg-3);
   font-style: italic;
-  font-size: 11px;
+  font-size: calc(var(--grid-fs, 12.5px) - 1.5px);
 }
 .gc.num {
   cursor: pointer;
@@ -1654,7 +1720,7 @@ mark.hl {
 .segmented {
   display: inline-flex;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--r-lg);
   background: var(--bg-2);
   border: 1px solid var(--line-2);
 }
@@ -1662,7 +1728,7 @@ mark.hl {
   height: calc(var(--ctl-h) - 6px);
   padding: 0 11px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: transparent;
   color: var(--fg-2);
   cursor: pointer;
@@ -1715,7 +1781,7 @@ mark.hl {
   height: 18px;
   padding: 0 5px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: var(--accent-bg);
   color: var(--accent-2);
   font-size: 10.5px;
@@ -1753,7 +1819,7 @@ mark.hl {
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  height: 28px;
+  height: var(--menu-item-h);
   padding: 0 9px;
   border: 0;
   border-radius: var(--r-ctl);
@@ -1861,7 +1927,7 @@ mark.hl {
   height: 28px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: transparent;
   outline: none;
   user-select: text;
@@ -1917,7 +1983,7 @@ mark.hl {
 .ddl-sql {
   margin: 8px 0 0;
   padding: 10px 12px;
-  border-radius: 7px;
+  border-radius: var(--r-lg);
   background: var(--bg);
   border: 1px solid var(--line);
   font-family: var(--mono);
@@ -1953,7 +2019,7 @@ mark.hl {
   height: 22px;
   padding: 0 8px;
   border: 1px solid #7aa2f744;
-  border-radius: 11px;
+  border-radius: var(--r-ctl);
   background: #7aa2f714;
   color: var(--blue);
   font-family: var(--mono);
@@ -1973,7 +2039,7 @@ mark.hl {
   height: 22px;
   padding: 0 8px;
   border: 1px dashed var(--line-2);
-  border-radius: 11px;
+  border-radius: var(--r-ctl);
   background: transparent;
   color: var(--fg-3);
   font-size: 11px;
@@ -2003,7 +2069,7 @@ mark.hl {
   gap: 8px;
   min-height: 32px;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   font-size: 12.5px;
 }
 .rel-row:hover {
@@ -2036,7 +2102,7 @@ mark.hl {
   margin-top: 6px;
   padding: 10px;
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: var(--r-lg);
   background: var(--bg-1);
   display: flex;
   flex-direction: column;
@@ -2054,7 +2120,7 @@ mark.hl {
   height: 24px;
   padding: 0 9px;
   border: 1px solid var(--line-2);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: var(--bg-2);
   font-family: var(--mono);
   font-size: 11.5px;
@@ -2084,7 +2150,7 @@ mark.hl {
   height: 30px;
   padding: 0 9px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg);
   outline: none;
   font-family: var(--mono);
@@ -2101,7 +2167,7 @@ mark.hl {
   gap: 7px;
   margin-top: 6px;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: #fbbf2414;
   color: var(--warn);
   font-size: 12px;
@@ -2126,7 +2192,7 @@ mark.hl {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   border: 1px solid var(--line-2);
   background: var(--bg);
 }
@@ -2169,7 +2235,7 @@ mark.hl {
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: #7aa2f726;
   color: var(--blue);
   cursor: pointer;
@@ -2267,7 +2333,7 @@ mark.hl {
   flex-direction: column;
   background: var(--bg-1);
   border: 1px solid var(--line-2);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow-modal);
   animation: pop 0.12s ease-out;
   overflow: hidden;
@@ -2322,7 +2388,7 @@ mark.hl {
   display: flex;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-lg);
   cursor: pointer;
 }
 .hist-item.active {
@@ -2384,13 +2450,13 @@ mark.hl {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: var(--pal-item-h);
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--r-lg);
   cursor: pointer;
 }
 .pal-item.active {
-  background: var(--accent-bg);
+  background: var(--bg-hover);
 }
 .pal-icon {
   display: inline-grid;
@@ -2425,7 +2491,7 @@ mark.hl {
   overflow: auto;
   max-height: 340px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-lg);
 }
 .import-table {
   border-collapse: collapse;
@@ -2562,7 +2628,7 @@ mark.hl {
 }
 .er-card {
   position: absolute;
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   background: var(--bg-1);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-card);
@@ -2583,7 +2649,7 @@ mark.hl {
   height: 32px;
   padding: 0 10px;
   border-bottom: 1px solid var(--line);
-  border-radius: 9px 9px 0 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--bg-2);
   cursor: move;
   user-select: none;
@@ -2681,7 +2747,7 @@ mark.hl {
 }
 .er-rel-line {
   padding: 10px 12px;
-  border-radius: 7px;
+  border-radius: var(--r-lg);
   background: var(--bg);
   border: 1px solid var(--line);
 }
@@ -2697,7 +2763,7 @@ mark.hl {
   gap: 12px;
   max-width: 460px;
   padding: 10px 10px 10px 14px;
-  border-radius: 11px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   border: 1px solid var(--accent);
   box-shadow: var(--shadow-pop);
@@ -2727,7 +2793,7 @@ mark.hl {
   height: 24px;
   padding: 0 6px;
   border: 1px solid var(--line-2);
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   outline: none;
 }
@@ -2762,7 +2828,7 @@ mark.hl {
   gap: 7px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   font-size: 12.5px;
   cursor: grab;
 }
@@ -2829,7 +2895,7 @@ mark.hl {
 }
 .qb-alias {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: var(--accent-bg);
   color: var(--accent-2);
   font-family: var(--mono);
@@ -2852,7 +2918,7 @@ mark.hl {
   min-width: 22px;
   height: 22px;
   padding: 0 5px;
-  border-radius: 11px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
   color: var(--fg);
@@ -2975,7 +3041,7 @@ mark.hl {
   gap: 4px;
   padding: 2px 7px;
   border: 1px solid var(--line-2);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: transparent;
   color: var(--fg-2);
   font-family: var(--mono);
@@ -2993,7 +3059,7 @@ mark.hl {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--accent);
   background: var(--bg-2);
   box-shadow: var(--shadow-pop);
@@ -3003,7 +3069,7 @@ mark.hl {
 
 /* ---------- connection folders ---------- */
 .row-folder {
-  height: 28px;
+  height: var(--tree-folder-h);
   font-weight: 600;
   color: var(--fg-2);
 }
@@ -3031,7 +3097,7 @@ mark.hl {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-pop);
@@ -3046,7 +3112,7 @@ mark.hl {
   place-items: center;
   box-sizing: border-box;
   border: 1px solid;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   line-height: 1;
   font-weight: 700;
   font-family: var(--mono);
@@ -3159,7 +3225,7 @@ mark.hl {
   font-size: 11.5px;
   color: var(--accent);
   padding: 3px 8px;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: var(--accent-bg);
   white-space: nowrap;
 }
@@ -3200,7 +3266,7 @@ mark.hl {
   align-items: center;
   gap: 6px;
   padding: 3px 9px 3px 7px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--line-2);
   border-left: 3px solid var(--tab-color);
   background: var(--bg-2);
@@ -3278,7 +3344,7 @@ mark.hl {
   place-items: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   flex-shrink: 0;
   background: var(--bg-3);
   color: var(--fg-2);
@@ -3336,7 +3402,7 @@ mark.hl {
   height: 28px;
   padding: 0 4px 0 8px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg);
 }
 .rb-search:focus-within {
@@ -3403,7 +3469,7 @@ mark.hl {
   display: inline-block;
   min-width: 34px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   font-size: 9.5px;
   font-weight: 650;
   line-height: 15px;
@@ -3605,7 +3671,7 @@ mark.hl {
   display: inline-block;
   margin-left: 6px;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: var(--bg-3);
   color: var(--fg-3);
   font-family: inherit;
@@ -3674,7 +3740,7 @@ mark.hl {
   overflow: auto;
   margin: 8px 0 0;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg);
   font-family: var(--mono);
   font-size: 12px;
@@ -3771,7 +3837,7 @@ mark.hl {
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   background: var(--bg-2);
   color: var(--fg);
   font-size: 12px;
@@ -4059,7 +4125,7 @@ mark.hl {
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: transparent;
   color: var(--fg-3);
   cursor: pointer;
@@ -4108,7 +4174,7 @@ span.plan-chevron {
   gap: 3px;
   margin-left: 7px;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   background: var(--bg-3);
   color: var(--fg-2);
   font-size: 10.5px;
@@ -4152,13 +4218,13 @@ span.plan-chevron {
   flex: 1;
   max-width: 80px;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--bg-3);
   overflow: hidden;
 }
 .plan-bar > div {
   height: 100%;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--fg-3);
 }
 .plan-share.hot .plan-bar > div {
@@ -4181,4 +4247,55 @@ span.plan-chevron {
   color: var(--fg-2);
   font-size: 12px;
   user-select: text;
+}
+
+/* ---------- settings ---------- */
+.modal.settings-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.settings h3 {
+  margin: 4px 0 -4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-3);
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  align-items: center;
+  gap: 10px 16px;
+}
+.settings-grid > span,
+.settings-grid > label {
+  color: var(--fg-2);
+}
+.settings-grid > .segmented,
+.settings-grid > .select {
+  justify-self: start;
+}
+.settings-grid > .select {
+  min-width: 180px;
+}
+.settings-swatches {
+  display: flex;
+  gap: 8px;
+}
+.settings-swatches .swatch {
+  width: 20px;
+  height: 20px;
+}
+.settings-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: calc(var(--grid-fs, 12.5px) + 1px);
+  line-height: 1.55;
+  color: var(--fg);
+  white-space: pre;
+  overflow: auto;
 }

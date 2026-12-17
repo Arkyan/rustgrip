@@ -20,9 +20,8 @@ export default {
   "connecting…": "connexion…",
 
   // Welcome screen
-  "Fast, native database client.": "Client de bases de données natif et rapide.",
-  "run statement": "exécuter l'instruction",
-  "run all": "tout exécuter",
+  "Search everything": "Tout rechercher",
+  "Close tab": "Fermer l'onglet",
   "new console": "nouvelle console",
   close: "fermer",
 

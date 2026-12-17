@@ -1,4 +1,5 @@
 import type { Cell } from "./api";
+import { gridFontSize, monoStack } from "./appearance";
 
 /** Column widths of the result grid, fitted to the header (name and type) and to the values of
  *  the first rows, within [MIN_COL_W, MAX_COL_W]. Text is measured by a `Measure` function: the
@@ -82,11 +83,12 @@ export function initialWidths(
 }
 
 let ctx: CanvasRenderingContext2D | null | undefined;
-const FONTS: Record<Font, string> = {
-  cell: `12.5px "JetBrains Mono", "Cascadia Code", Consolas, monospace`,
+/** The grid's fonts, as styles.css draws them: the monospace ones follow the appearance settings. */
+const fonts = (): Record<Font, string> => ({
+  cell: `${gridFontSize()}px ${monoStack()}`,
   head: `600 12px "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`,
-  type: `10.5px "JetBrains Mono", "Cascadia Code", Consolas, monospace`,
-};
+  type: `${gridFontSize() - 2}px ${monoStack()}`,
+});
 
 /** Measures with a canvas in the grid's fonts; falls back to the estimate without one (tests). */
 export const canvasMeasure: Measure = (text, font) => {
@@ -98,6 +100,12 @@ export const canvasMeasure: Measure = (text, font) => {
     }
   }
   if (!ctx) return estimate(text, font);
-  ctx.font = FONTS[font];
+  ctx.font = fonts()[font];
   return ctx.measureText(text).width;
 };
+
+/** Widths after a change of the grid's font size (`ratio` = new / old), keeping each column's
+ *  proportion, widths set by hand included; never below MIN_COL_W. */
+export function scaleWidths(widths: number[], ratio: number): number[] {
+  return widths.map((w) => Math.max(MIN_COL_W, Math.round(w * ratio)));
+}
