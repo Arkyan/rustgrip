@@ -27,13 +27,13 @@ Passwords go in `RUSTGRIP_TEST_PG_PASSWORD`, `RUSTGRIP_TEST_MYSQL_PASSWORD` and 
 
 **What they test**: the DDL view, dumps restored into an empty database (with views, triggers and generated
 columns on MySQL and MariaDB), results past the row cap, editable results, a schema compare round trip, and
-execution plans.
+execution plans, and data compare round trips (`src-tauri/src/datacmp_live_tests.rs`, on SQLite over SSH too).
 
 **What they touch** (created, then dropped):
 - Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, and the databases
-  `rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`.
+  `rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`; the schemas `rustgrip_dcmp_a` and `rustgrip_dcmp_b`.
 - MySQL and MariaDB: the databases `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`,
-  `rustgrip_explain_live`.
+  `rustgrip_explain_live`, `rustgrip_dcmp_a`, `rustgrip_dcmp_b`.
 
 **Client certificates** (mutual TLS) need a server set up for them:
 - Postgres: `RUSTGRIP_TEST_PG_MTLS` and `RUSTGRIP_TEST_PG_MTLS_CERTS`; see `postgres_client_certificates` in
@@ -98,6 +98,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `pgdump.rs`        | Postgres dumps: types, functions, views, triggers, privileges, dependency order          |
 | `rebuild.rs`       | SQLite table rebuilds (`CREATE TABLE` parser, 12-step procedure)                         |
 | `snapshot.rs`      | a whole schema's structure in a few catalog queries (schema compare)                     |
+| `datacmp.rs`       | data compare: both tables read in key order and merged, value rules, the sync script     |
 | `tunnel.rs`        | SSH connections and port forwarding (russh)                                              |
 | `sqlite_ssh.rs`    | SQLite over SSH: the remote sqlite3 processes, Stop, reconnection, paging, editable results |
 | `sqlite_cli.rs`    | its protocol with sqlite3: launcher, statement framing, `.mode quote` parsing, literals  |
@@ -125,6 +126,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `components/ErDiagram`                                    | ER diagram                                                      |
 | `components/QueryBuilder`, `queryBuilder.ts`              | visual query builder, and its SQL                               |
 | `components/SchemaCompare`, `schemaDiff.ts`               | schema compare: the diff of two snapshots and the migration SQL |
+| `components/DataCompare`, `dataCompare.ts`                | data compare: pickers, table pairs and keys, results, sync script |
 | `components/CommandPalette`, `HistoryPanel`, `FavoritesPanel`, `ImportDialog`, `UpdateBanner` | panels and dialogs |
 | `components/ErrorBoundary`                                | an error in a tab stays in that tab                             |
 | `ddl.ts`, `rebuild.ts`                                    | `ALTER` / `CREATE TABLE` for each dialect; SQLite rebuilds      |

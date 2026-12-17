@@ -14,6 +14,7 @@ The [README](../README.md) gives the overview. This page has the details, by top
 - [ER diagram](#er-diagram)
 - [Query builder](#query-builder)
 - [Schema compare](#schema-compare)
+- [Data compare](#data-compare)
 - [Export, import and dumps](#export-import-and-dumps)
 - [History and favorites](#history-and-favorites)
 - [Redis](#redis)
@@ -269,6 +270,41 @@ Open it with *Compare schema with…* in a schema's menu, or from the command pa
   unless *Include destructive changes* is ticked.
 - On SQLite, what `ALTER TABLE` can't do is listed as "needs a table rebuild".
 - Copy the SQL, save it, or open it in a console on the target: nothing runs by itself.
+
+## Data compare
+
+Open it with *Compare data with…* in a table's or a schema's menu, or from the command palette.
+
+- **Two tables** (on the same connection or two, even two tables of one schema), or **two schemas**: their
+  tables are paired by name and compared one after the other; the list shows each pair's result, and the tables
+  found on one side only.
+- **Rows are matched on a key**: the primary key, else a unique index on NOT NULL columns, else columns you pick.
+  It must be unique on both sides. Columns are matched by name (regardless of case when that's unambiguous);
+  columns found on one side only are listed and left out.
+- **Ignored columns** (*Key and columns*): `updated_at` and other last-change columns are ignored by default.
+  They aren't compared nor updated, but new rows get their value.
+- **Results**: identical rows are counted, and the *Different*, *Only in source* and *Only in target* rows are
+  listed, the differing cells highlighted, the source's row above the target's.
+- **Big tables**: both sides are read in key order, on a connection of their own, and compared as the rows come,
+  so memory stays flat whatever the size. The counts are exact; the first 10,000 rows of each category are kept
+  for the view and the script. The progress (rows read) shows while it runs, and *Stop* ends it.
+- **Values are compared by what they mean**: `1`, `1.0` and `1.00` (integer, decimal, float) are equal, floats
+  at the precision of the less precise side, big integers and decimals exactly; NULL is not `''`; text equals a
+  blob of the same bytes; a timestamp with a time zone equals the same UTC time without one; JSON compares as
+  documents (key order and spacing don't matter, MariaDB's JSON too); text holding a number, a date or JSON
+  (SQLite) equals that value.
+- **Sync script**: the `INSERT`s, `UPDATE`s (only the differing columns) and `DELETE`s that make the target's rows
+  the same as the source's, in one transaction, each in the target's dialect, with the same literals as the dumps.
+  `DELETE`s are left out unless ticked. Generated columns aren't written. Across tables, the deletes go children
+  first and the inserts parents first (foreign keys), and foreign key checks are deferred to the commit where the
+  database can (Postgres `DEFERRABLE` constraints, SQLite).
+- Copy the script, save it, open it in a console on the target, or **apply** it after a confirmation: one
+  transaction, where each statement must change exactly one row, otherwise nothing is changed (the target changed
+  since the comparison). The tables are compared again afterwards.
+- When more rows differ than were kept, *Save the full script…* compares the tables again and writes every
+  statement to the file as it goes.
+- The two sides can be different kinds of databases (SQLite and Postgres, say): values are compared by meaning and
+  the script is written for the target.
 
 ## Export, import and dumps
 

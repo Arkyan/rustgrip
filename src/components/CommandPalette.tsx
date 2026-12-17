@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, ClipboardCopy, ClipboardPaste, Columns4, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextSelect, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextSelect, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -10,6 +10,7 @@ import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
 import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
+import { compareData } from "./DataCompare";
 import { gridCommands } from "../gridCommands";
 import { FORMAT_LABEL, type CopyFormat } from "../gridFormats";
 
@@ -181,6 +182,14 @@ export function CommandPalette(p: Props) {
           // From the schema of the active tab when it has one.
           const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace && isSql(p.connections.find((c) => c.id === x.connId)?.kind));
           compareSchema(tab ? { connId: tab.connId!, namespace: tab.namespace! } : null);
+        },
+      ],
+      [
+        t("Compare data with…"),
+        <Diff size={14} />,
+        () => {
+          const tab = p.tabs.find((x) => x.id === p.activeTab && x.connId && x.namespace && isSql(p.connections.find((c) => c.id === x.connId)?.kind));
+          compareData(tab ? { connId: tab.connId!, namespace: tab.namespace!, table: tab.kind === "table" ? tab.table : undefined } : null);
         },
       ],
       // The result grid focused last (when one is on screen).
