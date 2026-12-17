@@ -49,8 +49,9 @@ Tests that need a real database server only run when their environment variables
   `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, `ci: ...`. Releases are built from them by
   release-please: `feat:` makes a minor release, `fix:` a patch, `feat!:` (or `BREAKING CHANGE:`) a major one,
   and the commit's subject becomes its changelog line.
-- UI text goes through `t()`. Add its French translation in `src/i18n/fr/`: a missing one falls back to English
-  silently.
+- UI text goes through `t()`. Add its translation to the same file in every language folder of `src/i18n/`
+  (`fr`, `es`, `de`, `it`): a test checks that each language has the same entries as French, with the same
+  placeholders.
 - GitHub Actions in workflows are pinned to a full commit SHA, with the version in a comment.
 
 `master` is protected: every change goes through a pull request, which needs a review from a code owner and a

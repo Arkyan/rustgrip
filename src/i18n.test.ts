@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { setLang, t, tn, translateBackend } from "./i18n";
+import { LANGS, setLang, t, tn, translateBackend } from "./i18n";
 
-const dicts = import.meta.glob<Record<string, string>>("./i18n/fr/*.ts", { eager: true, import: "default" });
-const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+/** Every dictionary file: "./i18n/<lang>/<area>.ts". */
+const dicts = import.meta.glob<Record<string, string>>("./i18n/*/*.ts", { eager: true, import: "default" });
+const langOf = (file: string) => file.split("/")[2];
+const areaOf = (file: string) => file.split("/")[3];
+/** {placeholders} of t(), and $1, $2... of the backend patterns. */
+const vars = (s: string) => [...s.matchAll(/\{(\w+)\}|\$(\d)/g)].map((m) => m[1] ?? `${m[2]}`).sort();
 
 describe("i18n", () => {
   afterEach(() => setLang("en", false));
@@ -136,27 +140,64 @@ describe("i18n", () => {
     }
   });
 
-  it("French entries keep the English placeholders, and aren't empty", () => {
+  it("entries keep the English placeholders, and aren't empty", () => {
     const problems: string[] = [];
     for (const [file, dict] of Object.entries(dicts)) {
-      for (const [en, fr] of Object.entries(dict)) {
-        if (!fr.trim()) problems.push(`${file}: empty entry for "${en}"`);
-        else if (vars(en).join() !== vars(fr).join()) problems.push(`${file}: "${en}" → "${fr}" (placeholders differ)`);
+      for (const [en, tr] of Object.entries(dict)) {
+        if (!tr.trim()) problems.push(`${file}: empty entry for "${en}"`);
+        else if (vars(en).join() !== vars(tr).join()) problems.push(`${file}: "${en}" → "${tr}" (placeholders differ)`);
       }
     }
     expect(problems).toEqual([]);
   });
 
-  it("the same English text has one French translation everywhere", () => {
+  it("the same English text has one translation everywhere, in each language", () => {
     const seen = new Map<string, [string, string]>();
     const conflicts: string[] = [];
     for (const [file, dict] of Object.entries(dicts)) {
-      for (const [en, fr] of Object.entries(dict)) {
-        const prev = seen.get(en);
-        if (prev && prev[1] !== fr) conflicts.push(`"${en}": "${prev[1]}" (${prev[0]}) vs "${fr}" (${file})`);
-        else seen.set(en, [file, fr]);
+      for (const [en, tr] of Object.entries(dict)) {
+        const key = `${langOf(file)}:${en}`;
+        const prev = seen.get(key);
+        if (prev && prev[1] !== tr) conflicts.push(`"${en}": "${prev[1]}" (${prev[0]}) vs "${tr}" (${file})`);
+        else seen.set(key, [file, tr]);
       }
     }
     expect(conflicts).toEqual([]);
+  });
+
+  it("every language translates the same texts as French, area by area", () => {
+    const keys = (lang: string, area: string) => Object.keys(dicts[`./i18n/${lang}/${area}`] ?? {}).sort();
+    const areas = Object.keys(dicts).filter((f) => langOf(f) === "fr").map(areaOf);
+    const problems: string[] = [];
+    for (const lang of LANGS.map((l) => l.id).filter((l) => l !== "en" && l !== "fr")) {
+      for (const area of areas) {
+        const fr = keys("fr", area);
+        const other = new Set(keys(lang, area));
+        const missing = fr.filter((k) => !other.has(k));
+        const extra = [...other].filter((k) => !fr.includes(k));
+        if (missing.length) problems.push(`${lang}/${area}: missing ${missing.map((k) => JSON.stringify(k)).join(", ")}`);
+        if (extra.length) problems.push(`${lang}/${area}: not in French ${extra.map((k) => JSON.stringify(k)).join(", ")}`);
+      }
+      const stray = Object.keys(dicts).filter((f) => langOf(f) === lang && !areas.includes(areaOf(f)));
+      if (stray.length) problems.push(`${lang}: files French doesn't have: ${stray.join(", ")}`);
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("uses each language's plural rule and number format", () => {
+    setLang("de", false);
+    expect(tn(0, "{n} row", "{n} rows")).toBe(t("{n} rows", { n: 0 }));
+    expect(tn(1, "{n} row", "{n} rows")).toBe(t("{n} row", { n: 1 }));
+    expect(t("{n} rows", { n: 1500 })).toContain("1.500");
+  });
+
+  it("translates backend errors in every language", () => {
+    for (const lang of ["es", "de", "it"] as const) {
+      setLang(lang, false);
+      const msg = translateBackend("Statement 2 failed: no such table: x. Nothing was changed.");
+      expect(msg).not.toBe("Statement 2 failed: no such table: x. Nothing was changed.");
+      expect(msg).toContain("no such table: x");
+      expect(translateBackend("Not connected")).not.toBe("Not connected");
+    }
   });
 });

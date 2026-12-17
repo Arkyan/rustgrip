@@ -59,7 +59,7 @@ Passwords are kept in the system keychain, never in a file.
 
 **Everyday comfort**
 - Command palette (`Ctrl+K`): every table, tab, connection and action.
-- Connection folders, one per project. English and French. Dark and light themes, accent color, density and fonts to taste.
+- Connection folders, one per project. English, French, Spanish, German and Italian. Dark and light themes, accent color, density and fonts to taste.
 - Signed automatic updates.
 
 The details of each feature are in **[docs/features.md](docs/features.md)**.
