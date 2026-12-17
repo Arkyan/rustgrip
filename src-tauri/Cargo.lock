@@ -4564,13 +4564,14 @@ dependencies = [
 
 [[package]]
 name = "rustgrip"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "bollard",
  "bson",
  "chrono",
  "csv",
+ "flate2",
  "futures-util",
  "keyring",
  "libsqlite3-sys",

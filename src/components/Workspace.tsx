@@ -539,7 +539,7 @@ export function Workspace(p: Props) {
                 run={run}
                 key={tab.id}
                 paging={{ onLoadMore: (all) => p.onLoadMore(tab.id, all), onStop: () => p.onStopLoading(tab.id) }}
-                editing={tab.connId ? { tabId: tab.id, connId: tab.connId, onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
+                editing={tab.connId ? { tabId: tab.id, connId: tab.connId, kind: connection?.kind ?? null, onPatch: (i, set) => p.onPatchResult(tab.id, i, set) } : undefined}
                 onExplainAgain={
                   run?.sql && tab.connId
                     ? (withAnalyze) => {

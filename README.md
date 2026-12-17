@@ -34,7 +34,9 @@ Passwords are kept in the system keychain, never in a file.
 - Query history, favorite queries, and a Stop button that really cancels the query on the server.
 
 **Browse and edit data**
-- A fast grid (smooth with tens of thousands of rows), with sorting, filters and copy to TSV / CSV.
+- A fast grid (smooth with tens of thousands of rows), with sorting, filters, a record view, and the sum, average,
+  min and max of the selected cells.
+- Copy cells as TSV, CSV, SQL `INSERT` / `UPDATE`, JSON, Markdown or HTML; paste rows from Excel or another grid.
 - Edit a table's rows, or a query's results, then save everything in one transaction.
 - Date pickers, a JSON editor, and links that follow foreign keys to the row they point to.
 
@@ -44,7 +46,7 @@ Passwords are kept in the system keychain, never in a file.
 - An ER diagram, a visual query builder, and a schema compare that writes the migration SQL.
 
 **Move data**
-- Export a table or a result to CSV, JSON or SQL; import a CSV.
+- Export a table or a result to CSV, JSON, SQL or Excel; import a CSV.
 - Dump a whole schema to a `.sql` file that restores into an empty database.
 
 **Redis**
@@ -112,6 +114,11 @@ The details of each feature are in **[docs/features.md](docs/features.md)**.
 | `Alt+Insert` / `Delete` | Add a row / mark the selected rows for deletion        |
 | `Ctrl+Alt+N`            | Set the cell to NULL                                   |
 | `Ctrl+B`                | Go to the row a foreign key points to                  |
+| `Ctrl+Alt+R`            | Record view of the selected row (again: the grid)      |
+| `Ctrl+Alt+T`            | Transposed view of the result (again: the grid)        |
+| `Ctrl+Alt+C`            | Copy the selection as TSV, CSV, SQL, JSON, Markdown... |
+| `Ctrl+V`                | Paste rows into an editable grid                       |
+| `Ctrl+A` / `Ctrl+Space` | Select every cell / the column (`Shift+Space`: rows)   |
 
 ## Install
 
