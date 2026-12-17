@@ -90,7 +90,34 @@ export default {
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "«Verificar certificado + nombre de host» no puede comprobar el nombre de host a través de un túnel SSH (al servidor se llega como 127.0.0.1). Usa «Verificar el certificado»: el túnel ya cifra el tráfico hasta el servidor SSH.",
 
+  // Query parameters
+  "A value contains a NUL character (\\0), which Postgres text can't hold":
+    "Un valor contiene un carácter NUL (\\0), que el texto de Postgres no puede contener",
+  // Data compare
+  "Comparison cancelled": "Comparación cancelada",
+  "Pick the key columns that match the rows of both tables": "Elige las columnas de clave que emparejan las filas de las dos tablas",
+  "This comparison is no longer available: compare again": "Esta comparación ya no está disponible: vuelve a comparar",
+  "The tables of one sync script must all be on the same target connection": "Las tablas de un script de sincronización deben estar todas en la misma conexión de destino",
+
   // Patterns
+  // Data compare
+  "The key isn't unique in the source table $1: two rows have the same key. Pick other key columns.":
+    "La clave no es única en la tabla de origen $1: dos filas tienen la misma clave. Elige otras columnas de clave.",
+  "The key isn't unique in the target table $1: two rows have the same key. Pick other key columns.":
+    "La clave no es única en la tabla de destino $1: dos filas tienen la misma clave. Elige otras columnas de clave.",
+  "The rows of the source table $1 didn't come in key order, so they can't be compared.":
+    "Las filas de la tabla de origen $1 no han llegado en el orden de la clave, así que no se pueden comparar.",
+  "The rows of the target table $1 didn't come in key order, so they can't be compared.":
+    "Las filas de la tabla de destino $1 no han llegado en el orden de la clave, así que no se pueden comparar.",
+  "The key column $1 isn't in both tables": "La columna de clave $1 no está en las dos tablas",
+  "Table $1 not found": "No se ha encontrado la tabla $1",
+  "Not every differing row of $1 was kept: save the full script to a file instead":
+    "No se han conservado todas las filas diferentes de $1: guarda en su lugar el script completo en un archivo",
+  "A statement on $1 changed $2 rows instead of 1 (the target changed since the comparison?). Nothing was changed: compare again.":
+    "Una instrucción sobre $1 ha modificado $2 filas en lugar de 1 (¿ha cambiado el destino desde la comparación?). No se ha modificado nada: vuelve a comparar.",
+  "Updating a sequence failed: $1. Nothing was changed.": "Error al actualizar una secuencia: $1. No se ha modificado nada.",
+  "Its key column $1 is compared by value with the other table's, of another type: its values here must all be written the same way (dates as YYYY-MM-DD HH:MM:SS).":
+    "Su columna de clave $1 se compara por valor con la de la otra tabla, de otro tipo: aquí todos sus valores deben estar escritos de la misma forma (las fechas como AAAA-MM-DD HH:MM:SS).",
   "Statement $1 failed: $2. Nothing was changed.":
     "La instrucción $1 ha fallado: $2. No se ha modificado nada.",
   "Statement $1 of $2 failed: $3. The $4 statement(s) before it were already applied (MySQL can't roll back DDL).":

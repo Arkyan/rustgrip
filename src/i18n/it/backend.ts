@@ -89,8 +89,34 @@ export default {
   "The client key's type isn't supported (use RSA, ECDSA or Ed25519)": "Il tipo della chiave client non è supportato (usa RSA, ECDSA o Ed25519)",
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "«Verifica certificato + nome host» non può controllare il nome host attraverso un tunnel SSH (il server è raggiunto come 127.0.0.1). Usa «Verifica certificato»: il tunnel cifra già il traffico fino al server SSH.",
+  // Query parameters
+  "A value contains a NUL character (\\0), which Postgres text can't hold":
+    "Un valore contiene un carattere NUL (\\0), che il testo di Postgres non può contenere",
+  // Data compare
+  "Comparison cancelled": "Confronto annullato",
+  "Pick the key columns that match the rows of both tables": "Scegli le colonne della chiave che abbinano le righe delle due tabelle",
+  "This comparison is no longer available: compare again": "Questo confronto non è più disponibile: confronta di nuovo",
+  "The tables of one sync script must all be on the same target connection": "Le tabelle di uno script di sincronizzazione devono essere tutte sulla stessa connessione di destinazione",
 
   // Patterns
+  // Data compare
+  "The key isn't unique in the source table $1: two rows have the same key. Pick other key columns.":
+    "La chiave non è unica nella tabella di origine $1: due righe hanno la stessa chiave. Scegli altre colonne della chiave.",
+  "The key isn't unique in the target table $1: two rows have the same key. Pick other key columns.":
+    "La chiave non è unica nella tabella di destinazione $1: due righe hanno la stessa chiave. Scegli altre colonne della chiave.",
+  "The rows of the source table $1 didn't come in key order, so they can't be compared.":
+    "Le righe della tabella di origine $1 non sono arrivate nell'ordine della chiave, quindi non possono essere confrontate.",
+  "The rows of the target table $1 didn't come in key order, so they can't be compared.":
+    "Le righe della tabella di destinazione $1 non sono arrivate nell'ordine della chiave, quindi non possono essere confrontate.",
+  "The key column $1 isn't in both tables": "La colonna della chiave $1 non è presente in entrambe le tabelle",
+  "Table $1 not found": "Tabella $1 non trovata",
+  "Not every differing row of $1 was kept: save the full script to a file instead":
+    "Non tutte le righe diverse di $1 sono state mantenute: salva invece lo script completo in un file",
+  "A statement on $1 changed $2 rows instead of 1 (the target changed since the comparison?). Nothing was changed: compare again.":
+    "Un'istruzione su $1 ha modificato $2 righe invece di 1 (la destinazione è cambiata dopo il confronto?). Non è stato modificato nulla: confronta di nuovo.",
+  "Updating a sequence failed: $1. Nothing was changed.": "L'aggiornamento di una sequenza non è riuscito: $1. Non è stato modificato nulla.",
+  "Its key column $1 is compared by value with the other table's, of another type: its values here must all be written the same way (dates as YYYY-MM-DD HH:MM:SS).":
+    "La sua colonna della chiave $1 viene confrontata per valore con quella dell'altra tabella, di un altro tipo: qui i suoi valori devono essere scritti tutti allo stesso modo (le date come AAAA-MM-GG HH:MM:SS).",
   "Statement $1 failed: $2. Nothing was changed.":
     "L'istruzione $1 non è riuscita: $2. Non è stato modificato nulla.",
   "Statement $1 of $2 failed: $3. The $4 statement(s) before it were already applied (MySQL can't roll back DDL).":

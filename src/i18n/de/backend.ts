@@ -89,8 +89,34 @@ export default {
   "The client key's type isn't supported (use RSA, ECDSA or Ed25519)": "Der Typ des Client-Schlüssels wird nicht unterstützt (verwenden Sie RSA, ECDSA oder Ed25519)",
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "„Zertifikat + Hostnamen prüfen“ kann den Hostnamen durch einen SSH-Tunnel nicht prüfen (der Server wird als 127.0.0.1 erreicht). Wählen Sie „Zertifikat prüfen“: Der Tunnel verschlüsselt den Verkehr bereits bis zum SSH-Server.",
+  // Query parameters
+  "A value contains a NUL character (\\0), which Postgres text can't hold":
+    "Ein Wert enthält ein NUL-Zeichen (\\0), das Postgres-Text nicht aufnehmen kann",
+  // Data compare
+  "Comparison cancelled": "Vergleich abgebrochen",
+  "Pick the key columns that match the rows of both tables": "Wählen Sie die Schlüsselspalten, über die die Zeilen beider Tabellen zugeordnet werden",
+  "This comparison is no longer available: compare again": "Dieser Vergleich ist nicht mehr verfügbar: Vergleichen Sie erneut",
+  "The tables of one sync script must all be on the same target connection": "Die Tabellen eines Synchronisierungsskripts müssen alle auf derselben Zielverbindung liegen",
 
   // Patterns
+  // Data compare
+  "The key isn't unique in the source table $1: two rows have the same key. Pick other key columns.":
+    "Der Schlüssel ist in der Quelltabelle $1 nicht eindeutig: Zwei Zeilen haben denselben Schlüssel. Wählen Sie andere Schlüsselspalten.",
+  "The key isn't unique in the target table $1: two rows have the same key. Pick other key columns.":
+    "Der Schlüssel ist in der Zieltabelle $1 nicht eindeutig: Zwei Zeilen haben denselben Schlüssel. Wählen Sie andere Schlüsselspalten.",
+  "The rows of the source table $1 didn't come in key order, so they can't be compared.":
+    "Die Zeilen der Quelltabelle $1 kamen nicht in Schlüsselreihenfolge an und können daher nicht verglichen werden.",
+  "The rows of the target table $1 didn't come in key order, so they can't be compared.":
+    "Die Zeilen der Zieltabelle $1 kamen nicht in Schlüsselreihenfolge an und können daher nicht verglichen werden.",
+  "The key column $1 isn't in both tables": "Die Schlüsselspalte $1 ist nicht in beiden Tabellen vorhanden",
+  "Table $1 not found": "Tabelle $1 nicht gefunden",
+  "Not every differing row of $1 was kept: save the full script to a file instead":
+    "Nicht alle unterschiedlichen Zeilen von $1 wurden behalten: Speichern Sie stattdessen das vollständige Skript in einer Datei",
+  "A statement on $1 changed $2 rows instead of 1 (the target changed since the comparison?). Nothing was changed: compare again.":
+    "Eine Anweisung auf $1 hat $2 Zeilen statt 1 geändert (hat sich das Ziel seit dem Vergleich geändert?). Es wurde nichts geändert: Vergleichen Sie erneut.",
+  "Updating a sequence failed: $1. Nothing was changed.": "Aktualisieren einer Sequenz fehlgeschlagen: $1. Es wurde nichts geändert.",
+  "Its key column $1 is compared by value with the other table's, of another type: its values here must all be written the same way (dates as YYYY-MM-DD HH:MM:SS).":
+    "Ihre Schlüsselspalte $1 wird nach Wert mit der der anderen Tabelle verglichen, die einen anderen Typ hat: Ihre Werte müssen hier alle gleich geschrieben sein (Datumswerte als JJJJ-MM-TT HH:MM:SS).",
   "Statement $1 failed: $2. Nothing was changed.":
     "Anweisung $1 fehlgeschlagen: $2. Es wurde nichts geändert.",
   "Statement $1 of $2 failed: $3. The $4 statement(s) before it were already applied (MySQL can't roll back DDL).":
