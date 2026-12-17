@@ -7,12 +7,12 @@
 //!   `CAST(CAST($n AS text) AS <type>)`, with the type the server infers for it (the statement is
 //!   prepared first to ask): the server converts the text with the type's input function, as it would a
 //!   quoted literal, whatever the type (numbers, dates, enums, arrays...).
-//! - SQLite: a value written as a number (`42`, `-1.5`) is bound as one, anything else as text, as the
-//!   literal typed in its place would be (SQLite compares an integer with a text as different, so
-//!   `x < '10'` would be true for every number).
+//! - SQLite: a value SQLite would write back as the same text (`42`, `-1.5`) is bound as a number,
+//!   anything else as text (`1.10`, `1e3`, `007`), so a TEXT column stores exactly what was typed;
+//!   a column's affinity converts text to a number where it applies (see [`number`]).
 //! - SQLite over SSH talks to the sqlite3 shell, which has no bind API: the values are written as
-//!   SQL literals (`sqlite_cli::literal`, the quoting its data editor already uses; numbers as
-//!   numbers).
+//!   SQL literals (`sqlite_cli::literal`, the quoting its data editor already uses; the same values
+//!   as locally written as numbers).
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -90,8 +90,12 @@ impl BoundStatement {
     }
 }
 
-/// A number as SQLite would read the same text as a literal: `42`, `-7`, `0.5`, `1e3` (no `007`,
-/// `+1`, ` 1`, `1.` or out of range integers, which stay text).
+/// A value bound as a number on SQLite: only a number SQLite writes back as the same text
+/// (`42`, `-7`, `0.5`, `12.25`), so that a TEXT column stores exactly what was typed. Anything else
+/// (`007`, `+1`, `1.10`, `1e3`, `-0`, `.5`, 16 digits or more...) is bound as text, and the column's
+/// affinity converts it where it applies (`WHERE n = '1.10'` on a REAL column still matches 1.1).
+/// Numbers are kept as numbers for comparisons outside a column's affinity
+/// (`HAVING count(*) > :n`, `length(name) < :n`), where SQLite orders any number before any text.
 #[derive(Debug, PartialEq)]
 enum Number {
     Int(i64),
@@ -100,24 +104,29 @@ enum Number {
 
 fn number(v: &str) -> Option<Number> {
     let digits = v.strip_prefix('-').unwrap_or(v);
-    let (int, frac_exp) = digits.split_at(digits.find(['.', 'e', 'E']).unwrap_or(digits.len()));
+    let (int, frac) = match digits.split_once('.') {
+        Some((int, frac)) => (int, Some(frac)),
+        None => (digits, None),
+    };
     let plain = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
     if !plain(int) || (int.len() > 1 && int.starts_with('0')) {
         return None;
     }
-    if frac_exp.is_empty() {
-        return v.parse().ok().map(Number::Int);
-    }
-    let (frac, exp) = match frac_exp.find(['e', 'E']) {
-        Some(i) => (&frac_exp[..i], Some(&frac_exp[i + 1..])),
-        None => (frac_exp, None),
+    let Some(frac) = frac else {
+        // An integer: i64's own text (no `-0`, nothing out of range).
+        return v.parse::<i64>().ok().filter(|i| i.to_string() == v).map(Number::Int);
     };
-    let frac_ok = frac.is_empty() || frac.strip_prefix('.').is_some_and(plain);
-    let exp_ok = exp.is_none_or(|e| plain(e.strip_prefix(['-', '+']).unwrap_or(e)));
-    if !frac_ok || !exp_ok {
+    // A decimal SQLite writes back as it is (`%!.15g`): no trailing zero, at most 15 significant
+    // digits (a double keeps them all), and not so small that it would be written `1.0e-05`.
+    if !plain(frac) || frac.ends_with('0') {
         return None;
     }
-    v.parse::<f64>().ok().filter(|f| f.is_finite()).map(Number::Real)
+    let significant = format!("{int}{frac}").trim_start_matches('0').len();
+    let leading_zeros = if int == "0" { frac.len() - frac.trim_start_matches('0').len() } else { 0 };
+    if significant > 15 || leading_zeros > 3 {
+        return None;
+    }
+    v.parse::<f64>().ok().map(Number::Real)
 }
 
 /// The values of a statement, bound as each database wants them.
@@ -279,35 +288,47 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reads_numbers_as_sqlite_literals_would() {
+    fn binds_as_numbers_only_what_sqlite_writes_back_the_same() {
         assert_eq!(number("42"), Some(Number::Int(42)));
         assert_eq!(number("-7"), Some(Number::Int(-7)));
         assert_eq!(number("0"), Some(Number::Int(0)));
-        assert_eq!(number("12.50"), Some(Number::Real(12.5)));
-        assert_eq!(number("1e3"), Some(Number::Real(1000.0)));
-        assert_eq!(number("-0.5E-1"), Some(Number::Real(-0.05)));
+        assert_eq!(number("9223372036854775807"), Some(Number::Int(i64::MAX)));
+        assert_eq!(number("12.25"), Some(Number::Real(12.25)));
+        assert_eq!(number("-0.5"), Some(Number::Real(-0.5)));
+        assert_eq!(number("0.0001"), Some(Number::Real(0.0001)));
+        assert_eq!(number("123456789012.345"), Some(Number::Real(123456789012.345)));
         for text in [
             "",
             "-",
+            "-0",
             "007",
             "+1",
             " 1",
             "1 ",
             "1.",
             ".5",
-            "1e",
+            "1.10",
+            "12.50",
+            "1.0",
+            "1e3",
+            "1E3",
+            "-0.5E-1",
+            "0.00001",
+            "1234567890123.456",
+            "0.30000000000000004",
             "1,5",
             "0x10",
             "abc",
             "1.2.3",
             "NaN",
             "inf",
+            "9223372036854775808",
             "99999999999999999999",
         ] {
             assert_eq!(number(text), None, "{text:?}");
         }
-        let b = bound(&["SELECT ", ", ", ", ", ""], &[Some("42"), Some("007"), Some("-1.5")]);
-        assert_eq!(b.inlined(), "SELECT 42, '007', -1.5");
+        let b = bound(&["SELECT ", ", ", ", ", ", ", ""], &[Some("42"), Some("007"), Some("-1.5"), Some("1.10")]);
+        assert_eq!(b.inlined(), "SELECT 42, '007', -1.5, '1.10'");
     }
 
     #[tokio::test]
@@ -333,18 +354,53 @@ pub(crate) mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0], vec![Value::from("it's -- not a comment"), Value::from(7), Value::from("integer")]);
         assert_eq!(rows[1][0], Value::Null, "NULL is bound as NULL, not as text");
-        // Numbers are bound as numbers, other text as text.
+        // Numbers SQLite writes back the same are bound as numbers, other text as text.
         let r = run(vec![bound(
-            &["SELECT typeof(", "), typeof(", "), typeof(", "), 3 < ", ""],
-            &[Some("10"), Some("1.5"), Some("010"), Some("10")],
+            &["SELECT typeof(", "), typeof(", "), typeof(", "), typeof(", "), typeof(", "), 3 < ", ""],
+            &[Some("10"), Some("1.5"), Some("010"), Some("1.10"), Some("1e3"), Some("10")],
         )])
         .await;
         assert_eq!(
             r.results[0].rows[0],
-            vec![Value::from("integer"), Value::from("real"), Value::from("text"), Value::from(1)]
+            vec![
+                Value::from("integer"),
+                Value::from("real"),
+                Value::from("text"),
+                Value::from("text"),
+                Value::from("text"),
+                Value::from(1)
+            ]
         );
         let r = run(vec![bound(&["SELECT count(*) FROM t WHERE name = ", ""], &[Some("7")])]).await;
         assert_eq!(r.results[0].rows[0][0], Value::from(0), "a text column still compares as text");
+
+        // A TEXT column stores exactly what was typed.
+        let typed = ["1.10", "1e3", "007", "42", "1.5", "-0", "12345678901234567890", "0.00001"];
+        let mut script = vec![BoundStatement::plain("CREATE TABLE v (k INTEGER PRIMARY KEY, version TEXT, r REAL)")];
+        for (k, v) in typed.iter().enumerate() {
+            let k = k.to_string();
+            script.push(bound(&["INSERT INTO v VALUES (", ", ", ", ", ")"], &[Some(&k), Some(v), Some(v)]));
+        }
+        script.push(BoundStatement::plain("SELECT version, typeof(version) FROM v ORDER BY k"));
+        let r = run(script).await;
+        assert_eq!(r.error, None);
+        let stored = &r.results.last().unwrap().rows;
+        for (row, v) in stored.iter().zip(typed) {
+            assert_eq!(row, &vec![Value::from(v), Value::from("text")], "{v:?}");
+        }
+        // ...and the column's affinity converts the text where it applies: an INTEGER key, a REAL
+        // column, a LIMIT.
+        let r = run(vec![bound(&["SELECT version FROM v WHERE k = ", ""], &[Some("0")])]).await;
+        assert_eq!(r.results[0].rows, vec![vec![Value::from("1.10")]]);
+        let r = run(vec![bound(&["SELECT version FROM v WHERE r = ", ""], &[Some("1.1")])]).await;
+        assert_eq!(r.results[0].rows, vec![vec![Value::from("1.10")]]);
+        let r = run(vec![bound(&["SELECT version FROM v WHERE r = ", ""], &[Some("1000.0")])]).await;
+        assert_eq!(r.results[0].rows, vec![vec![Value::from("1e3")]]);
+        let r = run(vec![bound(&["SELECT k FROM v ORDER BY k LIMIT ", ""], &[Some("2")])]).await;
+        assert_eq!(r.results[0].rows.len(), 2);
+        // Outside a column, a number still compares as a number.
+        let r = run(vec![bound(&["SELECT count(*) > ", " FROM v"], &[Some("5")])]).await;
+        assert_eq!(r.results[0].rows[0][0], Value::from(1));
 
         // The same name twice: one value, two placeholders.
         let twice = BoundStatement {

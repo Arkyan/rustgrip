@@ -541,6 +541,20 @@ async fn query_parameters_inlined() {
     assert_eq!(r.results.len(), 4);
     assert_eq!(r.results[2].rows[0], vec![Value::from(awkward), Value::from(7), Value::from("integer")]);
     assert_eq!(r.results[3].rows[0][0], Value::from(1));
+    // A TEXT column stores exactly what was typed, as locally.
+    let r = exec(vec![
+        bound(&["INSERT INTO t (label) VALUES (", "), (", "), (", ")"], &[Some("1.10"), Some("1e3"), Some("1.5")]),
+        BoundStatement::plain("SELECT label, typeof(label) FROM t WHERE id > 2 ORDER BY id"),
+    ])
+    .await
+    .expect("no hang");
+    assert_eq!(r.error, None);
+    let texts: Vec<_> = r.results[1].rows.iter().map(|row| (row[0].clone(), row[1].clone())).collect();
+    assert_eq!(
+        texts,
+        ["1.10", "1e3", "1.5"].map(|v| (Value::from(v), Value::from("text"))).to_vec(),
+        "values written back as typed"
+    );
     let plan = s
         .explain_with(String::new(), Some(bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("1")])), None, false)
         .await
