@@ -36,7 +36,7 @@ let openPicker: ((source: CompareRef | null) => void) | null = null;
 /** Opens the "Compare schema with…" dialog. */
 export const compareSchema = (source: CompareRef | null) => openPicker?.(source);
 
-const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog", "pg_toast"]);
+export const SYSTEM_SCHEMAS = new Set(["information_schema", "mysql", "performance_schema", "sys", "pg_catalog", "pg_toast"]);
 
 interface HostProps {
   connections: ConnectionConfig[];
@@ -59,12 +59,12 @@ export function CompareHost(p: HostProps) {
 }
 
 /** Same folder as `of` first, then the rest; the connection itself stays in the list (two schemas of one server). */
-function rankConnections(connections: ConnectionConfig[], of: ConnectionConfig | undefined) {
+export function rankConnections(connections: ConnectionConfig[], of: ConnectionConfig | undefined) {
   const same = connections.filter((c) => of && (c.folder ?? null) === (of.folder ?? null));
   return { same, others: connections.filter((c) => !same.includes(c)) };
 }
 
-function defaultTarget(connections: ConnectionConfig[], source: ConnectionConfig | undefined): ConnectionConfig | undefined {
+export function defaultTarget(connections: ConnectionConfig[], source: ConnectionConfig | undefined): ConnectionConfig | undefined {
   if (!source) return undefined;
   const { same, others } = rankConnections(connections, source);
   const pick = (list: ConnectionConfig[]) => list.find((c) => c.id !== source.id && c.kind === source.kind);
@@ -232,7 +232,7 @@ interface ViewProps {
   onOpenConsole: (connId: string, namespace: string, sql: string) => void;
 }
 
-const language = (kind: string | undefined) => (kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : "sql");
+export const language = (kind: string | undefined) => (kind === "mysql" || kind === "mariadb" ? "mysql" : kind === "postgres" ? "pgsql" : "sql");
 
 const CHANGE_ICON: Record<Change, React.ReactNode> = {
   added: <Plus size={12} />,
@@ -424,7 +424,7 @@ export function SchemaCompareView({ tab, connections, conn, onConnect, onUpdate,
   );
 }
 
-function Problem({ text }: { text: string }) {
+export function Problem({ text }: { text: string }) {
   return (
     <div className="error-banner">
       <CircleAlert size={15} />

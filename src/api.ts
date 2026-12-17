@@ -286,6 +286,42 @@ export interface DockerCandidate {
   status: string;
 }
 
+/** Data compare (backend: db/datacmp.rs). */
+export interface DataCompareRequest {
+  /** Chosen by the caller: follows the progress, cancels, and builds the sync script. */
+  job: number;
+  source: { namespace: string; table: string };
+  target: { namespace: string; table: string };
+  key: string[];
+  exclude: string[];
+  /** Differing rows kept per category (default 10,000). */
+  cap?: number;
+}
+
+export interface DataCompareResult {
+  key: string[];
+  /** Compared columns after the key; rows hold `key` + `columns` values. */
+  columns: string[];
+  excluded: string[];
+  onlySourceColumns: string[];
+  onlyTargetColumns: string[];
+  sourceRows: number;
+  targetRows: number;
+  counts: { identical: number; different: number; onlySource: number; onlyTarget: number };
+  different: { source: Cell[]; target: Cell[]; changed: number[] }[];
+  onlySource: Cell[][];
+  onlyTarget: Cell[][];
+  /** Every differing row was kept: the script can be built and applied from them. */
+  complete: boolean;
+  elapsedMs: number;
+}
+
+export interface SyncOptions {
+  insert: boolean;
+  update: boolean;
+  delete: boolean;
+}
+
 export const api = {
   listConnections: () => invoke<ConnectionConfig[]>("list_connections"),
   saveConnection: (config: ConnectionConfig, secrets: Secrets) =>
@@ -327,7 +363,7 @@ export const api = {
   tableDdl: (id: string, namespace: string, table: string) => invoke<string>("table_ddl", { id, namespace, table }),
   exportTable: (
     id: string,
-    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string; safeCsv?: boolean },
+    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql" | "xlsx"; path: string; safeCsv?: boolean },
   ) => invoke<number>("export_table", { id, request }),
   dumpSchema: (id: string, namespace: string, path: string, includeData: boolean) =>
     invoke<number>("dump_schema", { id, namespace, path, includeData }),
@@ -335,10 +371,24 @@ export const api = {
   importCsv: (id: string, request: CsvImport) => invoke<number>("import_csv", { id, request }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   saveTextFile: (path: string, contents: string) => invoke<void>("save_text_file", { path, contents }),
+  /** A result in memory as an Excel workbook (numbers as numbers, bold header). */
+  saveXlsx: (path: string, columns: { name: string; typeName: string }[], rows: Cell[][]) => invoke<void>("save_xlsx", { path, columns, rows }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
   /** Native open / save dialog, run by the backend: only paths chosen there can be read or written. */
   pickFile: (request: { save: boolean; title?: string; defaultName?: string; filters?: FileFilter[] }) =>
     invoke<string | null>("pick_file", { request }),
+  dataCompare: (sourceId: string, targetId: string, request: DataCompareRequest) =>
+    invoke<DataCompareResult>("data_compare", { sourceId, targetId, request }),
+  dataCompareProgress: (job: number) => invoke<{ sourceRows: number; targetRows: number } | null>("data_compare_progress", { job }),
+  dataCompareCancel: (job: number) => invoke<void>("data_compare_cancel", { job }),
+  dataCompareRelease: (jobs: number[]) => invoke<void>("data_compare_release", { jobs }),
+  dataCompareScript: (jobs: number[], options: SyncOptions, header: string[]) =>
+    invoke<{ sql: string; statements: number }>("data_compare_script", { jobs, options, header }),
+  dataCompareApply: (targetId: string, jobs: number[], options: SyncOptions) =>
+    invoke<number>("data_compare_apply", { targetId, jobs, options }),
+  /** The full script to a file (the tables compared again), when not every differing row was kept. */
+  dataCompareSave: (jobs: number[], options: SyncOptions, header: string[], path: string) =>
+    invoke<number>("data_compare_save", { jobs, options, header, path }),
 };
 
 export const KIND_LABEL: Record<DbKind, string> = {

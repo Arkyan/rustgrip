@@ -1,4 +1,4 @@
-//! Export (CSV / JSON / SQL), schema dumps and CSV import.
+//! Export (CSV / JSON / SQL / Excel), schema dumps and CSV import.
 //! Child module of `db`, so it can reach the session's pools directly.
 
 use std::path::Path;
@@ -10,6 +10,8 @@ use super::*;
 
 #[path = "pgdump.rs"]
 mod pgdump;
+#[path = "xlsx.rs"]
+pub mod xlsx;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,6 +19,7 @@ pub enum ExportFormat {
     Csv,
     Json,
     Sql,
+    Xlsx,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +61,9 @@ enum Out {
     Null,
     /// Numeric literal, already valid in SQL and JSON.
     Raw(String),
+    /// A float's literal (shortest round-trip form): a number to Excel whatever its digits, as
+    /// the value is binary already (unlike an exact decimal, which `Raw` keeps).
+    Float(String),
     Bool(bool),
     Text(String),
     Bytes(Vec<u8>),
@@ -70,7 +76,7 @@ fn float_out(v: f64) -> Out {
     // Very large or small values in exponent form: written out in full they'd take hundreds of
     // digits, which MySQL reads as a DECIMAL literal capped at 65 digits (1e300 came back 1e65).
     let a = v.abs();
-    if a != 0.0 && !(1e-5..1e16).contains(&a) { Out::Raw(format!("{v:e}")) } else { Out::Raw(v.to_string()) }
+    if a != 0.0 && !(1e-5..1e16).contains(&a) { Out::Float(format!("{v:e}")) } else { Out::Float(v.to_string()) }
 }
 
 macro_rules! export_cascade {
@@ -194,7 +200,7 @@ impl Formatter {
     fn sql_literal(&self, v: Out) -> String {
         match v {
             Out::Null => "NULL".into(),
-            Out::Raw(s) => s,
+            Out::Raw(s) | Out::Float(s) => s,
             Out::Bool(b) => match (self.dialect, b) {
                 (Dialect::Sqlite, true) => "1".into(),
                 (Dialect::Sqlite, false) => "0".into(),
@@ -216,7 +222,7 @@ impl Formatter {
     fn csv_field(v: Out) -> String {
         let s = match v {
             Out::Null => return String::new(),
-            Out::Raw(s) | Out::Text(s) => s,
+            Out::Raw(s) | Out::Float(s) | Out::Text(s) => s,
             Out::Bool(b) => b.to_string(),
             Out::Bytes(b) => format!("0x{}", hex(&b)),
         };
@@ -235,7 +241,7 @@ impl Formatter {
         match v {
             Out::Null => serde_json::Value::Null,
             // Keep exact numbers; fall back to a string when JSON numbers would round them.
-            Out::Raw(s) => match serde_json::from_str::<serde_json::Value>(&s) {
+            Out::Raw(s) | Out::Float(s) => match serde_json::from_str::<serde_json::Value>(&s) {
                 Ok(serde_json::Value::Number(n)) if n.to_string() == s => serde_json::Value::Number(n),
                 _ => serde_json::Value::String(s),
             },
@@ -252,7 +258,8 @@ impl Formatter {
                 self.columns.iter().map(|c| self.csv_cell(Out::Text(c.clone()))).collect::<Vec<_>>().join(",") + "\r\n"
             }
             ExportFormat::Json => "[\n".into(),
-            ExportFormat::Sql => String::new(),
+            // Binary: written by `Sink`.
+            ExportFormat::Sql | ExportFormat::Xlsx => String::new(),
         }
     }
 
@@ -272,6 +279,7 @@ impl Formatter {
                 self.batch.push(tuple);
                 if self.batch.len() >= SQL_BATCH { self.flush_sql() } else { String::new() }
             }
+            ExportFormat::Xlsx => String::new(),
         }
     }
 
@@ -288,9 +296,62 @@ impl Formatter {
 
     fn end(&mut self) -> String {
         match self.format {
-            ExportFormat::Csv => String::new(),
+            ExportFormat::Csv | ExportFormat::Xlsx => String::new(),
             ExportFormat::Json => "\n]\n".into(),
             ExportFormat::Sql => self.flush_sql(),
+        }
+    }
+}
+
+/// An export cell in a workbook: numbers stay numbers, blobs are shown as hex (as in CSV).
+fn xlsx_cell(v: Out) -> xlsx::XCell {
+    match v {
+        Out::Null => xlsx::XCell::Null,
+        Out::Raw(s) => xlsx::XCell::Number(s),
+        Out::Float(s) => s.parse().map_or(xlsx::XCell::Text(s), xlsx::XCell::Float),
+        Out::Bool(b) => xlsx::XCell::Bool(b),
+        Out::Text(s) => xlsx::XCell::Text(s),
+        Out::Bytes(b) => xlsx::XCell::Text(format!("0x{}", hex(&b))),
+    }
+}
+
+/// Where the formatter's output goes: text formats as they are, Excel through its workbook.
+struct Sink {
+    sheet: Option<String>,
+    book: Option<xlsx::Workbook>,
+}
+
+impl Sink {
+    fn new(f: &Formatter, sheet: &str) -> Self {
+        Sink { sheet: (f.format == ExportFormat::Xlsx).then(|| sheet.to_owned()), book: None }
+    }
+
+    fn begin(&mut self, f: &mut Formatter, columns: Vec<String>) -> Result<Vec<u8>> {
+        match &self.sheet {
+            Some(name) => {
+                let mut book = xlsx::Workbook::new(name, columns)?;
+                let out = book.take();
+                self.book = Some(book);
+                Ok(out)
+            }
+            None => Ok(f.begin(columns).into_bytes()),
+        }
+    }
+
+    fn row(&mut self, f: &mut Formatter, values: Vec<Out>) -> Result<Vec<u8>> {
+        match &mut self.book {
+            Some(book) => {
+                book.row(values.into_iter().map(xlsx_cell).collect())?;
+                Ok(book.take())
+            }
+            None => Ok(f.row(values).into_bytes()),
+        }
+    }
+
+    fn end(&mut self, f: &mut Formatter) -> Result<Vec<u8>> {
+        match self.book.take() {
+            Some(book) => book.finish(),
+            None => Ok(f.end().into_bytes()),
         }
     }
 }
@@ -345,7 +406,9 @@ impl Session {
         fallback_columns: Vec<String>,
         f: &mut Formatter,
         w: &mut BufWriter<File>,
+        sheet: &str,
     ) -> Result<u64> {
+        let mut sink = Sink::new(f, sheet);
         macro_rules! stream {
             ($pool:expr, $out:expr) => {{
                 let mut rows = sqlx::query(AssertSqlSafe(sql)).fetch($pool);
@@ -354,11 +417,11 @@ impl Session {
                 while let Some(row) = rows.try_next().await? {
                     if !began {
                         let cols = row.columns().iter().map(|c| c.name().to_owned()).collect();
-                        w.write_all(f.begin(cols).as_bytes()).await?;
+                        w.write_all(&sink.begin(f, cols)?).await?;
                         began = true;
                     }
                     let values = (0..row.len()).map(|i| $out(&row, i)).collect();
-                    w.write_all(f.row(values).as_bytes()).await?;
+                    w.write_all(&sink.row(f, values)?).await?;
                     n += 1;
                 }
                 (n, began)
@@ -373,19 +436,19 @@ impl Session {
                 let (mut n, mut began) = (0u64, false);
                 while let Some(values) = rows.next().await? {
                     if !began {
-                        w.write_all(f.begin(rows.names().to_vec()).as_bytes()).await?;
+                        w.write_all(&sink.begin(f, rows.names().to_vec())?).await?;
                         began = true;
                     }
-                    w.write_all(f.row(values.into_iter().map(cli_out).collect()).as_bytes()).await?;
+                    w.write_all(&sink.row(f, values.into_iter().map(cli_out).collect())?).await?;
                     n += 1;
                 }
                 (n, began)
             }
         };
         if !began {
-            w.write_all(f.begin(fallback_columns).as_bytes()).await?;
+            w.write_all(&sink.begin(f, fallback_columns)?).await?;
         }
-        w.write_all(f.end().as_bytes()).await?;
+        w.write_all(&sink.end(f)?).await?;
         Ok(n)
     }
 
@@ -409,7 +472,7 @@ impl Session {
             csv_safe: req.safe_csv,
         };
         let mut w = create(&req.path).await?;
-        let n = self.stream_rows(sql, columns, &mut f, &mut w).await?;
+        let n = self.stream_rows(sql, columns, &mut f, &mut w, &req.table).await?;
         w.flush().await?;
         Ok(n)
     }
@@ -473,7 +536,7 @@ impl Session {
                     Some(cols) => cols.iter().map(|c| self.quote(c)).collect::<Vec<_>>().join(", "),
                 };
                 let sql = format!("SELECT {columns} FROM {}", self.qualified(ns, table));
-                total += self.stream_rows(sql, vec![], &mut f, &mut w).await?;
+                total += self.stream_rows(sql, vec![], &mut f, &mut w, "").await?;
                 w.write_all(b"\n").await?;
             }
         }
@@ -855,6 +918,22 @@ newline', 3, 3, NULL);"
         assert_eq!(json[0]["big"].to_string(), "9007199254740993", "big integers stay exact");
         assert_eq!(json[0]["raw"], "0x00FF");
 
+        // Excel: the table streamed into a workbook, opened again (unzipped, CRCs checked).
+        assert_eq!(s.export_table(export(ExportFormat::Xlsx, p("i.xlsx"), None)).await.unwrap(), 3);
+        let parts = xlsx::tests::unzip(&std::fs::read(p("i.xlsx")).unwrap());
+        assert!(xlsx::tests::part(&parts, "xl/workbook.xml").contains(r#"<sheet name="item""#));
+        let sheet = xlsx::tests::part(&parts, "xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains(r#"<c r="E1" s="1" t="inlineStr"><is><t xml:space="preserve">raw</t></is></c>"#),
+            "{sheet}"
+        );
+        assert!(sheet.contains(r#"<c r="C2"><v>1.5</v></c>"#), "{sheet}");
+        // 2^53 + 1: beyond Excel's 15 digits, kept exact as text.
+        assert!(sheet.contains(r#"<c r="D2" t="inlineStr"><is><t xml:space="preserve">9007199254740993</t></is></c>"#));
+        assert!(sheet.contains(r#"<t xml:space="preserve">0x00FF</t>"#));
+        assert!(sheet.contains("O'Reilly\nnewline"));
+        assert!(!sheet.contains(r#"r="C3""#), "NULL: no cell");
+
         // Dump, then restore into a fresh database: same data back.
         s.dump_schema("main", &p("dump.sql"), true).await.unwrap();
         let mut cfg2 = super::super::tests::sqlite_cfg(&dir.join("b.db"));
@@ -913,7 +992,7 @@ mod format_tests {
     #[test]
     fn floats_keep_their_value_in_a_short_form() {
         let raw = |v: f64| match float_out(v) {
-            Out::Raw(s) => s,
+            Out::Float(s) => s,
             _ => panic!("{v}"),
         };
         assert_eq!(raw(0.1), "0.1");

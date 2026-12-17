@@ -27,6 +27,8 @@ use crate::tunnel::Tunnel;
 #[path = "transfer.rs"]
 pub mod transfer;
 
+#[path = "datacmp.rs"]
+pub mod datacmp;
 #[path = "ddl.rs"]
 pub mod ddl;
 #[path = "explain.rs"]

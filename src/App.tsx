@@ -15,6 +15,7 @@ import { prepareExplain, prepareRun } from "./consoleRun";
 import { editorNav } from "./editorNav";
 import { CreateTableHost } from "./components/TableOps";
 import { CompareHost, type CompareRef } from "./components/SchemaCompare";
+import { DataCompareHost, dataCompareTitle, type DataCompareRef, type DataCompareTab } from "./components/DataCompare";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
@@ -33,10 +34,11 @@ export interface ConsoleTab {
   id: string;
   /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`,
    *  "builder" = visual query editor, "compare" = schema comparison (source = connId / namespace),
+   *  "datacompare" = data comparison (source = connId / namespace),
    *  "keys" = Redis key browser of database `namespace`, "redis" = Redis console,
    *  "collection" = MongoDB collection `table` of database `namespace`, "mongo" = MongoDB console;
    *  default is a SQL console. */
-  kind?: "console" | "table" | "diagram" | "builder" | "compare" | "keys" | "redis" | "collection" | "mongo";
+  kind?: "console" | "table" | "diagram" | "builder" | "compare" | "datacompare" | "keys" | "redis" | "collection" | "mongo";
   table?: string;
   view?: "data" | "structure" | "ddl";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
@@ -49,6 +51,8 @@ export interface ConsoleTab {
   query?: QbQuery;
   /** Target of a "compare" tab. */
   compare?: { targetConnId: string; targetNamespace: string };
+  /** Target of a "datacompare" tab. */
+  dataCompare?: DataCompareTab;
 }
 
 export interface ConnState {
@@ -278,6 +282,20 @@ export default function App() {
       namespace: source.namespace,
       compare: { targetConnId: target.connId, targetNamespace: target.namespace },
       title: `${t("Compare")} · ${source.namespace} → ${target.namespace}`,
+      sql: "",
+    };
+    setTabs((t) => [...t, tab]);
+    setActive(tab.id);
+  }, []);
+
+  const openDataCompare = useCallback((source: DataCompareRef, target: DataCompareRef) => {
+    const tab: ConsoleTab = {
+      id: newId(),
+      kind: "datacompare",
+      connId: source.connId,
+      namespace: source.namespace,
+      dataCompare: { targetConnId: target.connId, targetNamespace: target.namespace, table: source.table, targetTable: target.table, fresh: true },
+      title: dataCompareTitle(source.table ?? source.namespace, target.table ?? target.namespace),
       sql: "",
     };
     setTabs((t) => [...t, tab]);
@@ -764,6 +782,7 @@ export default function App() {
       <ImportHost />
       <CreateTableHost />
       <CompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openCompare} />
+      <DataCompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openDataCompare} />
       <DialogHost />
       <ParamsHost />
       <TemplatesHost />

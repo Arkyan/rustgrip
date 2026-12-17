@@ -1,6 +1,6 @@
 [package]
 name = "rustgrip"
-version = "0.2.0"
+version = "0.3.0"
 description = "A fast, modern database client"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/yazouv/rustgrip"
@@ -80,6 +80,8 @@ keyring = "4"
 # Same copy sqlx links (bundled); used for sqlite3_interrupt to cancel queries.
 libsqlite3-sys = "0.40"
 csv = "1.4.0"
+# Excel export (xlsx.rs): the zip parts are deflated with it. Already in the tree through russh.
+flate2 = "1.1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
