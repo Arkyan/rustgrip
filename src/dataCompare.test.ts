@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SnapshotTable } from "./api";
-import { commonColumns, defaultKey, dependencyOrder, matchName, pairTables, volatileColumns } from "./dataCompare";
+import { commonColumns, defaultKey, dependencyOrder, jobsOf, matchName, pairTables, volatileColumns } from "./dataCompare";
 import { setLang, translateBackend } from "./i18n";
 
 const col = (name: string, o: { pk?: boolean; nullable?: boolean } = {}) => ({
@@ -88,6 +88,13 @@ describe("data compare", () => {
   it("orders tables by their foreign keys, cycles and self references included", () => {
     expect(dependencyOrder(["c", "b", "a"], [fk("c", "b"), fk("b", "a"), fk("a", "a")])).toEqual(["a", "b", "c"]);
     expect(dependencyOrder(["x", "y", "z"], [fk("x", "y"), fk("y", "x"), fk("z", "x")])).toEqual(["x", "y", "z"]);
+  });
+
+  it("lists the comparisons to release, not the one running", () => {
+    const pairs = [{ job: 4 }, {}, { job: 7 }, { job: 9 }];
+    expect(jobsOf(pairs)).toEqual([4, 7, 9]);
+    expect(jobsOf(pairs, 7)).toEqual([4, 9]);
+    expect(jobsOf([])).toEqual([]);
   });
 
   it("proposes to ignore last-change columns", () => {

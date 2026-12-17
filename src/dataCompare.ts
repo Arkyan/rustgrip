@@ -92,3 +92,8 @@ export function dependencyOrder(tables: string[], foreignKeys: ForeignKey[]): st
   }
   return out;
 }
+
+/** The backend comparisons kept for `pairs` (each holds its differing rows until released),
+ *  except `running`, still in progress. */
+export const jobsOf = (pairs: { job?: number }[], running: number | null = null): number[] =>
+  pairs.flatMap((p) => (p.job !== undefined && p.job !== running ? [p.job] : []));

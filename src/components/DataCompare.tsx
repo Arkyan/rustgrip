@@ -31,7 +31,7 @@ import {
   type SyncOptions,
 } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
-import { pairTables, defaultKey, commonColumns, volatileColumns, matchName } from "../dataCompare";
+import { pairTables, defaultKey, commonColumns, volatileColumns, matchName, jobsOf } from "../dataCompare";
 import { monaco } from "../monaco";
 import { monacoTheme } from "../theme";
 import { t, tn } from "../i18n";
@@ -407,6 +407,8 @@ export function DataCompareView({ tab, connections, conn, onConnect, onUpdate, o
       setLonely({ onlySource: p.onlySource, onlyTarget: p.onlyTarget });
     }
     const before = pairsRef.current;
+    // The new pairs start without a result: the old comparisons' rows are released.
+    releaseJobs(before);
     list = list.map((p) => {
       const old = before.find((o) => o.source === p.source && o.target === p.target);
       const keep = (cols: string[]) => cols.filter((c) => p.columns.includes(c));
@@ -425,11 +427,17 @@ export function DataCompareView({ tab, connections, conn, onConnect, onUpdate, o
     () => () => {
       stop.current = true;
       if (current.current !== null) api.dataCompareCancel(current.current).catch(() => {});
-      const jobs = pairsRef.current.flatMap((p) => (p.job !== undefined ? [p.job] : []));
+      const jobs = jobsOf(pairsRef.current);
       if (jobs.length) api.dataCompareRelease(jobs).catch(() => {});
     },
     [],
   );
+
+  /** Forgets the backend comparisons of pairs that are replaced (not the one running). */
+  const releaseJobs = (list: Pair[]) => {
+    const jobs = jobsOf(list, current.current);
+    if (jobs.length) api.dataCompareRelease(jobs).catch(() => {});
+  };
 
   const patch = (i: number, p: Partial<Pair>) => setPairs((list) => list.map((x, n) => (n === i ? { ...x, ...p } : x)));
 
@@ -484,6 +492,7 @@ export function DataCompareView({ tab, connections, conn, onConnect, onUpdate, o
     if (!tgt) return;
     const t2 = { ...target, targetConnId: tab.connId ?? "", targetNamespace: srcNs, table: target.targetTable, targetTable: target.table, fresh: false };
     onUpdate({ connId: tgt.id, namespace: tgtNs, dataCompare: t2, title: titleOf(t2.table ?? tgtNs, t2.targetTable ?? srcNs) });
+    releaseJobs(pairsRef.current);
     setPairs([]);
     setSnapshots(null);
     setReload((n) => n + 1);
