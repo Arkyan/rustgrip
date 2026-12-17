@@ -985,7 +985,9 @@ impl Remote {
     /// Whether the console's sqlite3 is inside a transaction; None when it is busy (a paused
     /// result) or can't tell. The shell has no way to read `sqlite3_get_autocommit`, so this
     /// tries `BEGIN`: refused inside a transaction, else ended at once by `COMMIT` (a deferred
-    /// transaction that read nothing takes no lock and changes nothing). No process (never
+    /// transaction that read nothing takes no lock and changes nothing); if that COMMIT fails,
+    /// a ROLLBACK ends it, so the probe never leaves a transaction the user didn't open (and if
+    /// even that fails, the state reads as open, for the user to end it). No process (never
     /// started, or ended by Stop or a dropped connection): no transaction either.
     pub(crate) async fn console_in_transaction(self: &Arc<Self>) -> Option<bool> {
         let mut slot = tokio::time::timeout(Duration::from_secs(2), self.console.lock()).await.ok()?;
@@ -997,7 +999,10 @@ impl Remote {
             return None;
         }
         match p.query("BEGIN;").await {
-            Ok(_) => p.query("COMMIT;").await.ok().map(|_| false),
+            Ok(_) => match p.query("COMMIT;").await {
+                Ok(_) => Some(false),
+                Err(_) => Some(p.query("ROLLBACK;").await.is_err()),
+            },
             Err(e) if e.contains("within a transaction") => Some(true),
             Err(_) => None,
         }

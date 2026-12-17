@@ -79,7 +79,8 @@ pub struct TxSlot {
     autocommit_off: AtomicBool,
     /// The last state read.
     last: SyncMutex<Option<TxState>>,
-    /// Tests: MySQL and MariaDB can't say (as without performance_schema).
+    /// Tests: the server can't say (MySQL without performance_schema, a Postgres console busy
+    /// past the wait).
     #[cfg(test)]
     pub(crate) blind: AtomicBool,
 }
@@ -195,7 +196,7 @@ impl Session {
     /// The state as the server tells it.
     async fn read_tx_state(&self) -> Option<TxState> {
         #[cfg(test)]
-        if matches!(self.backend, Backend::MySql { .. }) && self.tx.blind.load(Ordering::SeqCst) {
+        if self.tx.blind.load(Ordering::SeqCst) {
             return None;
         }
         match &self.backend {
@@ -382,11 +383,30 @@ impl Session {
             self.cursors.release_for_query().await.map_err(Error::msg)?;
         }
         let before = self.tx_state().await;
-        let aborted = before.is_some_and(|s| s.aborted);
+        let mut aborted = before.is_some_and(|s| s.aborted);
         let sql = if commit && !aborted { "COMMIT" } else { "ROLLBACK" };
         let done: Result<()> = match &self.backend {
+            // Postgres answers COMMIT on an aborted transaction with a ROLLBACK and no error: when
+            // the state read above couldn't tell (the console was busy), ask again under the lock
+            // the COMMIT runs in. An aborted transaction refuses any statement (25P02).
             Backend::Postgres { console, .. } => {
-                console.lock().await.execute(sqlx::raw_sql(sql)).await.map(|_| ()).map_err(Error::from)
+                let mut c = console.lock().await;
+                let probe = if sql == "COMMIT" && before.is_none() {
+                    match c.execute(sqlx::raw_sql("SELECT 1")).await {
+                        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("25P02") => {
+                            aborted = true;
+                            Ok("ROLLBACK")
+                        }
+                        Err(e) => Err(Error::from(e)),
+                        Ok(_) => Ok(sql),
+                    }
+                } else {
+                    Ok(sql)
+                };
+                match probe {
+                    Ok(sql) => c.execute(sqlx::raw_sql(sql)).await.map(|_| ()).map_err(Error::from),
+                    Err(e) => Err(e),
+                }
             }
             // Nothing is open after it: `autocommit` goes back on (Manual mode's next run turns it
             // off again), so Auto mode never runs in a transaction it can't see.

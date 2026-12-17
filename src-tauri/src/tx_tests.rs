@@ -275,6 +275,24 @@ async fn postgres_transactions() {
     assert_eq!(s.tx_state().await, CLOSED);
     assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f"]);
 
+    // The same when the state can't be read before (the console was busy): Commit still finds
+    // the abort, where Postgres would answer COMMIT with a ROLLBACK and no error.
+    assert_eq!(ok("pg", &s, "INSERT INTO rustgrip_tx_test.item VALUES (3, 'g')", true).await, OPEN);
+    assert_eq!(run(&s, "SELECT 1/0", true).await.tx, ABORTED);
+    s.tx.blind.store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = s.end_transaction(true).await.unwrap_err().to_string();
+    s.tx.blind.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(err.contains("rolled back"), "{err}");
+    assert_eq!(s.tx_state().await, CLOSED);
+    assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f"]);
+    // And a transaction that didn't fail is committed as before.
+    assert_eq!(ok("pg", &s, "INSERT INTO rustgrip_tx_test.item VALUES (3, 'g')", true).await, OPEN);
+    s.tx.blind.store(true, std::sync::atomic::Ordering::SeqCst);
+    s.end_transaction(true).await.unwrap();
+    s.tx.blind.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f", "3=g"]);
+    ok("pg", &s, "DELETE FROM rustgrip_tx_test.item WHERE id = 3", false).await;
+
     // A read-only transaction is seen too.
     assert_eq!(ok("pg", &s, "BEGIN READ ONLY; SELECT 1", false).await, OPEN);
     // Explain Analyze in it uses a savepoint: the transaction goes on.
