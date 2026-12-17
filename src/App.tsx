@@ -666,7 +666,8 @@ export default function App() {
         setDialog({ editing: null });
       } else if (mod && !e.shiftKey && !e.altKey && e.key === ",") {
         e.preventDefault();
-        setSettingsOpen(true);
+        // Not on top of another dialog (connection, palette...): it would stack two modals.
+        if (!document.querySelector(".modal-backdrop")) setSettingsOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);

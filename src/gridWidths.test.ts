@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_COL_W, MIN_COL_W, SAMPLE_ROWS, columnValues, contentWidth, estimate, fitWidth, headerWidth, initialWidths } from "./gridWidths";
+import { MAX_COL_W, MIN_COL_W, SAMPLE_ROWS, columnValues, contentWidth, estimate, fitWidth, headerWidth, initialWidths, scaleWidths } from "./gridWidths";
 
 describe("grid column widths", () => {
   it("leaves room for the name and the whole type of a short column", () => {
@@ -43,5 +43,15 @@ describe("grid column widths", () => {
   it("uses the given measure", () => {
     const wide = () => 1000;
     expect(fitWidth({ name: "a", typeName: "" }, ["b"], wide)).toBe(MAX_COL_W);
+  });
+});
+
+describe("scaleWidths", () => {
+  it("keeps each column's proportion, widths set by hand included", () => {
+    expect(scaleWidths([100, 600], 1.2)).toEqual([120, 720]);
+    expect(scaleWidths([100, 600], 1)).toEqual([100, 600]);
+  });
+  it("never goes below the minimum width", () => {
+    expect(scaleWidths([MIN_COL_W, 200], 0.8)).toEqual([MIN_COL_W, 160]);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { t, LANGS, setLang, useLang } from "../i18n";
 import { THEMES, getThemePref, onThemeChange, setThemePref } from "../theme";
@@ -9,17 +9,34 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const look = useAppearance();
   const lang = useLang();
   const themePref = useSyncExternalStore(onThemeChange, getThemePref);
-  // Escape closes, wherever the focus is (the dialog opens from a shortcut, with nothing focused in it).
+  // The dialog takes the focus (it opens from a shortcut, often while typing in an editor), keeps
+  // Tab inside, and gives the focus back when it closes.
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    box.current?.focus();
+    return () => before?.focus();
+  }, []);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "Tab" && box.current) {
+      const items = [...box.current.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled), input:not(:disabled)")];
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const at = document.activeElement;
+      if (e.shiftKey && (at === first || at === box.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && at === last) {
+        e.preventDefault();
+        first.focus();
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    }
+  };
   const fonts = useMemo(() => {
     const list = installedMonoFonts();
     return list.includes(look.monoFont) ? list : [look.monoFont, ...list];
@@ -37,7 +54,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal settings-dialog" role="dialog" aria-modal="true" aria-label={t("Settings")}>
+      <div ref={box} className="modal settings-dialog" role="dialog" aria-modal="true" aria-label={t("Settings")} tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="modal-head">
           <h2>{t("Settings")}</h2>
           <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>

@@ -103,3 +103,9 @@ export const canvasMeasure: Measure = (text, font) => {
   ctx.font = fonts()[font];
   return ctx.measureText(text).width;
 };
+
+/** Widths after a change of the grid's font size (`ratio` = new / old), keeping each column's
+ *  proportion, widths set by hand included; never below MIN_COL_W. */
+export function scaleWidths(widths: number[], ratio: number): number[] {
+  return widths.map((w) => Math.max(MIN_COL_W, Math.round(w * ratio)));
+}

@@ -10,7 +10,7 @@ import { toast } from "./Toasts";
 import { ValueEditor, looksLikeJson } from "./ValueEditor";
 import { t, tn } from "../i18n";
 import { editKey, type Edits } from "../rowEdits";
-import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths } from "../gridWidths";
+import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths, scaleWidths } from "../gridWidths";
 import { ValuePanel } from "./ValuePanel";
 import { gridFontSize, gridRowHeight, useAppearance } from "../appearance";
 
@@ -137,14 +137,14 @@ export function ResultGrid(p: Props) {
     overscan: 20,
   });
   useEffect(() => virt.measure(), [rowH]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Another font: the widths fitted to the text are refitted.
-  const fontKey = `${look.monoFont}/${look.monoSize}`;
-  const lastFont = useRef(fontKey);
+  // Another font size: the columns keep their proportions, widths set by hand included.
+  const fontSize = gridFontSize(look);
+  const lastFontSize = useRef(fontSize);
   useEffect(() => {
-    if (lastFont.current === fontKey) return;
-    lastFont.current = fontKey;
-    setWidths(initialWidths(columns, rows, canvasMeasure, iconsOf));
-  }, [fontKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    const ratio = fontSize / lastFontSize.current;
+    lastFontSize.current = fontSize;
+    if (ratio !== 1) setWidths((ws) => scaleWidths(ws, ratio));
+  }, [fontSize]);
 
   const total = NUM_W + widths.reduce((a, b) => a + b, 0);
 
