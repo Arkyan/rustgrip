@@ -448,3 +448,41 @@ async fn sqlite_tables_of_one_file_and_schema_sync_order() {
     tgt.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn sqlite_self_reference_syncs_with_deferred_checks() {
+    let dir = std::env::temp_dir().join(format!("rustgrip-datacmp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (src, tgt) = (sqlite(&dir.join("a.db")).await, sqlite(&dir.join("b.db")).await);
+    let ddl =
+        "CREATE TABLE categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories(id), name TEXT);";
+    exec(&src, ddl).await;
+    exec(&tgt, ddl).await;
+    // Row 2 now points at row 5, which only the source has: its UPDATE runs before the INSERT.
+    exec(&src, "INSERT INTO categories VALUES (1, NULL, 'root'), (5, 1, 'new'), (2, 5, 'child');").await;
+    exec(&tgt, "INSERT INTO categories VALUES (1, NULL, 'root'), (2, 1, 'child');").await;
+    let mut req = request(40, "categories", "categories");
+    req.exclude = vec![];
+    compare("a", src.clone(), "b", tgt.clone(), req).await.unwrap();
+    let s = script(&[40], ALL, &[]).unwrap();
+    let pos = |needle: &str| s.sql.find(needle).unwrap_or_else(|| panic!("{needle} in {}", s.sql));
+    assert!(pos("PRAGMA defer_foreign_keys = ON;") < pos("UPDATE"), "one table too: {}", s.sql);
+    assert!(pos("UPDATE") < pos("INSERT"));
+    assert_eq!(apply("b", &tgt, &[40], ALL).await.unwrap(), 2);
+    let mut req = request(41, "categories", "categories");
+    req.exclude = vec![];
+    let again = compare("a", src.clone(), "b", tgt.clone(), req).await.unwrap();
+    assert_eq!(again.counts, Counts { identical: 3, different: 0, only_source: 0, only_target: 0 });
+    // The script's text runs as it is too.
+    exec(&tgt, "UPDATE categories SET parent_id = 1 WHERE id = 2; DELETE FROM categories WHERE id = 5;").await;
+    let mut req = request(42, "categories", "categories");
+    req.exclude = vec![];
+    compare("a", src.clone(), "b", tgt.clone(), req).await.unwrap();
+    exec(&tgt, &script(&[42], ALL, &[]).unwrap().sql).await;
+    let r = tgt.execute("SELECT parent_id FROM categories WHERE id = 2".into(), None).await;
+    assert_eq!(r.results[0].rows[0][0], Value::from(5));
+    release(&[40, 41, 42]);
+    src.close().await;
+    tgt.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

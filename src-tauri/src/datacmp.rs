@@ -1332,6 +1332,7 @@ fn begin(d: Dialect) -> &'static str {
 }
 
 /// Foreign keys checked at COMMIT rather than statement by statement, where the dialect can.
+/// Always: even one table can reference itself (an UPDATE pointing at a row inserted later).
 fn defer(d: Dialect) -> Option<&'static str> {
     match d {
         Dialect::Postgres => Some("SET CONSTRAINTS ALL DEFERRED;"),
@@ -1397,9 +1398,7 @@ pub fn script(jobs: &[u64], o: ScriptOptions, header: &[String]) -> Result<SyncS
     out.push('\n');
     out.push_str(begin(d));
     out.push('\n');
-    if done.len() > 1
-        && let Some(defer) = defer(d)
-    {
+    if let Some(defer) = defer(d) {
         out.push_str(defer);
         out.push('\n');
     }
@@ -1438,7 +1437,7 @@ pub async fn apply(target_conn: &str, tgt: &Session, jobs: &[u64], o: ScriptOpti
     if list.is_empty() {
         return Ok(0);
     }
-    let pre = if done.len() > 1 { defer(dialect_of(tgt)) } else { None };
+    let pre = defer(dialect_of(tgt));
     let mismatch = |table: &str, n: u64| {
         Error::msg(format!(
             "A statement on {table} changed {n} rows instead of 1 (the target changed since the comparison?). \
@@ -1558,9 +1557,7 @@ pub async fn save_full(
             writeln!(out, "-- {}", comment(h))?;
         }
         writeln!(out, "\n{}", begin(d))?;
-        if done.len() > 1
-            && let Some(defer) = defer(d)
-        {
+        if let Some(defer) = defer(d) {
             writeln!(out, "{defer}")?;
         }
         let order: Vec<(usize, usize)> = (0..files.len())
