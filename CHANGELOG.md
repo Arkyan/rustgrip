@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.4.0](https://github.com/yazouv/rustgrip/compare/v0.3.0...v0.4.0) (2026-12-17)
+
+
+### Features
+
+* a plainer interface, and Settings for accent, corners, density, size and fonts ([5ae8015](https://github.com/yazouv/rustgrip/commit/5ae801520b109d1f01a3bffb13944947675982c0))
+* Auto / Manual transactions in SQL consoles, with Commit and Rollback ([2375762](https://github.com/yazouv/rustgrip/commit/23757623da1c18240b41841ffc7ffb40c57fe049))
+* data compare between two tables or schemas, with a sync script ([5c1b773](https://github.com/yazouv/rustgrip/commit/5c1b7734befffe737c7c8b8a51e5a7c614ca6220))
+* flags for the languages ([0cce5f5](https://github.com/yazouv/rustgrip/commit/0cce5f5da1bf786b95629335e2fee05e09ff2283))
+* **i18n:** Spanish, German and Italian for the grid tools, data compare and SQL editor texts ([a647363](https://github.com/yazouv/rustgrip/commit/a64736336a4d7c678d51f325d5439044e962a314))
+* query parameters, confirmations, inspections, go to definition and live templates in the SQL editor ([1e9fdaf](https://github.com/yazouv/rustgrip/commit/1e9fdaf4f655512aef7c8fa167513568e4c8da7e))
+* results grid tools: selection aggregates, record view, copy as, Excel export, paste rows ([7ab54b0](https://github.com/yazouv/rustgrip/commit/7ab54b0d6232dcdb3eb324b4468af96c147034d3))
+* Spanish, German and Italian ([6cb8063](https://github.com/yazouv/rustgrip/commit/6cb8063529259a76b6761f24a52166697832cbe9))
+* Spanish, German and Italian ([147cd59](https://github.com/yazouv/rustgrip/commit/147cd591783d947547b244540591e46b9e0710a0))
+
+
+### Bug Fixes
+
+* **data-compare:** keep the sync script editor after a script error ([b87a121](https://github.com/yazouv/rustgrip/commit/b87a12171459522a124fccef7e7f01658dff830e))
+* **data-compare:** release the old comparisons on Swap and Refresh ([01b78db](https://github.com/yazouv/rustgrip/commit/01b78db116c85e62f06ab9bc9d659cf206b983fc))
+* **datacmp:** always defer foreign key checks in the sync script ([a01d240](https://github.com/yazouv/rustgrip/commit/a01d2406361802298348fbc7cfa97b5dc932963b))
+* **datacmp:** keep numerics beyond Decimal exact and in Postgres order ([b7aeac0](https://github.com/yazouv/rustgrip/commit/b7aeac0ef264a6613dbe641d89dda55759544e8a))
+* **datacmp:** match keys whose type differs between the two tables ([55713bb](https://github.com/yazouv/rustgrip/commit/55713bbe3ed2d7688be2a221021e9d3c0fd4b60a))
+* **datacmp:** move Postgres sequences past the synced rows ([eca433e](https://github.com/yazouv/rustgrip/commit/eca433ebb42d6347b85c27e110c43bab903a6d4b))
+* **datacmp:** read Postgres arrays as text ([2803507](https://github.com/yazouv/rustgrip/commit/28035071a982d9404c73d2ba4c4d1c2b729768bb))
+* **grid:** keep the quotes of pasted text that isn't quoted whole ([31a19d9](https://github.com/yazouv/rustgrip/commit/31a19d9e044595b9915cc473908b7e02191ce66e))
+* **grid:** never set a binary value in a copied UPDATE when it isn't loaded in full ([4c1e26e](https://github.com/yazouv/rustgrip/commit/4c1e26ea2f1381c88cc220a94c2af455f013d79b))
+* **grid:** paste with Ctrl/Cmd+V where the webview sends no paste event ([0ec9984](https://github.com/yazouv/rustgrip/commit/0ec99846e3aaacaa3c5c405b5e84be34c5298a29))
+* **params:** keep values typed for a TEXT column as they were typed on SQLite ([838a3d6](https://github.com/yazouv/rustgrip/commit/838a3d66c00fd088349bb05b6a2a18b614849769))
+* **params:** read rows with parameters as without, keep char(n) and bit(n) values whole ([196ddb5](https://github.com/yazouv/rustgrip/commit/196ddb52a23092f309f08421351a4b4c2a92fa66))
+* **params:** split a script with parameters as its dialect reads it ([032fd7d](https://github.com/yazouv/rustgrip/commit/032fd7dc3c1718089bad7164d5c82784736cdaee))
+* **settings:** take the focus, close on its own Escape only, keep column widths ([b72f351](https://github.com/yazouv/rustgrip/commit/b72f351233466e9e20195a5c42dca80714c526de))
+* **transactions:** disconnect or quit anyway when Commit or Rollback fails ([53b718f](https://github.com/yazouv/rustgrip/commit/53b718f9dacf0a16d873f2c09b8e2592801f718f))
+* **transactions:** keep a connection whose transaction wasn't settled ([d5a7946](https://github.com/yazouv/rustgrip/commit/d5a7946215ba56756ee7d50847f24327bb23d0ea))
+* **tx:** leave alone in Manual mode the statements that can't run in a transaction ([d1076a3](https://github.com/yazouv/rustgrip/commit/d1076a3066ddec6612dd5d9acfeed531e4117e1e))
+* **tx:** MySQL Manual mode when the server can't tell the transaction state ([017a689](https://github.com/yazouv/rustgrip/commit/017a689171e02093b0428b19e0db479649570ba0))
+* **tx:** never report a Postgres commit that was rolled back, never leave the SSH probe's transaction open ([caa397e](https://github.com/yazouv/rustgrip/commit/caa397ea9ab5dee0f49928632476570295ad9fe8))
+* **xlsx:** write floating-point values as numbers whatever their digits ([338f2a5](https://github.com/yazouv/rustgrip/commit/338f2a5df0d214834aa737c65e373a4ebe600ada))
+
 ## [0.3.0](https://github.com/yazouv/rustgrip/compare/v0.2.0...v0.3.0) (2026-12-17)
 
 
