@@ -34,6 +34,8 @@ pub enum V {
     Null,
     Int(i128),
     Dec(Decimal),
+    /// An exact number `Decimal` can't hold (more than 28 digits), as written: `-123.4500`.
+    Big(String),
     F64(f64),
     /// Single precision (`real`, MySQL `FLOAT`): compared at that precision.
     F32(f32),
@@ -64,13 +66,77 @@ fn approx(v: &V) -> Option<f64> {
         V::F32(f) => Some(*f as f64),
         V::Int(n) => Some(*n as f64),
         V::Dec(d) => d.to_f64(),
+        V::Big(s) => s.parse().ok(),
         V::Bool(b) => Some(*b as i64 as f64),
         _ => None,
     }
 }
 
 fn is_number(v: &V) -> bool {
-    matches!(v, V::Int(_) | V::Dec(_) | V::F64(_) | V::F32(_) | V::Bool(_))
+    matches!(v, V::Int(_) | V::Dec(_) | V::Big(_) | V::F64(_) | V::F32(_) | V::Bool(_))
+}
+
+fn is_float(v: &V) -> bool {
+    matches!(v, V::F64(_) | V::F32(_))
+}
+
+/// A decimal number written in full (`-0012.3400`): whether it is negative, its integer digits
+/// without leading zeros and its fraction digits without trailing zeros. `None` for anything else
+/// (exponents, `NaN`...).
+fn big_parts(s: &str) -> Option<(bool, &str, &str)> {
+    let s = s.trim();
+    let (neg, body) = match s.as_bytes().first()? {
+        b'-' => (true, &s[1..]),
+        b'+' => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
+    if (int.is_empty() && frac.is_empty()) || !int.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (int, frac) = (int.trim_start_matches('0'), frac.trim_end_matches('0'));
+    Some((neg && !(int.is_empty() && frac.is_empty()), int, frac))
+}
+
+/// Two decimal numbers written in full, compared exactly whatever their number of digits.
+fn big_cmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let ((na, ia, fa), (nb, ib, fb)) = (big_parts(a)?, big_parts(b)?);
+    if na != nb {
+        return Some(if na { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+    }
+    let magnitude = ia.len().cmp(&ib.len()).then_with(|| ia.cmp(ib)).then_with(|| fa.cmp(fb));
+    Some(if na { magnitude.reverse() } else { magnitude })
+}
+
+/// An exact number written in full.
+fn exact_text(v: &V) -> Option<String> {
+    match v {
+        V::Int(n) => Some(n.to_string()),
+        V::Dec(d) => Some(d.to_string()),
+        V::Big(s) => Some(s.clone()),
+        V::Bool(b) => Some((*b as u8).to_string()),
+        _ => None,
+    }
+}
+
+/// Exact numbers in order, `Big` ones included.
+fn exact_cmp(a: &V, b: &V) -> Option<std::cmp::Ordering> {
+    match (exact(a), exact(b)) {
+        (Some(x), Some(y)) => Some(x.cmp(&y)),
+        _ => big_cmp(&exact_text(a)?, &exact_text(b)?),
+    }
+}
+
+/// A numeric as Postgres or MySQL write it, beyond what `Decimal` holds: its digits in full, or
+/// `NaN` / `Infinity` / `-Infinity` (Postgres) as floats, which sort the same way.
+fn numeric_text(s: &str) -> Option<V> {
+    let t = s.trim();
+    match t {
+        "NaN" => Some(V::F64(f64::NAN)),
+        "Infinity" => Some(V::F64(f64::INFINITY)),
+        "-Infinity" => Some(V::F64(f64::NEG_INFINITY)),
+        _ => big_parts(t).map(|_| V::Big(t.to_owned())),
+    }
 }
 
 /// A number written as text (SQLite's loose typing, a numeric read as text): its value.
@@ -81,6 +147,9 @@ fn text_number(s: &str) -> Option<V> {
     }
     if let Ok(d) = Decimal::from_str_exact(s) {
         return Some(V::Dec(d));
+    }
+    if big_parts(s).is_some() {
+        return Some(V::Big(s.to_owned()));
     }
     if let Ok(d) = Decimal::from_scientific(s) {
         return Some(V::Dec(d));
@@ -101,10 +170,7 @@ fn num_eq(a: &V, b: &V) -> bool {
         let (Some(x), Some(y)) = (approx(a), approx(b)) else { return false };
         return feq(x, y);
     }
-    match (exact(a), exact(b)) {
-        (Some(x), Some(y)) => x == y,
-        _ => false,
-    }
+    exact_cmp(a, b).is_some_and(|o| o.is_eq())
 }
 
 /// A date and time, for comparisons between temporal types (and text holding one).
@@ -197,7 +263,7 @@ pub fn same(a: &V, b: &V) -> bool {
 fn class(v: &V) -> u8 {
     match v {
         V::Null => 0,
-        V::Int(_) | V::Dec(_) | V::F64(_) | V::F32(_) | V::Bool(_) => 1,
+        V::Int(_) | V::Dec(_) | V::Big(_) | V::F64(_) | V::F32(_) | V::Bool(_) => 1,
         V::Date(_) | V::Ts(_) | V::TsTz(_) | V::Time(_) => 2,
         V::Text(_) | V::Uuid(_) | V::Json(_) => 3,
         V::Bytes(_) => 4,
@@ -222,12 +288,7 @@ pub fn cmp_key(a: &V, b: &V) -> std::cmp::Ordering {
     }
     match ca {
         0 => Ordering::Equal,
-        1 => match (exact(a), exact(b)) {
-            (Some(x), Some(y)) if !matches!(a, V::F64(_) | V::F32(_)) && !matches!(b, V::F64(_) | V::F32(_)) => {
-                x.cmp(&y)
-            }
-            _ => approx(a).unwrap_or(f64::NAN).total_cmp(&approx(b).unwrap_or(f64::NAN)),
-        },
+        1 => num_cmp(a, b),
         2 => match (a, b) {
             (V::Time(x), V::Time(y)) => x.cmp(y),
             _ => instant(a).cmp(&instant(b)),
@@ -240,6 +301,27 @@ pub fn cmp_key(a: &V, b: &V) -> std::cmp::Ordering {
     }
 }
 
+/// Numbers as Postgres sorts them: `-Infinity`, the finite ones, `Infinity`, then `NaN`.
+fn num_cmp(a: &V, b: &V) -> std::cmp::Ordering {
+    let rank = |v: &V| match approx(v) {
+        Some(f) if is_float(v) && f.is_nan() => 3,
+        Some(f) if is_float(v) && f == f64::INFINITY => 2,
+        Some(f) if is_float(v) && f == f64::NEG_INFINITY => 0,
+        _ => 1,
+    };
+    let (ra, rb) = (rank(a), rank(b));
+    if ra != 1 || rb != 1 {
+        return ra.cmp(&rb);
+    }
+    if !is_float(a)
+        && !is_float(b)
+        && let Some(o) = exact_cmp(a, b)
+    {
+        return o;
+    }
+    approx(a).unwrap_or(f64::NAN).total_cmp(&approx(b).unwrap_or(f64::NAN))
+}
+
 fn cmp_keys(a: &[V], b: &[V]) -> std::cmp::Ordering {
     a.iter().zip(b).map(|(x, y)| cmp_key(x, y)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
 }
@@ -250,6 +332,8 @@ pub fn display(v: &V) -> Value {
         V::Null => Value::Null,
         V::Int(n) => int(*n),
         V::Dec(d) => Value::String(d.to_string()),
+        V::Big(s) => Value::String(s.clone()),
+        V::F64(f) if f.is_infinite() => Value::String(if *f > 0.0 { "Infinity" } else { "-Infinity" }.into()),
         V::F64(f) => float(*f),
         V::F32(f) => serde_json::from_str::<Value>(&f.to_string()).unwrap_or_else(|_| float(*f as f64)),
         V::Bool(b) => Value::Bool(*b),
@@ -369,7 +453,7 @@ fn fix(v: V, hint: Hint) -> V {
     match (hint, v) {
         (Hint::Numeric, V::Text(s)) => match Decimal::from_str_exact(s.trim()) {
             Ok(d) => V::Dec(d),
-            Err(_) => V::Text(s),
+            Err(_) => numeric_text(&s).unwrap_or(V::Text(s)),
         },
         (Hint::Json, V::Text(s)) => match serde_json::from_str::<Value>(&s) {
             Ok(j) => V::Json(j),
@@ -957,6 +1041,7 @@ fn literal(v: &V, d: Dialect, ty: &str) -> String {
         V::Int(n) if d == Dialect::Postgres && ty == "boolean" => if *n != 0 { "TRUE" } else { "FALSE" }.into(),
         V::Int(n) => n.to_string(),
         V::Dec(x) => x.to_string(),
+        V::Big(x) => x.trim().to_owned(),
         V::F64(f) => float_literal(*f, d, f.to_string()),
         V::F32(f) => float_literal(*f as f64, d, f.to_string()),
         V::Bool(b) => match (d, b) {

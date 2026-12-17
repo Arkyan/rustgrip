@@ -119,6 +119,39 @@ async fn postgres_round_trip() {
     exec(&a, "DROP SCHEMA rustgrip_dcmp_a CASCADE; DROP SCHEMA rustgrip_dcmp_b CASCADE;").await;
 }
 
+/// Numeric keys and values `Decimal` can't hold: infinities, NaN, 30 digits (Postgres 14+).
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_numeric_beyond_decimal() {
+    let Some(a) = super::super::pg_live_tests::open().await else { return };
+    let a = Arc::new(a);
+    let long = "123456789012345678901234567890";
+    exec(
+        &a,
+        &format!(
+            "DROP SCHEMA IF EXISTS rustgrip_dcmp_a CASCADE; CREATE SCHEMA rustgrip_dcmp_a;
+             DROP SCHEMA IF EXISTS rustgrip_dcmp_b CASCADE; CREATE SCHEMA rustgrip_dcmp_b;
+             CREATE TABLE rustgrip_dcmp_a.t (k numeric PRIMARY KEY, v numeric);
+             INSERT INTO rustgrip_dcmp_a.t VALUES ('-Infinity', 1), ('NaN', 2), (-1, 3), ({long}, {long}),
+               ({long}.5, 'Infinity'), ('Infinity', 'NaN');
+             CREATE TABLE rustgrip_dcmp_b.t AS SELECT * FROM rustgrip_dcmp_a.t;
+             ALTER TABLE rustgrip_dcmp_b.t ADD PRIMARY KEY (k);
+             UPDATE rustgrip_dcmp_b.t SET v = {long}1 WHERE k = {long};"
+        ),
+    )
+    .await;
+    let mut r = req(7_800, ("rustgrip_dcmp_a", "rustgrip_dcmp_b"), &["k"]);
+    r.exclude = vec![];
+    let got = compare("s", a.clone(), "s", a.clone(), r).await.unwrap();
+    assert_eq!(got.counts, Counts { identical: 5, different: 1, only_source: 0, only_target: 0 });
+    assert_eq!(apply("s", &a, &[7_800], ALL).await.unwrap(), 1);
+    let mut r = req(7_801, ("rustgrip_dcmp_a", "rustgrip_dcmp_b"), &["k"]);
+    r.exclude = vec![];
+    let got = compare("s", a.clone(), "s", a.clone(), r).await.unwrap();
+    assert_eq!(got.counts.identical, 6);
+    release(&[7_800, 7_801]);
+    exec(&a, "DROP SCHEMA rustgrip_dcmp_a CASCADE; DROP SCHEMA rustgrip_dcmp_b CASCADE;").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mysql_and_mariadb_round_trip() {
     for (label, s) in super::super::my_live_tests::servers().await {

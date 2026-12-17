@@ -58,6 +58,61 @@ fn keys_sort_like_the_databases_read_them() {
 }
 
 #[test]
+fn numerics_beyond_decimal_stay_exact_and_in_postgres_order() {
+    use std::cmp::Ordering::*;
+    let n = |s: &str| fix(V::Text(s.into()), Hint::Numeric);
+    let a = "123456789012345678901234567890";
+    let b = "123456789012345678901234567891";
+    assert_eq!(n(a), V::Big(a.into()));
+    assert!(!same(&n(a), &n(b)), "30 digits, the last one differs");
+    assert!(same(&n(a), &n(&format!("{a}.000"))));
+    assert!(same(&n(a), &V::Text(a.into())), "and the same digits as text");
+    assert!(same(&n("12.50"), &dec("12.5")));
+    assert_eq!(n("-Infinity"), V::F64(f64::NEG_INFINITY));
+    assert!(same(&n("NaN"), &n("NaN")));
+    assert!(!same(&n("Infinity"), &n(a)));
+    // Postgres' order: -Infinity, numbers, Infinity, NaN.
+    let keys = [
+        n("-Infinity"),
+        n(&format!("-{b}")),
+        n(&format!("-{a}")),
+        V::Int(-1),
+        dec("0.5"),
+        n("0.50000000000000000000000000000001"),
+        V::Int(1),
+        n(a),
+        n(&format!("{a}.5")),
+        n(b),
+        V::F64(1e300),
+        n("Infinity"),
+        n("NaN"),
+    ];
+    for w in keys.windows(2) {
+        assert_eq!(cmp_key(&w[0], &w[1]), Less, "{:?} < {:?}", w[0], w[1]);
+        assert_eq!(cmp_key(&w[1], &w[0]), Greater, "{:?} > {:?}", w[1], w[0]);
+    }
+    assert_eq!(cmp_key(&n(a), &n(&format!("{a}.0"))), Equal);
+    assert_eq!(literal(&n(a), Dialect::MySql, "decimal"), a);
+    assert_eq!(literal(&n("-Infinity"), Dialect::Postgres, "numeric"), "'-Infinity'");
+    assert_eq!(display(&n("Infinity")), Value::from("Infinity"));
+    assert_eq!(display(&n(b)), Value::from(b));
+}
+
+#[tokio::test]
+async fn merge_takes_infinite_and_long_numeric_keys() {
+    let (_tx, cancel) = watch::channel(false);
+    let n = |s: &str| vec![fix(V::Text(s.into()), Hint::Numeric), V::Text("x".into())];
+    let long = "123456789012345678901234567890";
+    let rows = vec![n("-Infinity"), n("-1"), n(long), n("Infinity"), n("NaN")];
+    let mut a = reader(rows.clone(), 1, cancel.clone());
+    let mut target = rows;
+    target[2] = n(&format!("{long}1"));
+    let mut b = reader(target, 1, cancel);
+    let counts = merge(&mut a, &mut b, 1..2, |_| Ok(())).await.unwrap();
+    assert_eq!(counts, Counts { identical: 4, different: 0, only_source: 1, only_target: 1 });
+}
+
+#[test]
 fn literals_per_dialect() {
     use Dialect::*;
     let t = V::Text("it's a \\ path\nline 2 ✓".into());
