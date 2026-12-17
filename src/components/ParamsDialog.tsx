@@ -114,7 +114,7 @@ export function ParamsHost() {
               </div>
             ))}
           </div>
-          <div className="params-hint">{t("Values are sent as text and bound as parameters: the database converts them to the column's type.")}</div>
+          <div className="params-hint">{t("Values are sent as text, never as SQL: the database converts them to the column's type.")}</div>
         </div>
         <div className="modal-foot">
           <div className="grow" />

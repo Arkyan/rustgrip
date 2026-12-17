@@ -207,6 +207,9 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // Query parameters
+  "A value contains a NUL character (\\0), which Postgres text can't hold":
+    "Une valeur contient un caractère NUL (\\0), que le texte de Postgres ne peut pas contenir",
   // MongoDB
   "This is a MongoDB connection: SQL features don't apply to it": "C'est une connexion MongoDB : les fonctions SQL ne s'y appliquent pas",
   "This isn't a MongoDB connection": "Ce n'est pas une connexion MongoDB",

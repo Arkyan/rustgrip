@@ -237,7 +237,7 @@ impl Session {
     }
 
     /// With `bound`, the statement has query parameters (see params.rs; `sql` is then ignored):
-    /// the plan is asked for with their values bound.
+    /// the plan is asked for with their values bound (written in on Postgres, see params.rs).
     pub async fn explain_with(
         &self,
         sql: String,
@@ -314,9 +314,9 @@ impl Session {
                 let mut c = console.lock().await;
                 drop(waiting);
                 if let Some(b) = &bound {
-                    let types = super::params::pg_types(&mut c, &b.numbered(None)).await?;
-                    query = format!("{prefix} {}", b.numbered(Some(&types)));
-                    binds = b.values.clone();
+                    let types = super::params::pg_types(&mut c, &b.numbered()).await?;
+                    query = format!("{prefix} {}", b.pg_inlined(&types).map_err(Error::msg)?);
+                    binds = vec![];
                 }
                 let rows = if analyze {
                     rolled_back = true;
@@ -365,7 +365,8 @@ async fn pg_rolled_back(c: &mut PgConnection, query: &str, binds: &[Option<Strin
     Ok(rows)
 }
 
-/// The rows of `query`: as it is, or as a prepared statement with `binds` bound.
+/// The rows of `query`: as it is, or as a prepared statement with `binds` bound (not kept on
+/// the console's connection).
 async fn fetch<'c, DB, E>(c: E, query: &str, binds: &[Option<String>]) -> std::result::Result<Vec<DB::Row>, sqlx::Error>
 where
     DB: BindValues,
@@ -376,7 +377,7 @@ where
         return c.fetch_all(sqlx::raw_sql(AssertSqlSafe(query.to_owned()))).await;
     }
     let args = DB::arguments(binds).map_err(|e| sqlx::Error::Encode(e.into()))?;
-    c.fetch_all(sqlx::query_with::<DB, _>(AssertSqlSafe(query.to_owned()), args)).await
+    c.fetch_all(sqlx::query_with::<DB, _>(AssertSqlSafe(query.to_owned()), args).persistent(false)).await
 }
 
 /// One line per row; with several columns, a header line and tab-separated values.

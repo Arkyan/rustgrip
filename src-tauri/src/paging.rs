@@ -311,8 +311,8 @@ impl Source for ChannelSource {
     }
 }
 
-/// Like [`run`], for statements with query parameters: each runs on its own, as a prepared
-/// statement with its values bound (statements without parameters run as they are). Pausing
+/// Like [`run`], for statements with query parameters: each runs on its own, with its values
+/// bound or written in (see params.rs; statements without parameters run as they are). Pausing
 /// past the row cap works the same. Stops at the first statement that fails.
 pub async fn run_bound<C, DB>(
     cursors: &Cursors,
@@ -343,17 +343,24 @@ where
                     Ok(()) => Ok((stmt.parts.concat(), vec![])),
                     Err(e) => Err(e),
                 };
-                let (sql, args) = match prepared.and_then(|(sql, values)| Ok((sql, DB::arguments(&values)?))) {
+                let bound = prepared.and_then(|(sql, values)| {
+                    if values.is_empty() { Ok((sql, None)) } else { DB::arguments(&values).map(|a| (sql, Some(a))) }
+                });
+                let (sql, args) = match bound {
                     Ok(p) => p,
                     Err(e) => {
                         let _ = tx.send(Err(e)).await;
                         return;
                     }
                 };
-                let stream: Rows<'_, DB> = if stmt.has_params() {
-                    (&mut *guard).fetch_many(sqlx::query_with::<DB, _>(AssertSqlSafe(sql), args))
-                } else {
-                    sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard)
+                // Values to bind: a prepared statement, not kept (a cached one would go stale
+                // after an ALTER TABLE). None (no parameters, or Postgres, which has them
+                // written in): the simple protocol, as without parameters.
+                let stream: Rows<'_, DB> = match args {
+                    Some(args) => {
+                        (&mut *guard).fetch_many(sqlx::query_with::<DB, _>(AssertSqlSafe(sql), args).persistent(false))
+                    }
+                    None => sqlx::raw_sql(AssertSqlSafe(sql)).fetch_many(&mut *guard),
                 };
                 let mut src = SqlxSource::<DB> { stream, cell, affected, pending: None, described: false };
                 while let Some(item) = src.next().await {

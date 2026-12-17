@@ -4,8 +4,8 @@ export default {
   // Query parameters
   "Query parameters": "Paramètres de la requête",
   "Send NULL instead of a value": "Envoyer NULL au lieu d'une valeur",
-  "Values are sent as text and bound as parameters: the database converts them to the column's type.":
-    "Les valeurs sont envoyées comme texte et liées comme paramètres : la base les convertit dans le type de la colonne.",
+  "Values are sent as text, never as SQL: the database converts them to the column's type.":
+    "Les valeurs sont envoyées comme texte, jamais comme du SQL : la base les convertit dans le type de la colonne.",
 
   // Dangerous statements
   "Run this statement?": "Exécuter cette instruction ?",

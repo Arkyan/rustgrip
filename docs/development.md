@@ -33,7 +33,7 @@ execution plans, and query parameters.
 - Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, `rustgrip_params_test`, and the databases
   `rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`.
 - MySQL and MariaDB: the databases `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`,
-  `rustgrip_explain_live`, `rustgrip_params_test`.
+  `rustgrip_explain_live`, `rustgrip_params_test`, `rustgrip_params_types`.
 
 **Client certificates** (mutual TLS) need a server set up for them:
 - Postgres: `RUSTGRIP_TEST_PG_MTLS` and `RUSTGRIP_TEST_PG_MTLS_CERTS`; see `postgres_client_certificates` in

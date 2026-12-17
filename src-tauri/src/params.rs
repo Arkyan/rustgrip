@@ -1,12 +1,14 @@
 //! Console statements with query parameters (`:name`, `?`, `$1` in the console, filled in a
 //! dialog). The UI finds the placeholders (it knows the dialect's strings, comments, casts...)
-//! and sends each statement cut around them; here they become the driver's own placeholders and
-//! the values are bound, never pasted into the SQL:
-//! - MySQL / MariaDB and SQLite: `?`, one value per placeholder.
-//! - Postgres: `$n`. Values are sent as text, so each placeholder is written
-//!   `CAST(CAST($n AS text) AS <type>)`, with the type the server infers for it (the statement is
-//!   prepared first to ask): the server converts the text with the type's input function, as it would a
-//!   quoted literal, whatever the type (numbers, dates, enums, arrays...).
+//! and sends each statement cut around them; here the values are put in their place, as text:
+//! - MySQL / MariaDB and SQLite: `?` placeholders, one value per placeholder, bound (not
+//!   cached as a prepared statement on the console's connection).
+//! - Postgres: each value is written in as a dollar-quoted string cast to the type the server
+//!   infers for its placeholder (`CAST($v$42$v$ AS integer)`; the statement is prepared first with
+//!   `$n` to ask, then let go of): the server converts the text with the type's input function, as
+//!   it would a quoted literal, whatever the type (numbers, dates, enums, arrays...). Written in
+//!   rather than bound so that the statement runs on the simple protocol, whose results are text:
+//!   the extended one sends them in binary, which only a few types can be read from.
 //! - SQLite: a value SQLite would write back as the same text (`42`, `-1.5`) is bound as a number,
 //!   anything else as text (`1.10`, `1e3`, `007`), so a TEXT column stores exactly what was typed;
 //!   a column's affinity converts text to a number where it applies (see [`number`]).
@@ -21,7 +23,7 @@ use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::Postgres;
 use sqlx::postgres::{PgConnection, PgTypeInfo};
 use sqlx::sqlite::{Sqlite, SqliteConnection};
-use sqlx::{Arguments, AssertSqlSafe, Database, Either, Executor, SqlSafeStr, Statement};
+use sqlx::{Arguments, AssertSqlSafe, Connection, Database, Either, Executor, SqlSafeStr, Statement};
 
 use super::sqlite_cli;
 
@@ -70,12 +72,26 @@ impl BoundStatement {
         (sql, self.slots.iter().map(|&s| self.values[s - 1].clone()).collect())
     }
 
-    /// `$n` placeholders (Postgres); with `types`, each cast from text to its type.
-    pub fn numbered(&self, types: Option<&[String]>) -> String {
-        self.join(|n| match types.and_then(|t| t.get(n - 1)) {
-            Some(ty) => format!("CAST(CAST(${n} AS text) AS {ty})"),
-            None => format!("${n}"),
-        })
+    /// `$n` placeholders (Postgres), to ask the server their types.
+    pub fn numbered(&self) -> String {
+        self.join(|n| format!("${n}"))
+    }
+
+    /// Postgres: the values written in, each cast from text to the type `types` gives its `$n`
+    /// (`CAST($v$42$v$ AS integer)`), as a quoted literal of that type would be. The statement
+    /// then runs on the simple protocol, whose results come as text: every type reads as it does
+    /// in a statement without parameters (interval, inet, money...).
+    pub fn pg_inlined(&self, types: &[String]) -> Result<String, String> {
+        if self.values.iter().flatten().any(|v| v.contains('\0')) {
+            return Err(PG_NUL.to_owned());
+        }
+        Ok(self.join(|n| {
+            let ty = types.get(n - 1).map_or("text", String::as_str);
+            match &self.values[n - 1] {
+                Some(v) => format!("CAST({} AS {ty})", dollar_quoted(v)),
+                None => format!("CAST(NULL AS {ty})"),
+            }
+        }))
     }
 
     /// The values written in as SQLite literals (SQLite over SSH).
@@ -130,7 +146,7 @@ fn number(v: &str) -> Option<Number> {
 }
 
 /// The values of a statement, bound as each database wants them.
-pub trait BindValues: Database {
+pub trait BindValues: Database + sqlx::database::HasStatementCache {
     fn arguments(values: &[Option<String>]) -> Result<Self::Arguments, String>;
 }
 
@@ -196,16 +212,26 @@ impl Prepare for MySqlConnection {
 impl Prepare for PgConnection {
     fn bind_sql<'a>(&'a mut self, stmt: &'a BoundStatement) -> BoxFuture<'a, Prepared> {
         Box::pin(async move {
-            let types = pg_types(self, &stmt.numbered(None)).await.map_err(|e| e.to_string())?;
-            Ok((stmt.numbered(Some(&types)), stmt.values.clone()))
+            let types = pg_types(self, &stmt.numbered()).await.map_err(|e| e.to_string())?;
+            Ok((stmt.pg_inlined(&types)?, vec![]))
         })
     }
 }
 
-/// The type the server infers for each `$n` of `sql`, as it is written in SQL (`integer`,
-/// `timestamp with time zone`, `"MyEnum"`, `public.mood[]`...). `unknown` (nothing to infer
-/// from, `SELECT $1`) is read as text.
+/// The type the server infers for each `$n` of `sql`, as it is written in SQL, without a length
+/// (`integer`, `bpchar`, `"bit"`, `timestamp with time zone`, `"MyEnum"`, `public.mood[]`...).
+/// `unknown` (nothing to infer from, `SELECT $1`) is read as text. The statement is prepared on
+/// the console's connection (its temp tables, its search_path), then let go of: nothing stays
+/// prepared there that a later `ALTER TABLE` or `DISCARD ALL` would make stale.
 pub(crate) async fn pg_types(c: &mut PgConnection, sql: &str) -> Result<Vec<String>, sqlx::Error> {
+    let types = pg_types_prepared(c, sql).await;
+    let cleared = c.clear_cached_statements().await;
+    let types = types?;
+    cleared?;
+    Ok(types)
+}
+
+async fn pg_types_prepared(c: &mut PgConnection, sql: &str) -> Result<Vec<String>, sqlx::Error> {
     let prepared = Executor::prepare(&mut *c, AssertSqlSafe(sql.to_owned()).into_sql_str()).await?;
     let oids: Vec<sqlx::postgres::types::Oid> = match prepared.parameters() {
         Some(Either::Left(types)) => {
@@ -216,14 +242,31 @@ pub(crate) async fn pg_types(c: &mut PgConnection, sql: &str) -> Result<Vec<Stri
     if oids.is_empty() {
         return Ok(vec![]);
     }
+    // A typmod of -1, not NULL: with NULL, `character` and `bit` would mean char(1) and bit(1),
+    // and the value would be cut to its first character (bpchar[] and "bit"[] alike). The other
+    // types have no implicit length (varchar, varbit, numeric, time... are unconstrained).
     let names: Vec<String> = sqlx::query_scalar(
-        "SELECT CASE WHEN o = 'unknown'::regtype THEN 'text' ELSE format_type(o, NULL) END \
+        "SELECT CASE WHEN o = 'unknown'::regtype THEN 'text' ELSE format_type(o, -1) END \
          FROM unnest($1::oid[]) WITH ORDINALITY AS u(o, n) ORDER BY n",
     )
     .bind(oids)
+    .persistent(false)
     .fetch_all(&mut *c)
     .await?;
     Ok(names)
+}
+
+/// Postgres text can't hold it, and the simple protocol ends the SQL at it.
+pub const PG_NUL: &str = "A value contains a NUL character (\\0), which Postgres text can't hold";
+
+/// `s` as a Postgres dollar-quoted string: written as it is, whatever it holds (quotes,
+/// backslashes, whatever `standard_conforming_strings` says), with a tag it doesn't contain.
+fn dollar_quoted(s: &str) -> String {
+    let tag = (0..)
+        .map(|n| if n == 0 { "$v$".to_owned() } else { format!("$v{n}$") })
+        .find(|tag| format!("{s}{tag}").find(tag.as_str()) == Some(s.len()))
+        .expect("some tag fits");
+    format!("{tag}{s}{tag}")
 }
 
 #[cfg(test)]
@@ -247,13 +290,26 @@ pub(crate) mod tests {
             s.positional(),
             ("SELECT ?, ?, ? FROM t".into(), vec![Some("it's".into()), None, Some("it's".into())])
         );
-        assert_eq!(s.numbered(None), "SELECT $1, $2, $1 FROM t");
+        assert_eq!(s.numbered(), "SELECT $1, $2, $1 FROM t");
         assert_eq!(
-            s.numbered(Some(&["integer".into(), "text".into()])),
-            "SELECT CAST(CAST($1 AS text) AS integer), CAST(CAST($2 AS text) AS text), CAST(CAST($1 AS text) AS integer) FROM t"
+            s.pg_inlined(&["integer".into(), "bpchar".into()]),
+            Ok("SELECT CAST($v$it's$v$ AS integer), CAST(NULL AS bpchar), CAST($v$it's$v$ AS integer) FROM t".into())
         );
         assert_eq!(s.inlined(), "SELECT 'it''s', NULL, 'it''s' FROM t");
         assert!(!BoundStatement::plain("SELECT 1").has_params());
+    }
+
+    #[test]
+    fn dollar_quotes_postgres_values_with_a_tag_they_dont_contain() {
+        assert_eq!(dollar_quoted(""), "$v$$v$");
+        assert_eq!(dollar_quoted(r"it's \ 'x'"), r"$v$it's \ 'x'$v$");
+        assert_eq!(dollar_quoted("a $v$ b"), "$v1$a $v$ b$v1$");
+        // Its end and the tag must not make the tag earlier: `x$v` + `$v$`.
+        assert_eq!(dollar_quoted("x$v"), "$v1$x$v$v1$");
+        assert_eq!(dollar_quoted("$v$ $v1$ $v2"), "$v3$$v$ $v1$ $v2$v3$");
+        let s = bound(&["SELECT ", ""], &[Some("a\0b")]);
+        assert_eq!(s.pg_inlined(&[]), Err(PG_NUL.to_owned()));
+        assert_eq!(bound(&["SELECT ", ""], &[Some("x")]).pg_inlined(&[]), Ok("SELECT CAST($v$x$v$ AS text)".into()));
     }
 
     #[test]
