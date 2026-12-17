@@ -111,6 +111,13 @@ describe("data compare", () => {
         "Une instruction sur users a modifié 0 lignes au lieu d'une (la cible a changé depuis la comparaison ?). Rien n'a été modifié : comparez à nouveau.",
       );
       expect(translateBackend("Comparison cancelled")).toBe("Comparaison annulée");
+      expect(
+        translateBackend(
+          "The rows of the target table orders didn't come in key order, so they can't be compared. Its key column id is compared by value with the other table's, of another type: its values here must all be written the same way (dates as YYYY-MM-DD HH:MM:SS).",
+        ),
+      ).toBe(
+        "Les lignes de la table cible orders ne sont pas venues dans l'ordre de la clé : elles ne peuvent pas être comparées. Sa colonne de clé id est comparée par valeur à celle de l'autre table, d'un autre type : ses valeurs doivent toutes y être écrites de la même façon (les dates en AAAA-MM-JJ HH:MM:SS).",
+      );
       expect(translateBackend("Updating a sequence failed: permission denied for sequence t_id_seq. Nothing was changed.")).toBe(
         "La mise à jour d'une séquence a échoué : permission denied for sequence t_id_seq. Rien n'a été modifié.",
       );

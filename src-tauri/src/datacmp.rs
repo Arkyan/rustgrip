@@ -7,7 +7,9 @@
 //! order has to be the same on both sides and match [`cmp_key`]: text keys are sorted by their
 //! bytes (`COLLATE "C"`, `CAST(.. AS BINARY)`, `COLLATE BINARY`), and a side whose keys don't
 //! come strictly increasing (another order, or a key that isn't unique) stops the comparison
-//! with an error rather than giving a wrong answer.
+//! with an error rather than giving a wrong answer. A key column of another kind on each side (a
+//! date against TEXT, a uuid against `binary(16)`) is read on the untyped side as the typed
+//! side's kind ([`key_norm`]); if those values then don't come in order, the same check refuses.
 //! Child module of `db`, so it reaches the sessions' pools.
 
 use std::collections::HashMap;
@@ -253,6 +255,11 @@ pub fn same(a: &V, b: &V) -> bool {
         }
         (V::Uuid(x), V::Uuid(y)) => x == y,
         (V::Uuid(u), V::Text(s)) | (V::Text(s), V::Uuid(u)) => uuid::Uuid::parse_str(s.trim()).is_ok_and(|p| p == *u),
+        // A uuid stored as `binary(16)`, or as the bytes of its text.
+        (V::Uuid(u), V::Bytes(b)) | (V::Bytes(b), V::Uuid(u)) => {
+            b.as_slice() == u.as_bytes()
+                || std::str::from_utf8(b).is_ok_and(|s| uuid::Uuid::parse_str(s.trim()).is_ok_and(|p| p == *u))
+        }
         (V::Time(_), _) | (_, V::Time(_)) => matches!((time_of(a), time_of(b)), (Some(x), Some(y)) if x == y),
         (x, y) if is_temporal(x) || is_temporal(y) => matches!((instant(x), instant(y)), (Some(i), Some(j)) if i == j),
         _ => false,
@@ -324,6 +331,83 @@ fn num_cmp(a: &V, b: &V) -> std::cmp::Ordering {
 
 fn cmp_keys(a: &[V], b: &[V]) -> std::cmp::Ordering {
     a.iter().zip(b).map(|(x, y)| cmp_key(x, y)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// What a key column holds, from its type, to match keys of two columns of different kinds.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum KeyKind {
+    Number,
+    /// Dates and timestamps.
+    Temporal,
+    Time,
+    Uuid,
+    Bytes,
+    Text,
+    /// SQLite without a clear affinity (`DATE`, `BLOB`, no type): whatever the values are.
+    Loose,
+    Other,
+}
+
+/// The kind of a key column of type `ty` (lower case), as the side's SELECT reads it.
+fn key_kind(d: Dialect, ty: &str) -> KeyKind {
+    use KeyKind::*;
+    match d {
+        Dialect::Postgres if pg_array(ty) => Text,
+        Dialect::Postgres => match ty {
+            "smallint" | "integer" | "bigint" | "real" | "double precision" | "boolean" => Number,
+            _ if ty.starts_with("numeric") => Number,
+            "date" => Temporal,
+            _ if ty.starts_with("timestamp") => Temporal,
+            _ if ty.starts_with("time") && ty.ends_with("without time zone") => Time,
+            "uuid" => Uuid,
+            "bytea" => Bytes,
+            "json" | "jsonb" => Other,
+            // Read as text: text types, and the others' input syntax.
+            _ => Text,
+        },
+        Dialect::MySql => match ty {
+            "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "decimal" | "float" | "double" => {
+                Number
+            }
+            "date" | "datetime" | "timestamp" => Temporal,
+            "time" => Time,
+            "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => Bytes,
+            _ if my_text_like(ty) => Text,
+            _ => Other,
+        },
+        // SQLite's affinity rules: only INTEGER, REAL and TEXT affinities say what the values are.
+        Dialect::Sqlite if ty.contains("int") => Number,
+        Dialect::Sqlite if ty.contains("char") || ty.contains("clob") || ty.contains("text") => Text,
+        Dialect::Sqlite if ty.contains("real") || ty.contains("floa") || ty.contains("doub") => Number,
+        Dialect::Sqlite => Loose,
+    }
+}
+
+/// What the keys of a side of kind `own` are turned into to be matched with the other side's,
+/// of kind `other`: the text side takes the typed side's kind (as [`same`] reads text), a binary
+/// uuid becomes a uuid. Both sides must then still come in that order, which the readers check.
+fn key_norm(own: KeyKind, other: KeyKind) -> Option<KeyKind> {
+    use KeyKind::*;
+    match (own, other) {
+        _ if own == other => None,
+        (Text | Loose, Number | Temporal | Time | Uuid | Bytes) => Some(other),
+        (Bytes, Uuid) => Some(Uuid),
+        _ => None,
+    }
+}
+
+/// A key value as the other side's kind, when it reads as one; else as it is.
+fn norm_key(v: &V, to: KeyKind) -> V {
+    let out = match (to, v) {
+        (KeyKind::Number, V::Text(s)) => text_number(s),
+        (KeyKind::Temporal, V::Text(s)) => parse_instant(s).map(V::Ts),
+        (KeyKind::Time, V::Text(_)) => time_of(v).map(V::Time),
+        (KeyKind::Uuid, V::Text(s)) => uuid::Uuid::parse_str(s.trim()).ok().map(V::Uuid),
+        (KeyKind::Uuid, V::Bytes(b)) => uuid::Uuid::from_slice(b).ok().map(V::Uuid),
+        (KeyKind::Bytes, V::Text(s)) => Some(V::Bytes(s.as_bytes().to_vec())),
+        _ => None,
+    };
+    out.unwrap_or_else(|| v.clone())
 }
 
 /// The value as the grid shows it (see `sqlite_cell` and co.).
@@ -562,34 +646,59 @@ struct Reader {
     read: Arc<AtomicU64>,
     prev: Option<Vec<V>>,
     nk: usize,
+    /// Key columns read as another kind to match the other side's ([`key_norm`]).
+    norms: Vec<Option<KeyKind>>,
+    /// Said with an order error when some key columns are normalized.
+    note: Option<String>,
     side: &'static str,
     table: String,
 }
 
+/// Why keys normalized to match the other side may not come in order or be unique.
+fn key_note(columns: &[&str]) -> Option<String> {
+    (!columns.is_empty()).then(|| {
+        format!(
+            " Its key column {} is compared by value with the other table's, of another type: \
+             its values here must all be written the same way (dates as YYYY-MM-DD HH:MM:SS).",
+            columns.join(", ")
+        )
+    })
+}
+
 impl Reader {
-    async fn next(&mut self) -> Result<Option<Vec<V>>> {
+    /// The next row: its key as it is matched with the other side's, and its values.
+    async fn next(&mut self) -> Result<Option<(Vec<V>, Vec<V>)>> {
         loop {
             if let Some(row) = self.buf.next() {
+                let key: Vec<V> = row[..self.nk]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| match self.norms.get(i).copied().flatten() {
+                        Some(k) => norm_key(v, k),
+                        None => v.clone(),
+                    })
+                    .collect();
                 if let Some(prev) = &self.prev {
-                    match cmp_keys(prev, &row[..self.nk]) {
+                    let note = self.note.as_deref().unwrap_or("");
+                    match cmp_keys(prev, &key) {
                         std::cmp::Ordering::Less => {}
                         std::cmp::Ordering::Equal => {
                             return Err(Error::msg(format!(
-                                "The key isn't unique in the {} table {}: two rows have the same key. Pick other key columns.",
+                                "The key isn't unique in the {} table {}: two rows have the same key. Pick other key columns.{note}",
                                 self.side, self.table
                             )));
                         }
                         std::cmp::Ordering::Greater => {
                             return Err(Error::msg(format!(
-                                "The rows of the {} table {} didn't come in key order, so they can't be compared.",
+                                "The rows of the {} table {} didn't come in key order, so they can't be compared.{note}",
                                 self.side, self.table
                             )));
                         }
                     }
                 }
-                self.prev = Some(row[..self.nk].to_vec());
+                self.prev = Some(key.clone());
                 self.read.fetch_add(1, AtomicOrdering::Relaxed);
-                return Ok(Some(row));
+                return Ok(Some((key, row)));
             }
             let got = tokio::select! {
                 biased;
@@ -631,34 +740,33 @@ async fn merge(
     compared: std::ops::Range<usize>,
     mut on: impl FnMut(Diff) -> Result<()>,
 ) -> Result<Counts> {
-    let nk = src.nk;
     let mut counts = Counts::default();
     let mut a = src.next().await?;
     let mut b = tgt.next().await?;
     loop {
         match (a.take(), b.take()) {
             (None, None) => break,
-            (Some(x), None) => {
+            (Some((_, x)), None) => {
                 counts.only_source += 1;
                 on(Diff::OnlySource(x))?;
                 a = src.next().await?;
             }
-            (None, Some(y)) => {
+            (None, Some((_, y))) => {
                 counts.only_target += 1;
                 on(Diff::OnlyTarget(y))?;
                 b = tgt.next().await?;
             }
-            (Some(x), Some(y)) => match cmp_keys(&x[..nk], &y[..nk]) {
+            (Some((kx, x)), Some((ky, y))) => match cmp_keys(&kx, &ky) {
                 std::cmp::Ordering::Less => {
                     counts.only_source += 1;
                     on(Diff::OnlySource(x))?;
-                    b = Some(y);
+                    b = Some((ky, y));
                     a = src.next().await?;
                 }
                 std::cmp::Ordering::Greater => {
                     counts.only_target += 1;
                     on(Diff::OnlyTarget(y))?;
-                    a = Some(x);
+                    a = Some((kx, x));
                     b = tgt.next().await?;
                 }
                 std::cmp::Ordering::Equal => {
@@ -735,6 +843,9 @@ struct Plan {
     target_types: Vec<String>,
     nk: usize,
     ncmp: usize,
+    /// How each side's key columns are read to match the other's ([`key_norm`]).
+    source_norms: Vec<Option<KeyKind>>,
+    target_norms: Vec<Option<KeyKind>>,
     /// Can be given in an INSERT / set by an UPDATE on the target.
     insertable: Vec<bool>,
     updatable: Vec<bool>,
@@ -943,7 +1054,11 @@ impl Plan {
             format!("{}.{}", quote_in(td, &req.target.namespace), quote_in(td, &req.target.table))
         };
         let tc = |p: &(usize, usize)| &tcols[p.1];
+        let kinds: Vec<(KeyKind, KeyKind)> =
+            order[..req.key.len()].iter().map(|p| (key_kind(sd, &scols[p.0].ty), key_kind(td, &tc(p).ty))).collect();
         Ok(Plan {
+            source_norms: kinds.iter().map(|&(s, t)| key_norm(s, t)).collect(),
+            target_norms: kinds.iter().map(|&(s, t)| key_norm(t, s)).collect(),
             dialect: sd,
             target_dialect: td,
             target,
@@ -975,6 +1090,11 @@ impl Plan {
         )
     }
 
+    fn key_note(&self, norms: &[Option<KeyKind>], names: &[String]) -> Option<String> {
+        let cols: Vec<&str> = norms.iter().zip(names).filter(|(n, _)| n.is_some()).map(|(_, c)| c.as_str()).collect();
+        key_note(&cols)
+    }
+
     fn compared(&self) -> std::ops::Range<usize> {
         self.nk..self.nk + self.ncmp
     }
@@ -1002,8 +1122,9 @@ impl Plan {
         format!("DELETE FROM {} WHERE {};", self.target, self.where_key(target_row))
     }
 
-    /// `None` when none of the differing columns can be set (generated columns).
-    fn update(&self, source_row: &[V], changed: &[usize]) -> Option<String> {
+    /// `None` when none of the differing columns can be set (generated columns). The row is found
+    /// by the target's own key values (they may be written another way than the source's).
+    fn update(&self, source_row: &[V], target_row: &[V], changed: &[usize]) -> Option<String> {
         let sets: Vec<String> = changed
             .iter()
             .filter(|&&i| self.updatable[i])
@@ -1014,7 +1135,7 @@ impl Plan {
         if sets.is_empty() {
             return None;
         }
-        Some(format!("UPDATE {} SET {} WHERE {};", self.target, sets.join(", "), self.where_key(source_row)))
+        Some(format!("UPDATE {} SET {} WHERE {};", self.target, sets.join(", "), self.where_key(target_row)))
     }
 
     /// Moves the sequences of the target's serial / identity columns past the values the script
@@ -1312,6 +1433,8 @@ async fn run(
         read: job.source_read.clone(),
         prev: None,
         nk: plan.nk,
+        norms: plan.source_norms.clone(),
+        note: plan.key_note(&plan.source_norms, &plan.source_names),
         side: "source",
         table: request.source.table.clone(),
     };
@@ -1322,6 +1445,8 @@ async fn run(
         read: job.target_read.clone(),
         prev: None,
         nk: plan.nk,
+        norms: plan.target_norms.clone(),
+        note: plan.key_note(&plan.target_norms, &plan.target_names),
         side: "target",
         table: request.target.table.clone(),
     };
@@ -1354,7 +1479,7 @@ fn statements(done: &[Arc<Done>], o: ScriptOptions) -> Statements {
         let p = &d.plan;
         s.deletes.push(if o.delete { d.kept.only_target.iter().map(|r| p.delete(r)).collect() } else { vec![] });
         s.updates.push(if o.update {
-            d.kept.different.iter().filter_map(|(r, _, c)| p.update(r, c)).collect()
+            d.kept.different.iter().filter_map(|(r, t, c)| p.update(r, t, c)).collect()
         } else {
             vec![]
         });
@@ -1581,7 +1706,7 @@ pub async fn save_full(
             run(&plan, &x.request, src, tgt, &job, cancel_rx, |diff| {
                 let (k, line) = match diff {
                     Diff::OnlyTarget(t) if o.delete => (0, Some(plan.delete(&t))),
-                    Diff::Changed(s, _, c) if o.update => (1, plan.update(&s, &c)),
+                    Diff::Changed(s, t, c) if o.update => (1, plan.update(&s, &t, &c)),
                     Diff::OnlySource(s) if o.insert => (2, Some(plan.insert(&s))),
                     _ => return Ok(()),
                 };

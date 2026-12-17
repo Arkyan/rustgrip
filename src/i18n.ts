@@ -330,8 +330,15 @@ const BACKEND_EXACT: Record<string, string> = {
     "« Vérifier certificat + nom d'hôte » ne peut pas vérifier le nom d'hôte à travers un tunnel SSH (le serveur est joint en 127.0.0.1). Choisissez « vérifier le certificat » : le tunnel chiffre déjà le trafic jusqu'au serveur SSH.",
 };
 
+/** Added by data compare to a key error when the key's types differ between the two tables. */
+const KEY_NOTE =
+  / Its key column ([\s\S]+?) is compared by value with the other table's, of another type: its values here must all be written the same way \(dates as YYYY-MM-DD HH:MM:SS\)\.$/;
+
 export function translateBackend(msg: string): string {
   if (lang !== "fr") return msg;
+  const note = KEY_NOTE.exec(msg);
+  if (note)
+    return `${translateBackend(msg.slice(0, note.index))} Sa colonne de clé ${note[1]} est comparée par valeur à celle de l'autre table, d'un autre type : ses valeurs doivent toutes y être écrites de la même façon (les dates en AAAA-MM-JJ HH:MM:SS).`;
   if (/^(SQLite|sqlite3) \S+ over SSH · /.test(msg)) return remoteSummary(msg);
   if (msg in BACKEND_EXACT) return BACKEND_EXACT[msg];
   for (const [re, out] of BACKEND) if (re.test(msg)) return msg.replace(re, out);

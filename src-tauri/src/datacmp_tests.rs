@@ -202,6 +202,8 @@ fn reader(rows: Vec<Vec<V>>, nk: usize, cancel: watch::Receiver<bool>) -> Reader
         read: Default::default(),
         prev: None,
         nk,
+        norms: vec![],
+        note: None,
         side: "source",
         table: "t".into(),
     }
@@ -256,6 +258,8 @@ async fn merge_stops_when_cancelled() {
         read: Default::default(),
         prev: None,
         nk: 1,
+        norms: vec![],
+        note: None,
         side: "source",
         table: "t".into(),
     };
@@ -501,6 +505,8 @@ fn plan(d: Dialect, sequences: &[&str]) -> Plan {
         target_types: vec!["integer".into(), "text".into()],
         nk: 1,
         ncmp: 1,
+        source_norms: vec![None],
+        target_norms: vec![None],
         insertable: vec![true, true],
         updatable: vec![true, true],
         overriding: false,
@@ -573,4 +579,111 @@ fn postgres_sequences_follow_the_written_keys() {
     let job = done_job(63, plan(Dialect::Postgres, &[]), Kept { only_source: vec![row(3, "x")], ..Default::default() });
     assert!(!script(&[job], ALL, &[]).unwrap().sql.contains("setval"));
     release(&[60, 61, 62, 63]);
+}
+
+#[test]
+fn keys_of_different_kinds_are_read_as_the_typed_side() {
+    use KeyKind::*;
+    assert_eq!(key_kind(Dialect::Postgres, "date"), Temporal);
+    assert_eq!(key_kind(Dialect::Postgres, "timestamp(6) with time zone"), Temporal);
+    assert_eq!(key_kind(Dialect::Postgres, "time without time zone"), Time);
+    assert_eq!(key_kind(Dialect::Postgres, "numeric(30,0)"), Number);
+    assert_eq!(key_kind(Dialect::Postgres, "date[]"), Text);
+    assert_eq!(key_kind(Dialect::Postgres, "inet"), Text);
+    assert_eq!(key_kind(Dialect::MySql, "binary"), Bytes);
+    assert_eq!(key_kind(Dialect::MySql, "datetime"), Temporal);
+    assert_eq!(key_kind(Dialect::Sqlite, "text"), Text);
+    assert_eq!(key_kind(Dialect::Sqlite, "bigint"), Number);
+    assert_eq!(key_kind(Dialect::Sqlite, "datetime"), Loose);
+    assert_eq!(key_norm(Text, Temporal), Some(Temporal));
+    assert_eq!(key_norm(Loose, Uuid), Some(Uuid));
+    assert_eq!(key_norm(Bytes, Uuid), Some(Uuid));
+    assert_eq!(key_norm(Temporal, Text), None, "only the text side changes");
+    assert_eq!(key_norm(Text, Text), None);
+    assert_eq!(key_norm(Number, Temporal), None);
+    let day = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    assert_eq!(cmp_key(&V::Date(day), &norm_key(&V::Text("2024-01-01".into()), Temporal)), std::cmp::Ordering::Equal);
+    let u = uuid::Uuid::parse_str("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11").unwrap();
+    assert_eq!(norm_key(&V::Bytes(u.as_bytes().to_vec()), Uuid), V::Uuid(u));
+    assert_eq!(norm_key(&V::Text("A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11".into()), Uuid), V::Uuid(u));
+    assert_eq!(norm_key(&V::Text("not a date".into()), Temporal), V::Text("not a date".into()));
+    assert!(same(&V::Uuid(u), &V::Bytes(u.as_bytes().to_vec())));
+}
+
+fn reader_as(rows: Vec<Vec<V>>, norm: Option<KeyKind>, side: &'static str, cancel: watch::Receiver<bool>) -> Reader {
+    let mut r = reader(rows, 1, cancel);
+    r.norms = vec![norm];
+    r.note = norm.and_then(|_| key_note(&["id"]));
+    r.side = side;
+    r
+}
+
+#[tokio::test]
+async fn merge_matches_a_date_key_with_its_text() {
+    let (_tx, cancel) = watch::channel(false);
+    let day = |d: u32| V::Date(NaiveDate::from_ymd_opt(2024, 1, d).unwrap());
+    let text = |s: &str| V::Text(s.into());
+    // Postgres orders(id date) against a SQLite copy where id is TEXT.
+    let src = vec![vec![day(1), text("a")], vec![day(2), text("b")], vec![day(10), text("c")]];
+    let tgt = vec![
+        vec![text("2024-01-01"), text("a")],
+        vec![text("2024-01-02"), text("B")],
+        vec![text("2024-01-10"), text("c")],
+    ];
+    let mut a = reader_as(src.clone(), None, "source", cancel.clone());
+    let mut b = reader_as(tgt.clone(), Some(KeyKind::Temporal), "target", cancel.clone());
+    let mut changed = Vec::new();
+    let counts = merge(&mut a, &mut b, 1..2, |d| {
+        if let Diff::Changed(_, t, _) = d {
+            changed.push(t[0].clone());
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(counts, Counts { identical: 2, different: 1, only_source: 0, only_target: 0 });
+    assert_eq!(changed, [text("2024-01-02")], "the target's row as it is, for its UPDATE");
+    // Text dates written in two ways don't sort as dates: refused, with why.
+    let mixed = vec![vec![text("2024-01-01 12:00"), text("a")], vec![text("2024-01-01T08:00:00"), text("b")]];
+    let mut a = reader_as(src, None, "source", cancel.clone());
+    let mut b = reader_as(mixed, Some(KeyKind::Temporal), "target", cancel);
+    let err = merge(&mut a, &mut b, 1..2, |_| Ok(())).await.unwrap_err().to_string();
+    assert!(
+        err.contains("didn't come in key order") && err.contains("Its key column id is compared by value"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn sqlite_integer_key_against_a_text_key() {
+    let dir = std::env::temp_dir().join(format!("rustgrip-datacmp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (src, tgt) = (sqlite(&dir.join("a.db")).await, sqlite(&dir.join("b.db")).await);
+    exec(&src, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b'), (4, 'd');")
+        .await;
+    exec(
+        &tgt,
+        "CREATE TABLE t (id TEXT PRIMARY KEY, v TEXT); INSERT INTO t VALUES ('1', 'a'), ('2', 'old'), ('3', 'c');",
+    )
+    .await;
+    let req = |job: u64| {
+        let mut r = request(job, "t", "t");
+        r.exclude = vec![];
+        r
+    };
+    let r = compare("a", src.clone(), "b", tgt.clone(), req(50)).await.unwrap();
+    assert_eq!(r.counts, Counts { identical: 1, different: 1, only_source: 1, only_target: 1 });
+    let s = script(&[50], ALL, &[]).unwrap();
+    assert!(s.sql.contains(r#"UPDATE "main"."t" SET "v" = 'b' WHERE "id" = '2';"#), "the target's key: {}", s.sql);
+    assert_eq!(apply("b", &tgt, &[50], ALL).await.unwrap(), 3);
+    let again = compare("a", src.clone(), "b", tgt.clone(), req(51)).await.unwrap();
+    assert_eq!(again.counts, Counts { identical: 3, different: 0, only_source: 0, only_target: 0 });
+    // '10' sorts before '4' as text: the keys can't be matched in one pass, said so.
+    exec(&tgt, "INSERT INTO t VALUES ('10', 'ten');").await;
+    let err = compare("a", src.clone(), "b", tgt.clone(), req(52)).await.unwrap_err().to_string();
+    assert!(err.contains("target table t didn't come in key order") && err.contains("Its key column id"), "{err}");
+    release(&[50, 51, 52]);
+    src.close().await;
+    tgt.close().await;
+    let _ = std::fs::remove_dir_all(dir);
 }

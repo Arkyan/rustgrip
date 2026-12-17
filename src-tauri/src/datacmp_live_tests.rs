@@ -203,6 +203,53 @@ async fn postgres_sequences_after_sync() {
     exec(&a, "DROP SCHEMA rustgrip_dcmp_a CASCADE; DROP SCHEMA rustgrip_dcmp_b CASCADE;").await;
 }
 
+/// Keys of different kinds: Postgres `date` and `uuid` against SQLite TEXT, both ways.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_date_and_uuid_keys_against_sqlite_text() {
+    let Some(pg) = super::super::pg_live_tests::open().await else { return };
+    let pg = Arc::new(pg);
+    let dir = std::env::temp_dir().join(format!("rustgrip-dcmp-live-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = super::super::tests::sqlite_cfg(&dir.join("b.db"));
+    cfg.id = uuid::Uuid::new_v4().to_string();
+    let lite = Arc::new(Session::open(&cfg, None, None).await.unwrap());
+    exec(
+        &pg,
+        "DROP SCHEMA IF EXISTS rustgrip_dcmp_a CASCADE; CREATE SCHEMA rustgrip_dcmp_a;
+         CREATE TABLE rustgrip_dcmp_a.t (id date PRIMARY KEY, u uuid UNIQUE NOT NULL, v text);
+         INSERT INTO rustgrip_dcmp_a.t VALUES ('2024-01-01', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'a'),
+           ('2024-01-02', 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'b'), ('2024-02-01', 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'c');",
+    )
+    .await;
+    exec(
+        &lite,
+        "CREATE TABLE t (id TEXT PRIMARY KEY, u TEXT NOT NULL UNIQUE, v TEXT);
+         INSERT INTO t VALUES ('2024-01-01', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'a'),
+           ('2024-01-02', 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'old'), ('2024-03-01', 'd0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'd');",
+    )
+    .await;
+    for (job, key) in [(7_870, "id"), (7_872, "u")] {
+        let mut r = req(job, ("rustgrip_dcmp_a", "main"), &[key]);
+        r.exclude = vec![];
+        let got = compare("p", pg.clone(), "l", lite.clone(), r).await.unwrap();
+        assert_eq!(got.counts, Counts { identical: 1, different: 1, only_source: 1, only_target: 1 }, "{key}");
+        // And SQLite as the source.
+        let mut r = req(job + 1, ("main", "rustgrip_dcmp_a"), &[key]);
+        r.exclude = vec![];
+        let got = compare("l", lite.clone(), "p", pg.clone(), r).await.unwrap();
+        assert_eq!(got.counts, Counts { identical: 1, different: 1, only_source: 1, only_target: 1 }, "{key} reversed");
+    }
+    assert_eq!(apply("l", &lite, &[7_870], ALL).await.unwrap(), 3);
+    let mut r = req(7_874, ("rustgrip_dcmp_a", "main"), &["id"]);
+    r.exclude = vec![];
+    let got = compare("p", pg.clone(), "l", lite.clone(), r).await.unwrap();
+    assert_eq!(got.counts, Counts { identical: 3, different: 0, only_source: 0, only_target: 0 });
+    release(&[7_870, 7_871, 7_872, 7_873, 7_874]);
+    lite.close().await;
+    exec(&pg, "DROP SCHEMA rustgrip_dcmp_a CASCADE;").await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mysql_and_mariadb_round_trip() {
     for (label, s) in super::super::my_live_tests::servers().await {
