@@ -1349,7 +1349,7 @@ impl Session {
                 };
                 // ONLY: an inheritance parent's rows, without its children's (dumped with them).
                 let sql = format!("SELECT {} FROM ONLY {}", columns.join(", "), rel.qualified());
-                total += self.stream_rows(sql, vec![], &mut f, w).await?;
+                total += self.stream_rows(sql, vec![], &mut f, w, "").await?;
             }
             for s in rel.sequence_values() {
                 w.write_all(format!("{s};\n").as_bytes()).await?;

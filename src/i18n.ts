@@ -112,6 +112,34 @@ function plurals() {
  *  Messages without variable parts are looked up as they are. Database errors are passed through unchanged. */
 const BACKEND: [RegExp, string][] = [
   [/^Statement (\d+) failed: ([\s\S]*)\. Nothing was changed\.$/, "Statement $1 failed: $2. Nothing was changed."],
+  // Data compare
+  [
+    /^The key isn't unique in the source table ([\s\S]+): two rows have the same key\. Pick other key columns\.$/,
+    "The key isn't unique in the source table $1: two rows have the same key. Pick other key columns.",
+  ],
+  [
+    /^The key isn't unique in the target table ([\s\S]+): two rows have the same key\. Pick other key columns\.$/,
+    "The key isn't unique in the target table $1: two rows have the same key. Pick other key columns.",
+  ],
+  [
+    /^The rows of the source table ([\s\S]+) didn't come in key order, so they can't be compared\.$/,
+    "The rows of the source table $1 didn't come in key order, so they can't be compared.",
+  ],
+  [
+    /^The rows of the target table ([\s\S]+) didn't come in key order, so they can't be compared\.$/,
+    "The rows of the target table $1 didn't come in key order, so they can't be compared.",
+  ],
+  [/^The key column ([\s\S]+) isn't in both tables$/, "The key column $1 isn't in both tables"],
+  [/^Table ([\s\S]+) not found$/, "Table $1 not found"],
+  [
+    /^Not every differing row of ([\s\S]+) was kept: save the full script to a file instead$/,
+    "Not every differing row of $1 was kept: save the full script to a file instead",
+  ],
+  [
+    /^A statement on ([\s\S]+) changed (\d+) rows instead of 1 \(the target changed since the comparison\?\)\. Nothing was changed: compare again\.$/,
+    "A statement on $1 changed $2 rows instead of 1 (the target changed since the comparison?). Nothing was changed: compare again.",
+  ],
+  [/^Updating a sequence failed: ([\s\S]*)\. Nothing was changed\.$/, "Updating a sequence failed: $1. Nothing was changed."],
   [
     /^Statement (\d+) of (\d+) failed: ([\s\S]*)\. The (\d+) statement\(s\) before it were already applied \(MySQL can't roll back DDL\)\.$/,
     "Statement $1 of $2 failed: $3. The $4 statement(s) before it were already applied (MySQL can't roll back DDL).",
@@ -229,9 +257,20 @@ const BACKEND: [RegExp, string][] = [
   [/^Trigger "(.+?)" mentions the dropped column "(.+)": it won't be recreated$/, "Trigger \"$1\" mentions the dropped column \"$2\": it won't be recreated"],
 ];
 
+/** Added by data compare to a key error when the key's types differ between the two tables. */
+const KEY_NOTE =
+  / Its key column ([\s\S]+?) is compared by value with the other table's, of another type: its values here must all be written the same way \(dates as YYYY-MM-DD HH:MM:SS\)\.$/;
+const KEY_NOTE_EN =
+  "Its key column $1 is compared by value with the other table's, of another type: its values here must all be written the same way (dates as YYYY-MM-DD HH:MM:SS).";
+
 export function translateBackend(msg: string): string {
   const dict = DICTS[lang];
   if (!dict) return msg;
+  const note = KEY_NOTE.exec(msg);
+  if (note) {
+    const tr = dict[KEY_NOTE_EN];
+    return `${translateBackend(msg.slice(0, note.index))} ${tr ? tr.replace("$1", note[1]) : note[0].trimStart()}`;
+  }
   if (/^(SQLite|sqlite3) \S+ over SSH · /.test(msg)) return remoteSummary(msg, dict);
   if (msg in dict) return dict[msg];
   for (const [re, en] of BACKEND) if (re.test(msg)) return dict[en] ? msg.replace(re, dict[en]) : msg;
