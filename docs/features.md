@@ -6,6 +6,7 @@ The [README](../README.md) gives the overview. This page has the details, by top
 - [SQLite over SSH](#sqlite-over-ssh)
 - [Consoles](#consoles)
 - [Autocompletion](#autocompletion)
+- [SQL editor](#sql-editor)
 - [Execution plans](#execution-plans)
 - [SQL formatting](#sql-formatting)
 - [Results](#results)
@@ -14,6 +15,7 @@ The [README](../README.md) gives the overview. This page has the details, by top
 - [ER diagram](#er-diagram)
 - [Query builder](#query-builder)
 - [Schema compare](#schema-compare)
+- [Data compare](#data-compare)
 - [Export, import and dumps](#export-import-and-dumps)
 - [History and favorites](#history-and-favorites)
 - [Redis](#redis)
@@ -137,6 +139,43 @@ Suggestions follow the statement under the cursor:
 - `SELECT *` expands to the list of columns (from the completion list, or with `Ctrl+.`).
 - Nothing is suggested inside strings and comments.
 
+## SQL editor
+
+**Query parameters**: a statement with parameters asks for their values before it runs (and before *Explain*).
+- Recognized: `:name` everywhere; `?` on MySQL, MariaDB and SQLite (`?3` too on SQLite); `$1`, `$2`... on
+  Postgres; `@name` on SQLite only, since on MySQL and MariaDB it's a user variable (`SET @n = 1`) and on Postgres
+  an operator (`@>`). Never inside strings, comments, quoted names or `$$` bodies, nor `::type` casts, `:=`,
+  array slices (`a[lo:hi]`) or Postgres's `?`, `?|` and `?&` jsonb operators.
+- Each value is typed as text, or set to NULL. The values are remembered for each parameter until the app closes.
+  Running a script asks once for all its parameters (a `:name` used in several statements gets one value).
+- The values are bound by the driver, never pasted into the SQL: the statement runs as a prepared statement on
+  the console's connection (session, transaction and temp tables as usual). On Postgres each value is cast from
+  text to the type the server infers for its placeholder, so numbers, dates, enums or arrays (`{1,2}`) all work.
+  On SQLite a value written as a number (`42`, `-1.5`) is bound as a number, anything else as text, as the
+  literal typed in its place would be. SQLite over SSH has no bind API (it talks to the `sqlite3` shell): there the values are written as quoted
+  literals, with the data editor's quoting.
+
+**Confirmation of dangerous statements**: a `DELETE` or `UPDATE` without a `WHERE`, a `TRUNCATE` or a `DROP`
+asks before it runs, listing the statements. Comments, strings and a `WHERE` that only belongs to a subquery don't
+count; the statement after a `WITH`, a data-modifying CTE (`WITH d AS (DELETE ...)`) and `EXPLAIN ANALYZE` (which
+runs it) are checked. Turn it off with *Don't ask again* in the dialog, or from the command palette.
+
+**Inspections**: unknown tables, and unknown columns of known tables, are underlined while you type (hover for the
+message). They use the schema the completion loads, and only say what is certain: nothing while the schema isn't
+loaded, nothing about CTEs, aliases, subqueries, table functions, schemas that aren't loaded, tables the script
+creates, or after a `USE` / `SET search_path`. Names follow each dialect's rules (Postgres folds unquoted names to
+lower case; MySQL, MariaDB and SQLite ignore case).
+
+**Go to definition** (`Ctrl+click`, `Ctrl+B` or `F12`): on a table, its tab opens; on a column, its table's
+Structure tab, with the column highlighted; on an alias, a CTE or a subquery, the cursor jumps to where the
+statement defines it. Holding `Ctrl` over a table or column underlines it and previews its columns.
+
+**Live templates**: type an abbreviation and pick it in the completion list (snippet icon); `Tab` goes from one
+placeholder to the next. Built in: `sel`, `selw`, `cnt`, `grp`, `ins`, `upd`, `del`, `j`, `lj`, `cte`. Add your own
+with *Live templates…* in the command palette: an abbreviation, a description and a body in snippet syntax (`$1`,
+`${1:table}`, `$0` for the final cursor, `\$` for a dollar). Yours are saved with the other preferences, and one
+with the abbreviation of a built-in replaces it.
+
 ## Execution plans
 
 *Explain* (next to Run, `Ctrl+Shift+E`, or the command palette) shows the plan of the statement under the cursor (or
@@ -166,7 +205,32 @@ selection for its dialect, with [sql-formatter](https://github.com/sql-formatter
 ## Results
 
 - A virtualized grid: tens of thousands of rows stay smooth. Sorting, filtering, resizable columns, keyboard
-  navigation, copy as TSV or CSV.
+  navigation.
+- **Select cells** like in a spreadsheet: `Shift`+click or `Shift`+arrows for a block, `Ctrl`+click for more rows,
+  `Ctrl`+click on a header or `Ctrl+Space` for a column, `Shift+Space` for whole rows, `Ctrl+A` for everything.
+  `Ctrl+C` copies the cells as TSV, ready to paste in a spreadsheet.
+- **Aggregates of the selection**: with several cells selected, the footer shows their count, the NULLs, and the
+  sum, average, min and max of the numbers. Click one to copy it.
+  - Integers are summed exactly, even past 2^53; decimals are shown to 15 significant digits.
+  - They are computed over the rows loaded: *over loaded rows* says so when the result (or the table) has more.
+    A selection of a whole big column is added up in slices, without blocking the grid.
+- **Record view** (`Ctrl+Alt+R`): the selected row as a form, each column with its type and value; previous and next
+  row with the buttons or `PageUp` / `PageDown`, fields with the arrows. It edits like the grid where the grid can
+  be edited (table tabs, editable results), and is read-only elsewhere.
+- **Transposed** (`Ctrl+Alt+T`): the rows as columns, the columns as rows (read-only; `Enter` or a double-click opens
+  the record view of that row). Again to go back to the grid.
+- **Copy as** (the toolbar's *Copy as*, the context menu or `Ctrl+Alt+C`): TSV, CSV, SQL `INSERT`, SQL `UPDATE`,
+  JSON, Markdown or HTML.
+  - The selected cells (a single cell: its whole row); from the toolbar with one cell selected, every row shown.
+  - `INSERT`s go into the table the result comes from (its computed columns left out), else into `my_table`;
+    identifiers and strings are quoted for the connection's database. `UPDATE`s are offered where the grid can be
+    edited: one per row, on its key as read, setting the selected columns.
+  - JSON is an array of objects: numbers stay numbers, NULL is `null`, JSON columns are embedded as JSON, and
+    integers past 2^53 (or decimals past 15 digits) are strings so a JavaScript reader doesn't round them.
+  - Binary values become hex literals in SQL; a value the grid only holds the start of (over 32 bytes) is written
+    `NULL /* n bytes not loaded */` in an `INSERT` rather than cut, and left out of an `UPDATE` (a comment after the
+    statement names it), so running it never erases the value.
+  - HTML is also put on the clipboard as rich text: pasted in a mail or a document, it is a table.
 - **Large results**: a console result shows its first 10 000 rows. *Load more* reads the next 10 000, *Load all*
   reads the rest page by page (it asks before going past 200 000 rows, and Stop keeps the rest available).
   - The query is not run again: its rows keep streaming on the console's connection, so the pages are the same
@@ -200,7 +264,14 @@ Clicking a table opens its data: pages of 500 rows, sorting on the server, and a
   key. If a row no longer matches exactly, nothing is saved. Tables without a primary key can only get new rows.
 - **Cell editors**: date, datetime, timestamp and time pickers (with a "now" button). JSON cells (JSON columns, or
   text that is valid JSON) open an editor with highlighting, folding, Format / Minify and live validation.
-- **Context menu** (right-click a cell): editor, NULL, copy, add or delete rows.
+- **Paste rows** (`Ctrl+V`): TSV or CSV from the clipboard (Excel, another grid, *Copy as*) fills the cells from the
+  selected one, as pending changes saved with `Ctrl+S`. Rows past the last one are added as new rows; an empty
+  field is NULL, or leaves a new row's cell to its DEFAULT. A first line naming the columns is skipped, and one
+  value pasted over several selected cells fills them all. Quotes are read as Excel writes them (a field quoted
+  whole); text that merely starts with a quote is pasted as it is. A preview asks first when the paste is large,
+  when the values don't fit the columns, or when some fall on read-only cells (skipped). Editable console results
+  take pastes too, on their loaded rows.
+- **Context menu** (right-click a cell): editor, NULL, copy, copy as, paste, record view, add or delete rows.
 - **Foreign keys**: a value that references another table gets an arrow to the row it points to (`Ctrl+B`).
   Right-click a key to see the rows that point to it.
 
@@ -272,10 +343,50 @@ Open it with *Compare schema with…* in a schema's menu, or from the command pa
 - On SQLite, what `ALTER TABLE` can't do is listed as "needs a table rebuild".
 - Copy the SQL, save it, or open it in a console on the target: nothing runs by itself.
 
+## Data compare
+
+Open it with *Compare data with…* in a table's or a schema's menu, or from the command palette.
+
+- **Two tables** (on the same connection or two, even two tables of one schema), or **two schemas**: their
+  tables are paired by name and compared one after the other; the list shows each pair's result, and the tables
+  found on one side only.
+- **Rows are matched on a key**: the primary key, else a unique index on NOT NULL columns, else columns you pick.
+  It must be unique on both sides. Columns are matched by name (regardless of case when that's unambiguous);
+  columns found on one side only are listed and left out.
+- **Ignored columns** (*Key and columns*): `updated_at` and other last-change columns are ignored by default.
+  They aren't compared nor updated, but new rows get their value.
+- **Results**: identical rows are counted, and the *Different*, *Only in source* and *Only in target* rows are
+  listed, the differing cells highlighted, the source's row above the target's.
+- **Big tables**: both sides are read in key order, on a connection of their own, and compared as the rows come,
+  so memory stays flat whatever the size. The counts are exact; the first 10,000 rows of each category are kept
+  for the view and the script. The progress (rows read) shows while it runs, and *Stop* ends it.
+- **Values are compared by what they mean**: `1`, `1.0` and `1.00` (integer, decimal, float) are equal, floats
+  at the precision of the less precise side, big integers and decimals exactly; NULL is not `''`; text equals a
+  blob of the same bytes; a timestamp with a time zone equals the same UTC time without one; JSON compares as
+  documents (key order and spacing don't matter, MariaDB's JSON too); text holding a number, a date or JSON
+  (SQLite) equals that value.
+- **Sync script**: the `INSERT`s, `UPDATE`s (only the differing columns) and `DELETE`s that make the target's rows
+  the same as the source's, in one transaction, each in the target's dialect, with the same literals as the dumps.
+  `DELETE`s are left out unless ticked. Generated columns aren't written. Across tables, the deletes go children
+  first and the inserts parents first (foreign keys), and foreign key checks are deferred to the commit where the
+  database can (Postgres `DEFERRABLE` constraints, SQLite).
+- Copy the script, save it, open it in a console on the target, or **apply** it after a confirmation: one
+  transaction, where each statement must change exactly one row, otherwise nothing is changed (the target changed
+  since the comparison). The tables are compared again afterwards.
+- When more rows differ than were kept, *Save the full script…* compares the tables again and writes every
+  statement to the file as it goes.
+- The two sides can be different kinds of databases (SQLite and Postgres, say): values are compared by meaning and
+  the script is written for the target.
+
 ## Export, import and dumps
 
-**Export** a table (following its `WHERE` filter) to CSV, JSON or SQL `INSERT`s; the backend streams it to the file.
-Console results can be saved as CSV or JSON.
+**Export** a table (following its `WHERE` filter) to CSV, JSON, SQL `INSERT`s or Excel; the backend streams it to the
+file. Console results can be saved as CSV, JSON, SQL `INSERT`s, Markdown, HTML or Excel.
+
+**Excel** (`.xlsx`): one sheet, a bold frozen header row, columns sized to their first values. Floating-point values
+(`DOUBLE`, `REAL`...) are numbers. Exact ones (integers, decimals) are numbers when Excel holds them exactly (15
+significant digits), else text, like big integers; NULL leaves the cell empty. A sheet holds at most 1,048,575
+rows: past that, the export stops with an error (use CSV).
 
 *CSV (safe for Excel)* puts a `'` before text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return,
 so a spreadsheet doesn't run them as formulas. Numbers are left alone.

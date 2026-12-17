@@ -29,12 +29,18 @@ Passwords are kept in the system keychain, never in a file.
 - `Ctrl+Enter` runs the statement under the cursor, `Ctrl+Shift+Enter` the whole script.
 - Autocompletion that knows where the cursor is: tables after `FROM`, the columns of the tables in scope, functions,
   join conditions from the foreign keys.
+- Query parameters (`:name`, `?`, `$1`) filled in a dialog and bound by the driver; a confirmation before a
+  `DELETE` or `UPDATE` without `WHERE`, `TRUNCATE` or `DROP`.
+- Unknown tables and columns underlined before you run; `Ctrl+click` / `Ctrl+B` goes to a table, a column or an
+  alias; live templates (`sel`, `ins`, `j`...) and your own.
 - Execution plans (*Explain*, `Ctrl+Shift+E`) as a tree, with the slow parts flagged; *Analyze* for the real timings.
 - SQL formatting (`Shift+Alt+F`) that changes the layout and nothing else.
 - Query history, favorite queries, and a Stop button that really cancels the query on the server.
 
 **Browse and edit data**
-- A fast grid (smooth with tens of thousands of rows), with sorting, filters and copy to TSV / CSV.
+- A fast grid (smooth with tens of thousands of rows), with sorting, filters, a record view, and the sum, average,
+  min and max of the selected cells.
+- Copy cells as TSV, CSV, SQL `INSERT` / `UPDATE`, JSON, Markdown or HTML; paste rows from Excel or another grid.
 - Edit a table's rows, or a query's results, then save everything in one transaction.
 - Date pickers, a JSON editor, and links that follow foreign keys to the row they point to.
 
@@ -44,7 +50,7 @@ Passwords are kept in the system keychain, never in a file.
 - An ER diagram, a visual query builder, and a schema compare that writes the migration SQL.
 
 **Move data**
-- Export a table or a result to CSV, JSON or SQL; import a CSV.
+- Export a table or a result to CSV, JSON, SQL or Excel; import a CSV.
 - Dump a whole schema to a `.sql` file that restores into an empty database.
 
 **Redis**
@@ -110,10 +116,16 @@ The details of each feature are in **[docs/features.md](docs/features.md)**.
 | `Ctrl+Shift+H`          | Query history                                          |
 | `Ctrl+Shift+S`          | Save the query as a favorite                           |
 | `Ctrl+.`                | Expand `SELECT *` into the column list                 |
+| `Ctrl+B` / `Ctrl+click` | In a console: go to the table, column or alias         |
 | `Ctrl+S`                | Save the changes made in the grid                      |
 | `Alt+Insert` / `Delete` | Add a row / mark the selected rows for deletion        |
 | `Ctrl+Alt+N`            | Set the cell to NULL                                   |
 | `Ctrl+B`                | Go to the row a foreign key points to                  |
+| `Ctrl+Alt+R`            | Record view of the selected row (again: the grid)      |
+| `Ctrl+Alt+T`            | Transposed view of the result (again: the grid)        |
+| `Ctrl+Alt+C`            | Copy the selection as TSV, CSV, SQL, JSON, Markdown... |
+| `Ctrl+V`                | Paste rows into an editable grid                       |
+| `Ctrl+A` / `Ctrl+Space` | Select every cell / the column (`Shift+Space`: rows)   |
 
 ## Install
 

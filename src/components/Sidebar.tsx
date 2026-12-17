@@ -10,7 +10,8 @@ import { commands } from "../history";
 import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
 import { compareSchema } from "./SchemaCompare";
-import { GitCompareArrows } from "lucide-react";
+import { compareData } from "./DataCompare";
+import { Diff, GitCompareArrows } from "lucide-react";
 import { api, isSql, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { redisApi, type RedisDb } from "../redis";
 import { compactJson, mongoApi, parseJson, type MongoColl, type MongoDb, type MongoIndex } from "../mongo";
@@ -796,6 +797,7 @@ function NamespaceNode(props: {
             { label: t("ER diagram"), icon: <Network size={13} />, run: () => props.onOpenDiagram(c.id, ns) },
             { label: t("Query builder"), icon: <Workflow size={13} />, run: () => props.onOpenBuilder(c.id, ns) },
             { label: t("Compare schema with…"), icon: <GitCompareArrows size={13} />, run: () => compareSchema({ connId: c.id, namespace: ns }) },
+            { label: t("Compare data with…"), icon: <Diff size={13} />, run: () => compareData({ connId: c.id, namespace: ns }) },
             { label: t("New console here"), icon: <SquareTerminal size={13} />, run: () => props.onOpenConsole(c.id, ns) },
             {
               label: t("Refresh"),
@@ -901,6 +903,7 @@ function TableNode({ c, ns, filter, t: tb, onOpenConsole, onOpenTable, onTableRe
             { label: t("Open data"), icon: <Table size={13} />, run: () => onOpenTable(c.id, ns, tb.name) },
             { label: t("Edit structure"), icon: <TableProperties size={13} />, run: () => onOpenTable(c.id, ns, tb.name, "structure") },
             { label: t("Query in console"), icon: <SquareTerminal size={13} />, run: query },
+            tb.kind === "table" && { label: t("Compare data with…"), icon: <Diff size={13} />, run: () => compareData({ connId: c.id, namespace: ns, table: tb.name }) },
             "-",
             { label: t("Copy name"), icon: <ClipboardCopy size={13} />, run: () => copyText(tb.name) },
             { label: t("Copy SELECT"), icon: <ClipboardCopy size={13} />, run: () => copyText(`SELECT * FROM ${quoteIdent(c.kind, tb.name)}`) },
@@ -912,6 +915,7 @@ function TableNode({ c, ns, filter, t: tb, onOpenConsole, onOpenTable, onTableRe
               run: () => exportTable(c.id, ns, tb.name, "csv", null, true),
             },
             { label: t("Export as {format}…", { format: "SQL INSERTs" }), icon: <FileCode size={13} />, run: () => exportTable(c.id, ns, tb.name, "sql") },
+            { label: t("Export as {format}…", { format: "Excel (.xlsx)" }), icon: <FileSpreadsheet size={13} />, run: () => exportTable(c.id, ns, tb.name, "xlsx") },
             { label: t("Import CSV…"), icon: <FileUp size={13} />, run: () => importCsv({ connId: c.id, namespace: ns, table: tb.name }) },
             "-",
             {

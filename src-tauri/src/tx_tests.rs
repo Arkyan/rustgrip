@@ -111,7 +111,7 @@ fn where_grid_edits_go() {
 }
 
 async fn run(s: &Session, sql: &str, manual: bool) -> Executed {
-    tokio::time::timeout(Duration::from_secs(60), s.execute_in(sql.into(), None, manual)).await.expect("no hang")
+    tokio::time::timeout(Duration::from_secs(60), s.execute_in(sql.into(), None, None, manual)).await.expect("no hang")
 }
 
 /// Runs `sql`, which must succeed, and returns the transaction state after it.
@@ -209,7 +209,7 @@ async fn common(label: &str, s: &Session, ns: &str, table: &str, t: &str) {
 async fn cancelled(s: &Arc<Session>, sql: &str, manual: bool) -> Executed {
     let runner = {
         let (s, sql) = (s.clone(), sql.to_owned());
-        tokio::spawn(async move { s.execute_in(sql, None, manual).await })
+        tokio::spawn(async move { s.execute_in(sql, None, None, manual).await })
     };
     tokio::time::sleep(Duration::from_millis(600)).await;
     s.cancel().await.unwrap();
@@ -307,10 +307,10 @@ async fn postgres_transactions() {
 
     // The schema set inside a transaction that is rolled back is set again afterwards.
     ok("pg", &s, "BEGIN", false).await;
-    let r = s.execute_in("SELECT current_schema()::text".into(), Some("rustgrip_tx_test".into()), false).await;
+    let r = s.execute_in("SELECT current_schema()::text".into(), None, Some("rustgrip_tx_test".into()), false).await;
     assert_eq!(r.result.results[0].rows[0][0], Value::from("rustgrip_tx_test"));
     s.end_transaction(false).await.unwrap();
-    let r = s.execute_in("SELECT current_schema()::text".into(), Some("rustgrip_tx_test".into()), false).await;
+    let r = s.execute_in("SELECT current_schema()::text".into(), None, Some("rustgrip_tx_test".into()), false).await;
     assert_eq!(r.result.results[0].rows[0][0], Value::from("rustgrip_tx_test"), "search_path set again");
 
     // Without activity tracking (pg_stat_activity says "disabled"), the console asks itself.

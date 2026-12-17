@@ -421,3 +421,148 @@ async fn mysql_explain() {
         s.close().await;
     }
 }
+
+/// Query parameters (see params.rs): `?` placeholders, values bound as text.
+#[tokio::test]
+async fn mysql_query_parameters() {
+    use super::params::{BoundStatement, tests::bound};
+    for (label, s) in servers().await {
+        run(
+            &s,
+            "DROP DATABASE IF EXISTS rustgrip_params_test;
+             CREATE DATABASE rustgrip_params_test CHARACTER SET utf8mb4;
+             CREATE TABLE rustgrip_params_test.t (id int PRIMARY KEY, label varchar(40), price decimal(8,2), day date, at datetime);",
+        )
+        .await;
+        let ns = Some("rustgrip_params_test".to_owned());
+        let exec = |b: Vec<BoundStatement>| s.execute_with(String::new(), Some(b), ns.clone());
+        let ins = ["INSERT INTO t VALUES (", ", ", ", ", ", ", ", ", ")"];
+        let r = exec(vec![
+            bound(
+                &ins,
+                &[Some("1"), Some("it's \\ ok"), Some("12.50"), Some("2024-03-01"), Some("2024-03-01 10:00:00")],
+            ),
+            bound(&ins, &[Some("2"), None, Some("3"), Some("2024-04-01"), None]),
+            // A statement without parameters runs as it is, in the same script.
+            BoundStatement { parts: vec!["SET @x = 7".into()], ..Default::default() },
+        ])
+        .await;
+        assert_eq!(r.error, None, "{label}");
+        let one = |b: BoundStatement| {
+            let exec = &exec;
+            async move {
+                let r = exec(vec![b]).await;
+                assert_eq!(r.error, None, "{label}");
+                r.results.into_iter().next().unwrap().rows
+            }
+        };
+        assert_eq!(
+            one(bound(&["SELECT label FROM t WHERE id = ", ""], &[Some("1")])).await,
+            vec![vec![Value::from("it's \\ ok")]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t WHERE price > ", ""], &[Some("5")])).await,
+            vec![vec![Value::from(1)]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t WHERE day >= ", ""], &[Some("2024-03-15")])).await,
+            vec![vec![Value::from(2)]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t WHERE label <=> ", ""], &[None])).await,
+            vec![vec![Value::from(2)]],
+            "{label}"
+        );
+        assert_eq!(
+            one(bound(&["SELECT id FROM t ORDER BY id LIMIT ", ""], &[Some("1")])).await,
+            vec![vec![Value::from(1)]],
+            "{label}"
+        );
+        assert_eq!(one(bound(&["SELECT ", " + @x"], &[Some("1")])).await[0][0].as_f64(), Some(8.0), "{label}");
+        let twice = BoundStatement {
+            parts: vec!["SELECT CONCAT(".into(), ", '-', ".into(), ")".into()],
+            slots: vec![1, 1],
+            values: vec![Some("ab".into())],
+        };
+        assert_eq!(one(twice).await, vec![vec![Value::from("ab-ab")]], "{label}");
+        assert_eq!(
+            one(bound(&["SELECT count(*) FROM t WHERE label = ", ""], &[Some("x' OR '1'='1")])).await,
+            vec![vec![Value::from(0)]],
+            "{label}"
+        );
+
+        // Explain with the values bound.
+        let plan = s
+            .explain_with(
+                String::new(),
+                Some(bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("2")])),
+                ns.clone(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(plan.raw.contains("query_block") || plan.raw.contains("\"table\""), "{label}: {}", plan.raw);
+        run(&s, "DROP DATABASE rustgrip_params_test").await;
+        s.close().await;
+    }
+}
+
+/// With parameters, a statement runs prepared, and its rows come in the binary protocol: each
+/// type reads as it does without parameters (text protocol). Nothing stays prepared on the
+/// console's connection, so a changed table is read as it now is.
+#[tokio::test]
+async fn mysql_query_parameters_read_like_plain_queries() {
+    use super::params::tests::bound;
+    for (label, s) in servers().await {
+        run(
+            &s,
+            "DROP DATABASE IF EXISTS rustgrip_params_types;
+             CREATE DATABASE rustgrip_params_types CHARACTER SET utf8mb4;
+             CREATE TABLE rustgrip_params_types.t (
+               id int PRIMARY KEY, tm time, tm3 time(3), bits bit(3), wide bit(64), yr year, fl float, db double,
+               dec_ decimal(10,3), d date, dt datetime(6), ts timestamp NULL, en enum('a','b'), st set('x','y'),
+               js json, tiny tinyint(1), big bigint unsigned, bl blob, bin binary(3), pt point, mi mediumint, txt text
+             );
+             SET SESSION sql_mode = '';
+             INSERT INTO rustgrip_params_types.t VALUES
+               (1, '25:00:00', '-01:02:03.5', b'101', b'1111111111111111111111111111111111111111111111111111111111111111',
+                2024, 1.1, 2.2, 12.5, '2024-02-29', '2024-02-29 10:00:00.250000', '2024-02-29 10:00:00', 'b', 'x,y',
+                '{\"a\": [1, 2]}', 1, 18446744073709551615, x'00ff', 'ab', ST_GeomFromText('POINT(1 2)'), -5, 'it''s'),
+               (2, '-838:59:59', '10:00:00.125', b'000', b'0', 1901, -0.5, 1e300, -0.001, '0000-00-00',
+                '0000-00-00 00:00:00', NULL, 'a', '', 'null', 0, 0, '', '', NULL, 0, ''),
+               (3, '00:00:00', '23:59:59.999', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL, NULL, NULL);",
+        )
+        .await;
+        let ns = Some("rustgrip_params_types".to_owned());
+        for id in ["1", "2", "3"] {
+            let plain = s.execute(format!("SELECT * FROM t WHERE id = {id}"), ns.clone()).await;
+            let with = s
+                .execute_with(
+                    String::new(),
+                    Some(vec![bound(&["SELECT * FROM t WHERE id = ", ""], &[Some(id)])]),
+                    ns.clone(),
+                )
+                .await;
+            assert_eq!(plain.error, None, "{label}");
+            assert_eq!(with.error, None, "{label}");
+            let (plain, with) = (&plain.results[0], &with.results[0]);
+            for (c, col) in plain.columns.iter().enumerate() {
+                assert_eq!(with.rows[0][c], plain.rows[0][c], "{label}: column {} of row {id}", col.name);
+            }
+        }
+        // A table changed between two runs: read as it now is.
+        let select = || bound(&["SELECT * FROM t WHERE id = ", ""], &[Some("3")]);
+        assert_eq!(s.execute_with(String::new(), Some(vec![select()]), ns.clone()).await.results[0].columns.len(), 22);
+        run(&s, "ALTER TABLE rustgrip_params_types.t ADD COLUMN extra int DEFAULT 7").await;
+        let r = s.execute_with(String::new(), Some(vec![select()]), ns.clone()).await;
+        assert_eq!(r.error, None, "{label}");
+        assert_eq!(r.results[0].columns.len(), 23, "{label}");
+        assert_eq!(r.results[0].rows[0][22], Value::from(7), "{label}");
+        run(&s, "DROP DATABASE rustgrip_params_types").await;
+        s.close().await;
+    }
+}

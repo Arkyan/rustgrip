@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Lock, PencilLine } from "lucide-react";
-import { api, errorMessage, type Cell, type StatementResult } from "../api";
-import { buildChanges, pendingCount, savedSummary, toggleRows, withEdit } from "../rowEdits";
+import { api, errorMessage, type Cell, type DbKind, type StatementResult } from "../api";
+import { buildChanges, pendingCount, savedSummary, toggleRows, withEdit, withEdits } from "../rowEdits";
 import { applySaved, cellReadOnly, editability, keyColumns, NO_EDITS, qualifiedName, reasonText, resultEdits } from "../resultEdit";
 import { ResultGrid } from "./ResultGrid";
 import { PendingBar, useSaveShortcut } from "./PendingBar";
@@ -15,6 +15,8 @@ export interface ConsoleEditing {
   connId: string;
   /** The console's Manual transaction mode: edits go into its transaction. */
   manual?: boolean;
+  /** The connection's database: the dialect of "Copy as SQL". */
+  kind?: DbKind | null;
   /** Replaces result `index` of the console's run once changes are saved. */
   onPatch: (index: number, set: StatementResult) => void;
 }
@@ -100,6 +102,13 @@ export function EditableResult({ result, index, statement, running, editing }: {
       keyColumns={keys}
       columnNote={(c) => (source && source.columns[c] == null ? t("Read-only: {column} isn't a column of {table}", { column: result.columns[c].name, table: source.table }) : null)}
       exportable
+      sqlTarget={{
+        kind: editing.kind ?? null,
+        table: (source ?? result.source)?.table ?? null,
+        columns: (source ?? result.source)?.columns ?? null,
+        key: source?.key ?? null,
+      }}
+      onPaste={source ? (cells) => set({ ...state, edits: withEdits(edits, cells, (r) => result.rows[r]) }) : undefined}
       actions={
         <>
           {badge}

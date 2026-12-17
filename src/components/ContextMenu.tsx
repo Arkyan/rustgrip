@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
+import { ChevronRight, ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
 import { t } from "../i18n";
 
 export type MenuItem =
@@ -11,7 +11,17 @@ export type MenuItem =
       disabled?: boolean;
       run: () => void;
     }
+  | {
+      label: string;
+      icon?: ReactNode;
+      disabled?: boolean;
+      /** A submenu, opened on hover, ArrowRight or Enter. */
+      items: (MenuItem | false | null | undefined)[];
+    }
   | "-";
+
+type Entry = Exclude<MenuItem, "-">;
+const hasItems = (it: Entry): it is Extract<Entry, { items: unknown }> => "items" in it;
 
 interface MenuState {
   x: number;
@@ -25,14 +35,24 @@ let show: ((m: MenuState | null) => void) | null = null;
  *  items can be written as `cond && {...}`; separators collapse when redundant. */
 export function openMenu(e: { clientX: number; clientY: number; preventDefault: () => void }, items: (MenuItem | false | null | undefined)[]) {
   e.preventDefault();
+  const clean = cleanItems(items);
+  if (clean.length) show?.({ x: e.clientX, y: e.clientY, items: clean });
+}
+
+function cleanItems(items: (MenuItem | false | null | undefined)[]): MenuItem[] {
   const clean: MenuItem[] = [];
   for (const it of items) {
     if (!it) continue;
     if (it === "-" && (clean.length === 0 || clean[clean.length - 1] === "-")) continue;
+    if (it !== "-" && hasItems(it)) {
+      const sub = cleanItems(it.items);
+      if (sub.length) clean.push({ ...it, items: sub });
+      continue;
+    }
     clean.push(it);
   }
   while (clean[clean.length - 1] === "-") clean.pop();
-  if (clean.length) show?.({ x: e.clientX, y: e.clientY, items: clean });
+  return clean;
 }
 
 const isTextField = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement =>
@@ -153,22 +173,71 @@ export function ContextMenuHost() {
     });
   }, [menu]);
 
+  // The open submenu: index of its item, the active entry in it (-1: none yet).
+  const [sub, setSub] = useState<{ at: number; active: number } | null>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const subBox = useRef<HTMLDivElement>(null);
+  const [subPos, setSubPos] = useState({ x: 0, y: 0 });
+  useEffect(() => setSub(null), [menu]);
+  const subItems = (() => {
+    const it = sub && menu?.items[sub.at];
+    return it && it !== "-" && hasItems(it) ? (it.items as MenuItem[]) : null;
+  })();
+  useLayoutEffect(() => {
+    if (!sub || !subBox.current) return;
+    const anchor = itemRefs.current[sub.at]?.getBoundingClientRect();
+    if (!anchor) return;
+    const r = subBox.current.getBoundingClientRect();
+    const right = anchor.right + 2;
+    setSubPos({
+      x: right + r.width > window.innerWidth - 4 ? Math.max(4, anchor.left - r.width - 2) : right,
+      y: Math.max(4, Math.min(anchor.top - 6, window.innerHeight - r.height - 4)),
+    });
+  }, [sub?.at, menu]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
-    const runnable = menu.items.map((it, i) => (it !== "-" && !it.disabled ? i : -1)).filter((i) => i >= 0);
+    const runnableOf = (items: MenuItem[]) => items.map((it, i) => (it !== "-" && !it.disabled ? i : -1)).filter((i) => i >= 0);
+    const step = (list: number[], cur: number, down: boolean) => {
+      const at = list.indexOf(cur);
+      return (down ? list[(at + 1) % list.length] : list[(at - 1 + list.length) % list.length]) ?? -1;
+    };
+    const runnable = runnableOf(menu.items);
+    const enter = (it: MenuItem, at: number) => {
+      if (it === "-") return;
+      if (hasItems(it)) {
+        setSub({ at, active: runnableOf(it.items as MenuItem[])[0] ?? -1 });
+        return;
+      }
+      close();
+      it.run();
+    };
     const onKey = (e: KeyboardEvent) => {
+      if (sub && subItems) {
+        const list = runnableOf(subItems);
+        if (e.key === "Escape" || e.key === "ArrowLeft") setSub(null);
+        else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setSub({ ...sub, active: step(list, sub.active, e.key === "ArrowDown") });
+        } else if (e.key === "Enter" && sub.active >= 0) {
+          e.preventDefault();
+          const it = subItems[sub.active];
+          close();
+          if (it !== "-" && !hasItems(it)) it.run();
+        } else return;
+        e.stopPropagation();
+        return;
+      }
       if (e.key === "Escape") close();
       else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const cur = runnable.indexOf(active);
-        const next = e.key === "ArrowDown" ? runnable[(cur + 1) % runnable.length] : runnable[(cur - 1 + runnable.length) % runnable.length];
-        setActive(next ?? -1);
-      } else if (e.key === "Enter" && active >= 0) {
+        setActive(step(runnable, active, e.key === "ArrowDown"));
+      } else if ((e.key === "Enter" || e.key === "ArrowRight") && active >= 0) {
         e.preventDefault();
         const it = menu.items[active];
-        close();
-        if (it !== "-") it.run();
+        if (e.key === "ArrowRight" && (it === "-" || !hasItems(it))) return;
+        enter(it, active);
       } else return;
       e.stopPropagation();
     };
@@ -184,43 +253,79 @@ export function ContextMenuHost() {
       window.removeEventListener("resize", close);
       window.removeEventListener("wheel", close, { capture: true });
     };
-  }, [menu, active]);
+  }, [menu, active, sub, subItems]);
 
   if (!menu) return null;
-  return (
-    <div
-      ref={box}
-      className="ctx-menu"
-      role="menu"
-      style={{ left: pos.x, top: pos.y }}
-      // Keep focus where it was (e.g. a text field we're about to paste into).
-      onMouseDown={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      onContextMenu={(e) => e.preventDefault()}
+  const stop = (e: React.MouseEvent) => {
+    // Keep focus where it was (e.g. a text field we're about to paste into).
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const item = (it: Entry, i: number, activeAt: number, onHover: () => void, onRun: () => void, ref?: (el: HTMLButtonElement | null) => void) => (
+    <button
+      key={i}
+      ref={ref}
+      role="menuitem"
+      aria-haspopup={hasItems(it) ? "menu" : undefined}
+      aria-expanded={hasItems(it) ? sub?.at === i : undefined}
+      className={`ctx-item ${"danger" in it && it.danger ? "danger" : ""} ${i === activeAt ? "active" : ""}`}
+      disabled={it.disabled}
+      onMouseEnter={onHover}
+      onClick={onRun}
     >
-      {menu.items.map((it, i) =>
-        it === "-" ? (
-          <div key={i} className="ctx-sep" />
-        ) : (
-          <button
-            key={i}
-            role="menuitem"
-            className={`ctx-item ${it.danger ? "danger" : ""} ${i === active ? "active" : ""}`}
-            disabled={it.disabled}
-            onMouseEnter={() => setActive(i)}
-            onClick={() => {
-              setMenu(null);
-              it.run();
-            }}
-          >
-            <span className="ctx-icon">{it.icon}</span>
-            <span className="ctx-label">{it.label}</span>
-            {it.hint && <kbd>{it.hint}</kbd>}
-          </button>
-        ),
+      <span className="ctx-icon">{it.icon}</span>
+      <span className="ctx-label">{it.label}</span>
+      {hasItems(it) ? <ChevronRight size={13} className="ctx-more" /> : it.hint && <kbd>{it.hint}</kbd>}
+    </button>
+  );
+  return (
+    <>
+      <div ref={box} className="ctx-menu" role="menu" style={{ left: pos.x, top: pos.y }} onMouseDown={stop} onContextMenu={(e) => e.preventDefault()}>
+        {menu.items.map((it, i) =>
+          it === "-" ? (
+            <div key={i} className="ctx-sep" />
+          ) : (
+            item(
+              it,
+              i,
+              sub ? sub.at : active,
+              () => {
+                setActive(i);
+                if (hasItems(it)) setSub({ at: i, active: -1 });
+                else setSub(null);
+              },
+              () => {
+                if (hasItems(it)) return setSub({ at: i, active: sub?.active ?? -1 });
+                setMenu(null);
+                it.run();
+              },
+              (el) => {
+                itemRefs.current[i] = el;
+              },
+            )
+          ),
+        )}
+      </div>
+      {sub && subItems && (
+        <div ref={subBox} className="ctx-menu ctx-sub" role="menu" style={{ left: subPos.x, top: subPos.y }} onMouseDown={stop} onContextMenu={(e) => e.preventDefault()}>
+          {subItems.map((it, i) =>
+            it === "-" ? (
+              <div key={i} className="ctx-sep" />
+            ) : (
+              item(
+                it,
+                i,
+                sub.active,
+                () => setSub({ ...sub, active: i }),
+                () => {
+                  setMenu(null);
+                  if (!hasItems(it)) it.run();
+                },
+              )
+            ),
+          )}
+        </div>
       )}
-    </div>
+    </>
   );
 }

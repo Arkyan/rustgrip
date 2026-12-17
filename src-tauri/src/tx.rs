@@ -283,7 +283,13 @@ impl Session {
     }
 
     /// Runs a console script (see `execute`); in Manual mode, inside a transaction.
-    pub async fn execute_in(&self, sql: String, namespace: Option<String>, manual: bool) -> Executed {
+    pub async fn execute_in(
+        &self,
+        sql: String,
+        bound: Option<Vec<super::params::BoundStatement>>,
+        namespace: Option<String>,
+        manual: bool,
+    ) -> Executed {
         let fail = |e: String| Executed {
             result: ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 },
             tx: None,
@@ -307,7 +313,7 @@ impl Session {
                 return Executed { tx, ..fail(e.to_string()) };
             }
         };
-        let result = self.execute(sql, namespace).await;
+        let result = self.execute_with(sql, bound, namespace).await;
         let mut tx = self.tx_state().await;
         // A result paused past the row cap holds the connection: the transaction just opened
         // is still open (nothing failed).
