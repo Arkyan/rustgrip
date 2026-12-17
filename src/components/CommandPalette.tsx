@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Settings, Eye, Gauge, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Settings, Eye, Gauge, GitCompareArrows, History, KeySquare, ListTree, Plug, Plus, Search, SquareTerminal, Star, StarPlus, SunMoon, Table, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { Flag } from "./Flag";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -186,7 +187,7 @@ export function CommandPalette(p: Props) {
       [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
       ...LANGS.filter((l) => l.id !== getLang()).map(
-        (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Languages size={14} />, () => setLang(l.id)],
+        (l): [string, ReactNode, () => void] => [`${t("Language")}: ${l.label}`, <Flag lang={l.id} />, () => setLang(l.id)],
       ),
       ...KEYWORD_CASES.filter((k) => k.id !== getKeywordCase()).map(
         (k): [string, ReactNode, () => void] => [`${t("SQL format")}: ${t(k.label)}`, <WandSparkles size={14} />, () => setKeywordCase(k.id)],

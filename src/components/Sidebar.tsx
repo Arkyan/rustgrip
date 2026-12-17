@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   ArchiveRestore, ChevronDown, ChevronRight, ClipboardCopy, CopyPlus, Database, DatabaseBackup, FileCode, FileJson, Hash, FileSpreadsheet, FileUp, Eye, Folder, FolderInput,
-  FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, KeySquare, Languages, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
+  FolderMinus, FolderOpen, FolderPlus, FolderTree, KeyRound, KeySquare, LoaderCircle, Pencil, Plug, Plus, Eraser, Network, PencilLine, RefreshCw, Search,
   SquareTerminal, SunMoon, Sun, Moon, Table, TableProperties, Grid2x2Plus, Trash2, Unplug, Workflow, X,
 } from "lucide-react";
 import { openMenu, type MenuItem } from "./ContextMenu";
@@ -11,6 +11,7 @@ import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
 import { compareSchema } from "./SchemaCompare";
 import { GitCompareArrows, Settings } from "lucide-react";
+import { Flag } from "./Flag";
 import { api, isSql, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { redisApi, type RedisDb } from "../redis";
 import { compactJson, mongoApi, parseJson, type MongoColl, type MongoDb, type MongoIndex } from "../mongo";
@@ -200,7 +201,7 @@ export function Sidebar(p: Props) {
   const langMenu = (e: React.MouseEvent) =>
     openMenu(
       e,
-      LANGS.map((l) => ({ label: `${getLang() === l.id ? "✓ " : "    "}${l.label}`, run: () => setLang(l.id) })),
+      LANGS.map((l) => ({ label: l.label, icon: <Flag lang={l.id} />, checked: getLang() === l.id, run: () => setLang(l.id) })),
     );
 
   const themeMenu = (e: React.MouseEvent) =>
@@ -236,8 +237,7 @@ export function Sidebar(p: Props) {
           </button>
           <span className="head-sep" />
           <button className="icon-btn head-lang" title={t("Language")} aria-label={t("Language")} onClick={langMenu}>
-            <Languages size={14} />
-            <span>{getLang().toUpperCase()}</span>
+            <Flag lang={getLang()} size={18} />
           </button>
           <button className="icon-btn" title={`${t("Theme")}: ${t(THEMES.find((x) => x.id === themePref)?.label ?? "System")}`} aria-label={t("Theme")} onClick={themeMenu}>
             {themePref === "light" ? <Sun size={15} /> : themePref === "dark" ? <Moon size={15} /> : <SunMoon size={15} />}

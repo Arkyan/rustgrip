@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
+import { Check, ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
 import { t } from "../i18n";
 
 export type MenuItem =
@@ -9,6 +9,8 @@ export type MenuItem =
       icon?: ReactNode;
       danger?: boolean;
       disabled?: boolean;
+      /** The current choice of a list (a check mark on the right). */
+      checked?: boolean;
       run: () => void;
     }
   | "-";
@@ -206,7 +208,8 @@ export function ContextMenuHost() {
         ) : (
           <button
             key={i}
-            role="menuitem"
+            role={it.checked === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={it.checked}
             className={`ctx-item ${it.danger ? "danger" : ""} ${i === active ? "active" : ""}`}
             disabled={it.disabled}
             onMouseEnter={() => setActive(i)}
@@ -218,6 +221,7 @@ export function ContextMenuHost() {
             <span className="ctx-icon">{it.icon}</span>
             <span className="ctx-label">{it.label}</span>
             {it.hint && <kbd>{it.hint}</kbd>}
+            {it.checked && <Check size={13} className="ctx-check" aria-label="✓" />}
           </button>
         ),
       )}

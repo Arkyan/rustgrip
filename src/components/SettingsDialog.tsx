@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
+import { Flag } from "./Flag";
 import { t, LANGS, setLang, useLang, type Lang } from "../i18n";
 import { THEMES, getThemePref, onThemeChange, setThemePref } from "../theme";
 import { ACCENTS, DENSITIES, MONO_SIZES, RADII, ZOOMS, accentColors, installedMonoFonts, resetAppearance, setAppearance, useAppearance } from "../appearance";
@@ -69,13 +70,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             {seg(THEMES, themePref, setThemePref)}
 
             <label htmlFor="settings-lang">{t("Language")}</label>
-            <select id="settings-lang" className="select" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
-              {LANGS.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+            <div className="settings-lang">
+              <Flag lang={lang} size={21} />
+              <select id="settings-lang" className="select" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+                {LANGS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <span>{t("Accent color")}</span>
             <div className="settings-swatches" role="radiogroup" aria-label={t("Accent color")}>
