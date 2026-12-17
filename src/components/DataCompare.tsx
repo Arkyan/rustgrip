@@ -899,7 +899,8 @@ function ScriptPanel({
   const [opts, setOpts] = useState<SyncOptions>({ insert: true, update: true, delete: false });
   const [script, setScript] = useState<{ sql: string; statements: number } | { error: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const host = useRef<HTMLDivElement>(null);
+  // The editor's element, in state: it is unmounted while an error is shown, and a new one comes back.
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   const editor = useRef<ReturnType<typeof monaco.editor.create> | null>(null);
   const jobs = useMemo(() => pairs.map((p) => p.job!), [pairs]);
   const complete = pairs.every((p) => p.result?.complete);
@@ -922,8 +923,8 @@ function ScriptPanel({
 
   const sql = script && "sql" in script ? script.sql : "";
   useEffect(() => {
-    if (!host.current || !complete) return;
-    const ed = monaco.editor.create(host.current, {
+    if (!host) return;
+    const ed = monaco.editor.create(host, {
       value: "",
       language: language(kind),
       theme: monacoTheme(),
@@ -943,10 +944,11 @@ function ScriptPanel({
       ed.dispose();
       editor.current = null;
     };
-  }, [kind, complete]);
+  }, [kind, host]);
+  // Runs after the effect above: a new editor gets the script at once.
   useEffect(() => {
     if (editor.current && editor.current.getValue() !== sql) editor.current.setValue(sql);
-  }, [sql]);
+  }, [sql, host]);
 
   const statements = script && "sql" in script ? script.statements : 0;
   const copy = () => navigator.clipboard.writeText(sql).then(() => toast.success(t("Copied")));
@@ -1026,7 +1028,7 @@ function ScriptPanel({
         <Problem text={script.error} />
       ) : (
         <div className="cmp-editor-wrap">
-          <div className="cmp-editor" ref={host} />
+          <div className="cmp-editor" ref={setHost} />
         </div>
       )}
     </div>
