@@ -183,6 +183,8 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
     flash.current = ed.createDecorationsCollection();
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => actions.current.runCurrent());
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => actions.current.runAll());
+    // Go to definition, as in DataGrip (F12 and Ctrl+click work too).
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyB, () => ed.trigger("keyboard", "editor.action.revealDefinition", null));
 
     const cursorSub = ed.onDidChangeCursorPosition((e) => currentTab.current && setCursor(currentTab.current, e.position.lineNumber, e.position.column));
 

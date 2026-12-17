@@ -88,7 +88,35 @@ export function tn(n: number, one: string, other: string, vars?: Vars): string {
 /** Errors written by the Rust side, matched whole (with their variable parts) so
  *  they can be shown in French too. Database errors are passed through unchanged. */
 const BACKEND: [RegExp, string][] = [
+  // Data compare
+  [
+    /^The key isn't unique in the source table ([\s\S]+): two rows have the same key\. Pick other key columns\.$/,
+    "La clé n'est pas unique dans la table source $1 : deux lignes ont la même clé. Choisissez d'autres colonnes de clé.",
+  ],
+  [
+    /^The key isn't unique in the target table ([\s\S]+): two rows have the same key\. Pick other key columns\.$/,
+    "La clé n'est pas unique dans la table cible $1 : deux lignes ont la même clé. Choisissez d'autres colonnes de clé.",
+  ],
+  [
+    /^The rows of the source table ([\s\S]+) didn't come in key order, so they can't be compared\.$/,
+    "Les lignes de la table source $1 ne sont pas venues dans l'ordre de la clé : elles ne peuvent pas être comparées.",
+  ],
+  [
+    /^The rows of the target table ([\s\S]+) didn't come in key order, so they can't be compared\.$/,
+    "Les lignes de la table cible $1 ne sont pas venues dans l'ordre de la clé : elles ne peuvent pas être comparées.",
+  ],
+  [/^The key column ([\s\S]+) isn't in both tables$/, "La colonne de clé $1 n'est pas dans les deux tables"],
+  [/^Table ([\s\S]+) not found$/, "Table $1 introuvable"],
+  [
+    /^Not every differing row of ([\s\S]+) was kept: save the full script to a file instead$/,
+    "Toutes les lignes différentes de $1 n'ont pas été gardées : enregistrez plutôt le script complet dans un fichier",
+  ],
+  [
+    /^A statement on ([\s\S]+) changed (\d+) rows instead of 1 \(the target changed since the comparison\?\)\. Nothing was changed: compare again\.$/,
+    "Une instruction sur $1 a modifié $2 lignes au lieu d'une (la cible a changé depuis la comparaison ?). Rien n'a été modifié : comparez à nouveau.",
+  ],
   [/^Statement (\d+) failed: ([\s\S]*)\. Nothing was changed\.$/, "L'instruction $1 a échoué : $2. Rien n'a été modifié."],
+  [/^Updating a sequence failed: ([\s\S]*)\. Nothing was changed\.$/, "La mise à jour d'une séquence a échoué : $1. Rien n'a été modifié."],
   [
     /^Statement (\d+) of (\d+) failed: ([\s\S]*)\. The (\d+) statement\(s\) before it were already applied \(MySQL can't roll back DDL\)\.$/,
     "L'instruction $1 sur $2 a échoué : $3. Les $4 instruction(s) précédente(s) sont déjà appliquées (MySQL ne peut pas annuler du DDL).",
@@ -207,6 +235,14 @@ const BACKEND: [RegExp, string][] = [
 ];
 
 const BACKEND_EXACT: Record<string, string> = {
+  // Query parameters
+  "A value contains a NUL character (\\0), which Postgres text can't hold":
+    "Une valeur contient un caractère NUL (\\0), que le texte de Postgres ne peut pas contenir",
+  // Data compare
+  "Comparison cancelled": "Comparaison annulée",
+  "Pick the key columns that match the rows of both tables": "Choisissez les colonnes de clé qui apparient les lignes des deux tables",
+  "This comparison is no longer available: compare again": "Cette comparaison n'est plus disponible : comparez à nouveau",
+  "The tables of one sync script must all be on the same target connection": "Les tables d'un script de synchronisation doivent toutes être sur la même connexion cible",
   // MongoDB
   "This is a MongoDB connection: SQL features don't apply to it": "C'est une connexion MongoDB : les fonctions SQL ne s'y appliquent pas",
   "This isn't a MongoDB connection": "Ce n'est pas une connexion MongoDB",
@@ -297,8 +333,15 @@ const BACKEND_EXACT: Record<string, string> = {
     "« Vérifier certificat + nom d'hôte » ne peut pas vérifier le nom d'hôte à travers un tunnel SSH (le serveur est joint en 127.0.0.1). Choisissez « vérifier le certificat » : le tunnel chiffre déjà le trafic jusqu'au serveur SSH.",
 };
 
+/** Added by data compare to a key error when the key's types differ between the two tables. */
+const KEY_NOTE =
+  / Its key column ([\s\S]+?) is compared by value with the other table's, of another type: its values here must all be written the same way \(dates as YYYY-MM-DD HH:MM:SS\)\.$/;
+
 export function translateBackend(msg: string): string {
   if (lang !== "fr") return msg;
+  const note = KEY_NOTE.exec(msg);
+  if (note)
+    return `${translateBackend(msg.slice(0, note.index))} Sa colonne de clé ${note[1]} est comparée par valeur à celle de l'autre table, d'un autre type : ses valeurs doivent toutes y être écrites de la même façon (les dates en AAAA-MM-JJ HH:MM:SS).`;
   if (/^(SQLite|sqlite3) \S+ over SSH · /.test(msg)) return remoteSummary(msg);
   if (msg in BACKEND_EXACT) return BACKEND_EXACT[msg];
   for (const [re, out] of BACKEND) if (re.test(msg)) return msg.replace(re, out);

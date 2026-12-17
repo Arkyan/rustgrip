@@ -9,8 +9,13 @@ import { Toasts, toast } from "./components/Toasts";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { ImportHost } from "./components/ImportDialog";
 import { DialogHost } from "./components/Dialogs";
+import { ParamsHost } from "./components/ParamsDialog";
+import { TemplatesHost } from "./components/TemplatesDialog";
+import { prepareExplain, prepareRun } from "./consoleRun";
+import { editorNav } from "./editorNav";
 import { CreateTableHost } from "./components/TableOps";
 import { CompareHost, type CompareRef } from "./components/SchemaCompare";
+import { DataCompareHost, dataCompareTitle, type DataCompareRef, type DataCompareTab } from "./components/DataCompare";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
@@ -30,10 +35,11 @@ export interface ConsoleTab {
   id: string;
   /** "table" = data editor for `table`, "diagram" = ER diagram of `namespace`,
    *  "builder" = visual query editor, "compare" = schema comparison (source = connId / namespace),
+   *  "datacompare" = data comparison (source = connId / namespace),
    *  "keys" = Redis key browser of database `namespace`, "redis" = Redis console,
    *  "collection" = MongoDB collection `table` of database `namespace`, "mongo" = MongoDB console;
    *  default is a SQL console. */
-  kind?: "console" | "table" | "diagram" | "builder" | "compare" | "keys" | "redis" | "collection" | "mongo";
+  kind?: "console" | "table" | "diagram" | "builder" | "compare" | "datacompare" | "keys" | "redis" | "collection" | "mongo";
   table?: string;
   view?: "data" | "structure" | "ddl";
   /** WHERE filter to apply when the table tab opens (relation navigation). */
@@ -46,6 +52,8 @@ export interface ConsoleTab {
   query?: QbQuery;
   /** Target of a "compare" tab. */
   compare?: { targetConnId: string; targetNamespace: string };
+  /** Target of a "datacompare" tab. */
+  dataCompare?: DataCompareTab;
 }
 
 export interface ConnState {
@@ -182,6 +190,9 @@ export default function App() {
     [],
   );
 
+  // Go to definition in a console: a table's tab, or its structure for a column.
+  useEffect(() => editorNav.onOpen((r) => openTable(r.connId, r.namespace, r.table, r.column ? "structure" : "data")), [openTable]);
+
   /** Closes several tabs at once; the active tab moves to the nearest survivor. */
   const closeTabs = useCallback((ids: string[]) => {
     if (!ids.length) return;
@@ -272,6 +283,20 @@ export default function App() {
       namespace: source.namespace,
       compare: { targetConnId: target.connId, targetNamespace: target.namespace },
       title: `${t("Compare")} · ${source.namespace} → ${target.namespace}`,
+      sql: "",
+    };
+    setTabs((t) => [...t, tab]);
+    setActive(tab.id);
+  }, []);
+
+  const openDataCompare = useCallback((source: DataCompareRef, target: DataCompareRef) => {
+    const tab: ConsoleTab = {
+      id: newId(),
+      kind: "datacompare",
+      connId: source.connId,
+      namespace: source.namespace,
+      dataCompare: { targetConnId: target.connId, targetNamespace: target.namespace, table: source.table, targetTable: target.table, fresh: true },
+      title: dataCompareTitle(source.table ?? source.namespace, target.table ?? target.namespace),
       sql: "",
     };
     setTabs((t) => [...t, tab]);
@@ -458,6 +483,8 @@ export default function App() {
         });
         if (!discard) return;
       }
+      const prepared = await prepareRun(sql, connections.find((c) => c.id === tab.connId)?.kind);
+      if (!prepared) return;
       resultEdits.clear(tabId);
       if (conn[tab.connId]?.status !== "connected") {
         if (!(await connect(tab.connId))) return;
@@ -467,7 +494,7 @@ export default function App() {
       cancelledTabs.current.delete(tabId);
       setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt, explaining: undefined } }));
       try {
-        const result = await api.execute(tab.connId, sql, tab.namespace);
+        const result = await api.execute(tab.connId, sql, tab.namespace, prepared.bound);
         setRuns((r) => ({ ...r, [tabId]: { running: false, result, sql, cancelled: r[tabId]?.cancelled } }));
         const withRows = result.results.filter((x) => x.columns.length);
         history.add({
@@ -505,6 +532,8 @@ export default function App() {
         });
         if (!discard) return;
       }
+      const prepared = await prepareExplain(sql, connections.find((c) => c.id === tab.connId)?.kind);
+      if (!prepared) return;
       resultEdits.clear(tabId);
       if (conn[tab.connId]?.status !== "connected") {
         if (!(await connect(tab.connId))) return;
@@ -513,7 +542,7 @@ export default function App() {
       cancelledTabs.current.delete(tabId);
       setRuns((r) => ({ ...r, [tabId]: { ...r[tabId], running: true, cancelled: false, startedAt: Date.now(), explaining: { analyze } } }));
       try {
-        const out = await api.explain(tab.connId, sql, tab.namespace, analyze);
+        const out = await api.explain(tab.connId, sql, tab.namespace, analyze, prepared.bound);
         setRuns((r) => ({ ...r, [tabId]: { running: false, explain: out, sql } }));
       } catch (e) {
         setRuns((r) => ({
@@ -522,7 +551,7 @@ export default function App() {
         }));
       }
     },
-    [conn, connect],
+    [conn, connect, connections],
   );
 
   const cancelledTabs = useRef(new Set<string>());
@@ -761,7 +790,10 @@ export default function App() {
       <ImportHost />
       <CreateTableHost />
       <CompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openCompare} />
+      <DataCompareHost connections={connections} conn={conn} onConnect={connect} onOpen={openDataCompare} />
       <DialogHost />
+      <ParamsHost />
+      <TemplatesHost />
       <UpdateBanner />
     </div>
   );

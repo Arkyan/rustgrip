@@ -1,14 +1,18 @@
 import { api, errorMessage, type FileFilter, type StatementResult } from "./api";
 import { resultCsv } from "./csv";
+import { toHtml, toInsert, toJson, toMarkdown, type SqlTarget } from "./gridFormats";
 import { toast } from "./components/Toasts";
 import { t, tn } from "./i18n";
 
-export type ExportFormat = "csv" | "json" | "sql";
+export type ExportFormat = "csv" | "json" | "sql" | "xlsx";
 
-const FILTERS: Record<ExportFormat, FileFilter> = {
+const FILTERS: Record<ExportFormat | "md" | "html", FileFilter> = {
   csv: { name: "CSV", extensions: ["csv"] },
   json: { name: "JSON", extensions: ["json"] },
   sql: { name: "SQL", extensions: ["sql"] },
+  xlsx: { name: "Excel", extensions: ["xlsx"] },
+  md: { name: "Markdown", extensions: ["md"] },
+  html: { name: "HTML", extensions: ["html"] },
 };
 
 /** Save dialog; null when cancelled (or if the dialog itself fails, which is reported). */
@@ -63,18 +67,33 @@ export async function pickSqlFile(): Promise<{ name: string; text: string } | nu
   }
 }
 
-/** A console result (already in memory) to CSV / JSON. `safeCsv`: see `spreadsheetSafe`. */
-export async function exportResult(result: StatementResult, format: "csv" | "json", safeCsv = false) {
-  const path = await pickSave(`result.${format}`, FILTERS[format]);
+/** Formats a result in memory can be saved as. */
+export type ResultFormat = "csv" | "csvSafe" | "json" | "sql" | "markdown" | "html" | "xlsx";
+
+const EXT: Record<ResultFormat, keyof typeof FILTERS> = { csv: "csv", csvSafe: "csv", json: "json", sql: "sql", markdown: "md", html: "html", xlsx: "xlsx" };
+
+/** A result already in memory to a file. `target`: the table and dialect of SQL INSERTs. */
+export async function exportResult(result: StatementResult, format: ResultFormat, target?: SqlTarget) {
+  const ext = EXT[format];
+  const path = await pickSave(`result.${ext}`, FILTERS[ext]);
   if (!path) return;
-  const names = result.columns.map((c) => c.name);
-  const text =
-    format === "csv"
-      ? resultCsv(result, safeCsv)
-      : JSON.stringify(result.rows.map((r) => Object.fromEntries(names.map((n, i) => [n, r[i]]))), null, 2) + "\n";
+  const { columns, rows } = result;
   try {
-    await api.saveTextFile(path, text);
-    const n = result.rows.length;
+    if (format === "xlsx") await api.saveXlsx(path, columns, rows);
+    else {
+      const text =
+        format === "csv" || format === "csvSafe"
+          ? resultCsv(result, format === "csvSafe")
+          : format === "json"
+            ? toJson(columns, rows) + "\n"
+            : format === "sql"
+              ? toInsert(columns, rows, target ?? { kind: null, table: null }) + "\n"
+              : format === "markdown"
+                ? toMarkdown(columns, rows) + "\n"
+                : `<!DOCTYPE html>\n<meta charset="utf-8">\n${toHtml(columns, rows)}\n`;
+      await api.saveTextFile(path, text);
+    }
+    const n = rows.length;
     toast.success(
       result.truncated || result.cursor != null ? tn(n, "Saved {n} row (result was truncated)", "Saved {n} rows (result was truncated)") : tn(n, "Saved {n} row", "Saved {n} rows"),
     );

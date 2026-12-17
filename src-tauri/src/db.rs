@@ -27,6 +27,8 @@ use crate::tunnel::Tunnel;
 #[path = "transfer.rs"]
 pub mod transfer;
 
+#[path = "datacmp.rs"]
+pub mod datacmp;
 #[path = "ddl.rs"]
 pub mod ddl;
 #[path = "explain.rs"]
@@ -36,6 +38,8 @@ pub mod explain;
 mod my_live_tests;
 #[path = "paging.rs"]
 pub mod paging;
+#[path = "params.rs"]
+pub mod params;
 #[cfg(test)]
 #[path = "pg_live_tests.rs"]
 mod pg_live_tests;
@@ -424,7 +428,19 @@ impl Session {
     }
 
     /// Runs a (possibly multi-statement) script on the console connection.
+    #[cfg(test)]
     pub async fn execute(&self, sql: String, namespace: Option<String>) -> ScriptResult {
+        self.execute_with(sql, None, namespace).await
+    }
+
+    /// Runs a script; with `bound`, its statements one by one with their query parameters
+    /// bound (see params.rs; `sql` is then ignored).
+    pub async fn execute_with(
+        &self,
+        sql: String,
+        bound: Option<Vec<params::BoundStatement>>,
+        namespace: Option<String>,
+    ) -> ScriptResult {
         // A result left open holds the console connection: finish it first.
         let waiting = self.cursors.wait();
         if let Err(e) = self.cursors.release_for_query().await {
@@ -433,17 +449,35 @@ impl Session {
         if let Err(e) = self.use_namespace(namespace).await {
             return ScriptResult { results: vec![], error: Some(e.to_string()), elapsed_ms: 0.0 };
         }
-        let mut result = match &self.backend {
-            Backend::Sqlite { console, .. } => {
+        let mut result = match (&self.backend, bound) {
+            (Backend::Sqlite { console, .. }, Some(b)) => {
+                paging::run_bound(&self.cursors, waiting, console, b, sqlite_cell, SqliteQueryResult::rows_affected)
+                    .await
+            }
+            (Backend::MySql { console, .. }, Some(b)) => {
+                paging::run_bound(&self.cursors, waiting, console, b, mysql_cell, MySqlQueryResult::rows_affected).await
+            }
+            (Backend::Postgres { console, .. }, Some(b)) => {
+                paging::run_bound(&self.cursors, waiting, console, b, pg_cell, PgQueryResult::rows_affected).await
+            }
+            // The sqlite3 shell has no bind API: the values go in as literals, one statement per line.
+            (Backend::SqliteSsh(remote), Some(b)) => match b.iter().try_for_each(params::BoundStatement::check) {
+                Ok(()) => {
+                    let script = b.iter().map(params::BoundStatement::inlined).collect::<Vec<_>>().join("\n;\n");
+                    remote.run_console(&self.cursors, waiting, script).await
+                }
+                Err(e) => ScriptResult { results: vec![], error: Some(e), elapsed_ms: 0.0 },
+            },
+            (Backend::Sqlite { console, .. }, None) => {
                 paging::run(&self.cursors, waiting, console, sql, sqlite_cell, SqliteQueryResult::rows_affected).await
             }
-            Backend::MySql { console, .. } => {
+            (Backend::MySql { console, .. }, None) => {
                 paging::run(&self.cursors, waiting, console, sql, mysql_cell, MySqlQueryResult::rows_affected).await
             }
-            Backend::Postgres { console, .. } => {
+            (Backend::Postgres { console, .. }, None) => {
                 paging::run(&self.cursors, waiting, console, sql, pg_cell, PgQueryResult::rows_affected).await
             }
-            Backend::SqliteSsh(remote) => remote.run_console(&self.cursors, waiting, sql).await,
+            (Backend::SqliteSsh(remote), None) => remote.run_console(&self.cursors, waiting, sql).await,
         };
         self.resolve_sources(&mut result.results).await;
         result
@@ -1333,6 +1367,21 @@ fn sqlite_cell(row: &SqliteRow, i: usize) -> Value {
 }
 
 fn mysql_cell(row: &MySqlRow, i: usize) -> Value {
+    match row.columns().get(i).map(|c| c.type_info().name()) {
+        Some(kind @ ("TIME" | "DATE" | "DATETIME" | "TIMESTAMP")) => {
+            if let Some(v) = mysql_temporal(row, i, kind) {
+                return v;
+            }
+        }
+        // A FLOAT is 4 bytes in the binary protocol: its shortest text, as the text protocol
+        // sends it (1.1, not 1.100000023841858).
+        Some("FLOAT") => {
+            if let Ok(v) = row.try_get::<Option<f32>, _>(i) {
+                return v.map(|f| f.to_string().parse().map_or(Value::Null, float)).unwrap_or(Value::Null);
+            }
+        }
+        _ => {}
+    }
     cascade!(row, i;
         i64 => |v| int(v as i128),
         u64 => |v| int(v as i128),
@@ -1346,6 +1395,126 @@ fn mysql_cell(row: &MySqlRow, i: usize) -> Value {
         serde_json::Value => |j| Value::String(j.to_string()),
         Vec<u8> => blob,
     )
+}
+
+/// A TIME, DATE, DATETIME or TIMESTAMP value written the same way from the text protocol (a
+/// statement without parameters) and the binary one (with parameters), including what chrono
+/// can't hold: TIME past 24 h or negative (`-838:59:59`), zero dates (`0000-00-00`). Fractions
+/// as chrono writes them (`.250`, `.000125`). None: unreadable.
+fn mysql_temporal(row: &MySqlRow, i: usize, kind: &str) -> Option<Value> {
+    // The bytes as they came: sqlx reads a zero date of the binary protocol as NULL.
+    let raw = row.try_get_raw(i).ok()?;
+    let Ok(b) = <&[u8] as sqlx::Decode<sqlx::MySql>>::decode(raw) else { return Some(Value::Null) };
+    let t = MyTemporal::read(b, kind == "TIME")?;
+    Some(Value::String(t.to_text(kind)))
+}
+
+/// The fields of a MySQL temporal value. `days` is only set by the binary protocol's TIME.
+#[derive(Default, Debug, PartialEq)]
+struct MyTemporal {
+    negative: bool,
+    year: u32,
+    month: u32,
+    day: u32,
+    hours: u32,
+    minutes: u32,
+    seconds: u32,
+    micros: u32,
+}
+
+impl MyTemporal {
+    fn read(b: &[u8], time: bool) -> Option<Self> {
+        // Binary: a length byte (0, 4, 7, 8, 11 or 12), then the fields. Text starts with a digit
+        // or `-`.
+        match b.first() {
+            Some(&len) if usize::from(len) + 1 == b.len() && len < 13 => Self::from_binary(&b[1..], time),
+            _ => Self::from_text(std::str::from_utf8(b).ok()?, time),
+        }
+    }
+
+    fn from_binary(f: &[u8], time: bool) -> Option<Self> {
+        let le32 = |s: &[u8]| s.try_into().ok().map(u32::from_le_bytes);
+        let mut t = Self::default();
+        if time {
+            if f.is_empty() {
+                return Some(t);
+            }
+            if f.len() < 8 {
+                return None;
+            }
+            t.negative = f[0] == 1;
+            t.hours = le32(&f[1..5])?.checked_mul(24)?.checked_add(f[5].into())?;
+            (t.minutes, t.seconds) = (f[6].into(), f[7].into());
+            if f.len() >= 12 {
+                t.micros = le32(&f[8..12])?;
+            }
+            return Some(t);
+        }
+        if !f.is_empty() {
+            t.year = u16::from_le_bytes(f.get(0..2)?.try_into().ok()?).into();
+            (t.month, t.day) = (u32::from(*f.get(2)?), u32::from(*f.get(3)?));
+        }
+        if f.len() >= 7 {
+            (t.hours, t.minutes, t.seconds) = (f[4].into(), f[5].into(), f[6].into());
+        }
+        if f.len() >= 11 {
+            t.micros = le32(&f[7..11])?;
+        }
+        Some(t)
+    }
+
+    fn from_text(s: &str, time: bool) -> Option<Self> {
+        let num = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<u32>().ok()).flatten();
+        let mut t = Self::default();
+        let (rest, frac) = s.split_once('.').map_or((s, None), |(a, b)| (a, Some(b)));
+        if let Some(frac) = frac {
+            if frac.is_empty() || frac.len() > 6 {
+                return None;
+            }
+            t.micros = num(frac)? * 10u32.pow(6 - frac.len() as u32);
+        }
+        let clock = |t: &mut Self, c: &str| -> Option<()> {
+            let mut it = c.split(':');
+            (t.hours, t.minutes, t.seconds) = (num(it.next()?)?, num(it.next()?)?, num(it.next()?)?);
+            it.next().is_none().then_some(())
+        };
+        if time {
+            let rest = match rest.strip_prefix('-') {
+                Some(r) => {
+                    t.negative = true;
+                    r
+                }
+                None => rest,
+            };
+            clock(&mut t, rest)?;
+            return Some(t);
+        }
+        let (date, clock_part) = rest.split_once(' ').map_or((rest, None), |(a, b)| (a, Some(b)));
+        let mut it = date.split('-');
+        (t.year, t.month, t.day) = (num(it.next()?)?, num(it.next()?)?, num(it.next()?)?);
+        if it.next().is_some() {
+            return None;
+        }
+        if let Some(c) = clock_part {
+            clock(&mut t, c)?;
+        }
+        Some(t)
+    }
+
+    fn to_text(&self, kind: &str) -> String {
+        let frac = match self.micros {
+            0 => String::new(),
+            m if m % 1000 == 0 => format!(".{:03}", m / 1000),
+            m => format!(".{m:06}"),
+        };
+        let clock = format!("{:02}:{:02}:{:02}{frac}", self.hours, self.minutes, self.seconds);
+        let date = format!("{:04}-{:02}-{:02}", self.year, self.month, self.day);
+        match kind {
+            "TIME" => format!("{}{clock}", if self.negative { "-" } else { "" }),
+            "DATE" => date,
+            _ => format!("{date} {clock}"),
+        }
+    }
 }
 
 fn pg_cell(row: &PgRow, i: usize) -> Value {
@@ -1704,6 +1873,43 @@ mod value_tests {
         assert_eq!(float(1.25), Value::from(1.25));
         assert_eq!(float(f64::NAN), Value::from("NaN"));
         assert_eq!(float(f64::INFINITY), Value::from("inf"));
+    }
+
+    #[test]
+    fn mysql_temporals_read_the_same_from_both_protocols() {
+        let read = |b: &[u8], kind: &str| MyTemporal::read(b, kind == "TIME").map(|t| t.to_text(kind));
+        // TIME: past 24 h, negative, fractions; binary is sign, days, h, m, s, micros.
+        let mut neg = vec![12, 1, 0, 0, 0, 0, 1, 2, 3];
+        neg.extend(500_000u32.to_le_bytes());
+        for (text, binary) in [
+            ("25:00:00", vec![8, 0, 1, 0, 0, 0, 1, 0, 0]),
+            ("-838:59:59", vec![8, 1, 34, 0, 0, 0, 22, 59, 59]),
+            ("-01:02:03.500000", neg),
+            ("00:00:00", vec![0]),
+        ] {
+            assert_eq!(read(text.as_bytes(), "TIME"), read(&binary, "TIME"), "{text}");
+        }
+        assert_eq!(read(b"25:00:00", "TIME").as_deref(), Some("25:00:00"));
+        assert_eq!(read(b"-01:02:03.500000", "TIME").as_deref(), Some("-01:02:03.500"));
+        assert_eq!(read(b"10:00:00.000125", "TIME").as_deref(), Some("10:00:00.000125"));
+        // Dates: zero dates, as chrono writes the valid ones.
+        assert_eq!(read(b"0000-00-00", "DATE").as_deref(), Some("0000-00-00"));
+        assert_eq!(read(&[0], "DATE").as_deref(), Some("0000-00-00"));
+        assert_eq!(read(&[4, 0xE8, 0x07, 2, 29], "DATE").as_deref(), Some("2024-02-29"));
+        let mut dt = vec![11, 0xE8, 0x07, 2, 29, 10, 0, 0];
+        dt.extend(250_000u32.to_le_bytes());
+        assert_eq!(read(&dt, "DATETIME").as_deref(), Some("2024-02-29 10:00:00.250"));
+        assert_eq!(read(b"2024-02-29 10:00:00.250000", "DATETIME").as_deref(), Some("2024-02-29 10:00:00.250"));
+        assert_eq!(read(&[0], "DATETIME").as_deref(), Some("0000-00-00 00:00:00"));
+        assert_eq!(read(b"0000-00-00 00:00:00.000000", "TIMESTAMP").as_deref(), Some("0000-00-00 00:00:00"));
+        assert_eq!(
+            chrono::NaiveDateTime::parse_from_str("2024-02-29 10:00:00.25", "%Y-%m-%d %H:%M:%S%.f")
+                .unwrap()
+                .to_string(),
+            "2024-02-29 10:00:00.250",
+            "the text chrono gives the valid ones"
+        );
+        assert_eq!(read(b"garbage", "DATE"), None);
     }
 
     #[test]
