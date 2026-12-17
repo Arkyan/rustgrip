@@ -1,7 +1,6 @@
 /** Execution plans (Explain / Analyze in the console). */
 export default {
   Explain: "Expliquer",
-  explain: "expliquer",
   Analyze: "Analyser",
   "Show the execution plan of the statement at cursor ({shortcut})": "Afficher le plan d'exécution de l'instruction sous le curseur ({shortcut})",
   "Analyze: Explain also runs the statement, for the actual times and row counts. On PostgreSQL it runs in a transaction that is rolled back.":

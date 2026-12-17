@@ -211,7 +211,7 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="modal conn-dialog" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <h2>{editing ? t("Edit connection") : t("New connection")}</h2>
           <button className="icon-btn" onClick={onClose} title={t("Close")} aria-label={t("Close")}>
@@ -223,13 +223,13 @@ export function ConnectionDialog({ editing, preset, folders, onClose, onSaved }:
           <div className="kinds">
             {KINDS.map((k) => (
               <button key={k} className={`kind ${cfg.kind === k ? "active" : ""}`} onClick={() => setKind(k)}>
-                <KindIcon kind={k} size={22} />
+                <KindIcon kind={k} size={16} />
                 {KIND_LABEL[k]}
               </button>
             ))}
             {/* Always there, whatever kind is picked: a detected container sets its own kind. */}
             <button className="kind kind-docker" onClick={detectDocker} disabled={dockerLoading} title={t("Detect database containers")}>
-              {dockerLoading ? <LoaderCircle size={22} className="spin" /> : <DockerIcon size={22} />}
+              {dockerLoading ? <LoaderCircle size={16} className="spin" /> : <DockerIcon size={16} />}
               Docker
             </button>
           </div>
