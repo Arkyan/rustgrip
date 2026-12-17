@@ -23,7 +23,7 @@ import { resultEdits } from "./resultEdit";
 import { redisApi } from "./redis";
 import { commandLines } from "./redisCommands";
 import { appendRun, cautionText, runError, toConfirm, type RedisLog } from "./redisConsole";
-import { defaultTxMode, onSessionDrained, ranStatements, refreshTx, settleTransactions, txStore, type TxMode } from "./transactions";
+import { defaultTxMode, disconnectFirst, onSessionDrained, ranStatements, refreshTx, settleTransactions, txStore, type TxMode } from "./transactions";
 import { DEFAULT_DB, appendMongoRun, cautionText as mongoCaution, mongoApi, mongoRunError, toConfirm as mongoToConfirm, type MongoLog } from "./mongo";
 
 export interface ConsoleTab {
@@ -635,7 +635,10 @@ export default function App() {
     setConnections((list) => (list.some((x) => x.id === c.id) ? list.map((x) => (x.id === c.id ? c : x)) : [...list, c]));
     setDialog(null);
     if (c.folder && !folders.includes(c.folder)) setFolders((f) => [...f, c.folder!]);
-    if (conn[c.id]?.status === "connected") await disconnect(c.id);
+    // The new settings apply on the next connection. Kept connected (its transaction): said so.
+    if (!(await disconnectFirst(conn[c.id]?.status === "connected", () => disconnect(c.id)))) {
+      toast.info(t("Still connected with the previous settings: they apply once disconnected"));
+    }
   };
 
   const remove = async (c: ConnectionConfig) => {
@@ -646,7 +649,8 @@ export default function App() {
       danger: true,
     });
     if (!ok) return;
-    if (conn[c.id]?.status === "connected") await disconnect(c.id);
+    // Its transaction is settled first; Cancel keeps the connection.
+    if (!(await disconnectFirst(conn[c.id]?.status === "connected", () => disconnect(c.id)))) return;
     try {
       await api.deleteConnection(c.id);
       setConnections((list) => list.filter((x) => x.id !== c.id));

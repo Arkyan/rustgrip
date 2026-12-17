@@ -37,6 +37,8 @@ export default {
     "La connexion est peut-être perdue. Ce qui n'a pas été validé est perdu avec la session.",
   "Quit anyway": "Quitter quand même",
   "Disconnect anyway": "Se déconnecter quand même",
+  "Still connected with the previous settings: they apply once disconnected":
+    "Toujours connecté avec les anciens paramètres : les nouveaux s'appliquent après la déconnexion",
 
   // Command palette
   "Commit the console's transaction": "Valider la transaction de la console",

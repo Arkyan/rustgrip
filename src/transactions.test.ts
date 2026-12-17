@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-const { NO_TX, defaultTxMode, nextTx, ranStatements, refreshTx, setDefaultTxMode, setTxAsker, setTxFailureAsker, settleTransactions, txLabel, txStore } =
+const { NO_TX, defaultTxMode, disconnectFirst, nextTx, ranStatements, refreshTx, setDefaultTxMode, setTxAsker, setTxFailureAsker, settleTransactions, txLabel, txStore } =
   await import("./transactions");
 
 const open = { open: true, aborted: false };
@@ -133,6 +133,26 @@ describe("console transactions", () => {
     expect(txStore.get("a").open).toBe(true); // unknown: kept
     invoke.mockRejectedValue("Not connected");
     await refreshTx("a");
+    expect(txStore.get("a")).toBe(NO_TX);
+  });
+
+  it("keeps a connection whose transaction the user didn't settle", async () => {
+    txStore.update("a", open, 1);
+    // App's disconnect: settles the transaction, then closes the session.
+    const disconnect = vi.fn(async () => {
+      if (!(await settleTransactions(["a"], (id) => id, "disconnect"))) return false;
+      txStore.clear("a");
+      return true;
+    });
+    setTxAsker(async () => null); // Cancel
+    expect(await disconnectFirst(true, disconnect)).toBe(false);
+    expect(txStore.get("a").open).toBe(true);
+    // Not connected: nothing to settle.
+    expect(await disconnectFirst(false, disconnect)).toBe(true);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    setTxAsker(async () => "rollback");
+    invoke.mockResolvedValue(closed);
+    expect(await disconnectFirst(true, disconnect)).toBe(true);
     expect(txStore.get("a")).toBe(NO_TX);
   });
 

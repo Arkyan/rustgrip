@@ -185,6 +185,12 @@ export async function settleTransactions(connIds: string[], nameOf: (id: string)
   return true;
 }
 
+/** Before deleting a connection or applying its new settings: disconnects it if connected.
+ *  False: it stays connected (the user cancelled settling its transaction), so stop there. */
+export async function disconnectFirst(connected: boolean, disconnect: () => Promise<boolean>): Promise<boolean> {
+  return !connected || (await disconnect());
+}
+
 /** What the status bar says about a transaction. */
 export function txLabel(info: TxInfo): string {
   if (info.aborted) return t("Transaction failed: roll back");
