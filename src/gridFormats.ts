@@ -92,31 +92,48 @@ export interface UpdateRow {
   key: Cell[];
 }
 
+export interface UpdateStatements {
+  statements: string[];
+  /** Binary values the grid holds only the start of, left out of the statements (a comment after
+   *  each statement names them). A row with nothing else to set gets no statement. */
+  leftOut: number;
+}
+
 /** One `UPDATE` per row, on its key as read. Null when the target has no key. Key columns are
- *  only set when their value was changed; rows whose key is NULL (new rows) are left out. */
-export function toUpdate(columns: GridColumn[], rows: UpdateRow[], target: SqlTarget): string[] | null {
+ *  only set when their value was changed; rows whose key is NULL (new rows) are left out. A
+ *  binary value the grid didn't load in full is never set: writing it would cut or erase it. */
+export function toUpdate(columns: GridColumn[], rows: UpdateRow[], target: SqlTarget): UpdateStatements | null {
   const key = target.key;
   if (!key?.length || !target.table) return null;
   const kind = dialect(target.kind);
   const tableCol = (i: number) => (target.columns ? target.columns[i] : columns[i].name);
-  const out: string[] = [];
+  const out: UpdateStatements = { statements: [], leftOut: 0 };
   for (const row of rows) {
     if (row.key.some((k) => k === null)) continue;
     const sets: string[] = [];
+    const cut: string[] = [];
     columns.forEach((col, i) => {
       const name = tableCol(i);
       if (name == null) return;
       const k = key.indexOf(name);
       if (k >= 0 && String(row.values[i]) === String(row.key[k])) return;
-      sets.push(`${quoteIdent(kind, name)} = ${sqlLiteral(row.values[i], col, target.kind)}`);
+      const v = row.values[i];
+      const bin = typeof v === "string" && isBinaryType(col.typeName) ? binaryOf(v) : null;
+      if (bin && !bin.complete) {
+        cut.push(`${quoteIdent(kind, name).replace(/[\r\n]+/g, " ")} (${bin.bytes} bytes)`);
+        return;
+      }
+      sets.push(`${quoteIdent(kind, name)} = ${sqlLiteral(v, col, target.kind)}`);
     });
+    out.leftOut += cut.length;
     if (!sets.length) continue;
     const where = key.map((k, j) => {
       const i = columns.findIndex((_, c) => tableCol(c) === k);
       const col = i >= 0 ? columns[i] : { name: k, typeName: "" };
       return `${quoteIdent(kind, k)} = ${sqlLiteral(row.key[j], col, target.kind)}`;
     });
-    out.push(`UPDATE ${tableName(target)} SET ${sets.join(", ")} WHERE ${where.join(" AND ")};`);
+    const note = cut.length ? ` -- not set, not loaded in full: ${cut.join(", ")}` : "";
+    out.statements.push(`UPDATE ${tableName(target)} SET ${sets.join(", ")} WHERE ${where.join(" AND ")};${note}`);
   }
   return out;
 }

@@ -6,6 +6,10 @@ export default {
   "Copy every row shown as…": "Copier toutes les lignes affichées en…",
   "Nothing to copy": "Rien à copier",
   "UPDATE statements need a result that can be edited, with a key": "Les UPDATE demandent un résultat modifiable, avec une clé",
+  "Nothing to copy: the binary values to set aren't loaded in full in the grid, an UPDATE would cut them":
+    "Rien à copier : les valeurs binaires à écrire ne sont pas chargées en entier dans la grille, un UPDATE les tronquerait",
+  "{n} binary value isn't loaded in full: left out of the UPDATE": "{n} valeur binaire n'est pas chargée en entier : laissée hors de l'UPDATE",
+  "{n} binary values aren't loaded in full: left out of the UPDATE": "{n} valeurs binaires ne sont pas chargées en entier : laissées hors de l'UPDATE",
   "Copied {n} cell": "{n} cellule copiée",
   "Copied {n} cells": "{n} cellules copiées",
   "Copy {n} cell": "Copier {n} cellule",

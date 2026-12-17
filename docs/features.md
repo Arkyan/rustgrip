@@ -158,7 +158,8 @@ selection for its dialect, with [sql-formatter](https://github.com/sql-formatter
   - JSON is an array of objects: numbers stay numbers, NULL is `null`, JSON columns are embedded as JSON, and
     integers past 2^53 (or decimals past 15 digits) are strings so a JavaScript reader doesn't round them.
   - Binary values become hex literals in SQL; a value the grid only holds the start of (over 32 bytes) is written
-    `NULL /* n bytes not loaded */` rather than cut.
+    `NULL /* n bytes not loaded */` in an `INSERT` rather than cut, and left out of an `UPDATE` (a comment after the
+    statement names it), so running it never erases the value.
   - HTML is also put on the clipboard as rich text: pasted in a mail or a document, it is a table.
 - **Large results**: a console result shows its first 10 000 rows. *Load more* reads the next 10 000, *Load all*
   reads the rest page by page (it asks before going past 200 000 rows, and Stop keeps the rest available).

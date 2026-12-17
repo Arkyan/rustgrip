@@ -396,7 +396,8 @@ export function ResultGrid(p: Props) {
     return { rowIdx, cols };
   };
 
-  const formatted = (format: CopyFormat, all: boolean): { text: string; rows: number } | null => {
+  /** `leftOut`: binary values not loaded in full, kept out of UPDATEs. */
+  const formatted = (format: CopyFormat, all: boolean): { text: string; rows: number; leftOut?: number } | null => {
     const { rowIdx, cols } = scopeOf(all);
     const gridCols = cols.map((c) => columns[c]);
     const sub: SqlTarget = { ...target, columns: target.columns ? cols.map((c) => target.columns![c]) : null };
@@ -420,8 +421,8 @@ export function ResultGrid(p: Props) {
         const keyIdx = target.key!.map((k) => names.indexOf(k));
         // Rows not saved yet (new rows) have no key as read: they are left out.
         const upd = rowIdx.map((r) => ({ values: cols.map((c) => cellValue(r, c)), key: keyIdx.map((i) => (i >= 0 ? rows[r][i] : null)) }));
-        const statements = toUpdate(gridCols, upd, sub);
-        return statements && { text: statements.join("\n"), rows: statements.length };
+        const out = toUpdate(gridCols, upd, sub);
+        return out && { text: out.statements.join("\n"), rows: out.statements.length, leftOut: out.leftOut };
       }
     }
   };
@@ -432,10 +433,22 @@ export function ResultGrid(p: Props) {
       toast.info(t("UPDATE statements need a result that can be edited, with a key"));
       return;
     }
+    if (!out.text && out.leftOut) {
+      toast.error(t("Nothing to copy: the binary values to set aren't loaded in full in the grid, an UPDATE would cut them"));
+      return;
+    }
     if (!out.text) {
       toast.info(t("Nothing to copy"));
       return;
     }
+    if (out.leftOut)
+      toast.info(
+        tn(
+          out.leftOut,
+          "{n} binary value isn't loaded in full: left out of the UPDATE",
+          "{n} binary values aren't loaded in full: left out of the UPDATE",
+        ),
+      );
     copy(out.text, tn(out.rows, "Copied {n} row ({format})", "Copied {n} rows ({format})", { format: FORMAT_LABEL[format] }), format === "html" ? out.text : undefined);
   };
 

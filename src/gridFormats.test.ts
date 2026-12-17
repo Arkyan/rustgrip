@@ -84,7 +84,7 @@ describe("SQL", () => {
       { values: [1, "new", "3.00"], key: [1] },
       { values: [7, "renumbered", null], key: [5] },
       { values: [null, "no key", null], key: [null] },
-    ], target)?.join("\n");
+    ], target)?.statements.join("\n");
     expect(out).toBe(
       [
         `UPDATE "items" SET "name" = 'new', "price" = 3.00 WHERE "id" = 1;`,
@@ -94,7 +94,28 @@ describe("SQL", () => {
     expect(toUpdate(cols, [], { kind: "postgres", table: "items" })).toBeNull();
     expect(toUpdate(cols, [], { kind: "postgres", table: null, key: ["id"] })).toBeNull();
     // Big integer keys stay exact.
-    expect(toUpdate(cols.slice(0, 2), [{ values: [BIG, "x"], key: [BIG] }], target)).toEqual([`UPDATE "items" SET "name" = 'x' WHERE "id" = ${BIG};`]);
+    expect(toUpdate(cols.slice(0, 2), [{ values: [BIG, "x"], key: [BIG] }], target)?.statements).toEqual([`UPDATE "items" SET "name" = 'x' WHERE "id" = ${BIG};`]);
+  });
+
+  it("never sets a binary value the grid only holds the start of", () => {
+    const files = [
+      { name: "id", typeName: "INTEGER" },
+      { name: "name", typeName: "TEXT" },
+      { name: "data", typeName: "bytea" },
+    ];
+    const target = { kind: "postgres" as const, table: "files", key: ["id"] };
+    const cut = `0x${"AB".repeat(32)}… (1024 bytes)`;
+    // Other columns are still set; the blob is left out, and a comment says so.
+    expect(toUpdate(files, [{ values: [1, "a.bin", cut], key: [1] }], target)).toEqual({
+      statements: [`UPDATE "files" SET "name" = 'a.bin' WHERE "id" = 1; -- not set, not loaded in full: "data" (1024 bytes)`],
+      leftOut: 1,
+    });
+    // Nothing else to set: no statement at all (never `SET "data" = NULL`).
+    expect(toUpdate(files.slice(2), [{ values: [cut], key: [1] }], { ...target, columns: ["data"] })).toEqual({ statements: [], leftOut: 1 });
+    // A complete binary value is written.
+    expect(toUpdate(files.slice(2), [{ values: ["0x00FF (2 bytes)"], key: [1] }], { ...target, columns: ["data"] })?.statements).toEqual([
+      `UPDATE "files" SET "data" = '\\x00FF'::bytea WHERE "id" = 1;`,
+    ]);
   });
 });
 
