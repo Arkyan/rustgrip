@@ -81,19 +81,48 @@ jobs:
 
       - run: npm ci --ignore-scripts
 
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      # OS code signing (optional). Without it Gatekeeper warns on first install. Tauri signs as
+      # soon as APPLE_CERTIFICATE exists, even empty, and a secret that isn't set reads as an empty
+      # string: so the Apple variables go to tauri-action only when the certificate is set. This
+      # step only says whether it is (a non-secret output); the secrets stay in tauri-action's env.
+      - name: Apple code signing configured?
+        id: apple
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then signing=true; else signing=false; fi
+          echo "Apple code signing: $signing"
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+
+      - name: Build and upload (Apple code signing)
+        if: steps.apple.outputs.signing == 'true'
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the update bundles; the app only installs updates signed with this key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # OS code signing (optional). Without it SmartScreen / Gatekeeper warn on first install.
+          # All passed, empty or not, as before: a .p12 without a password has an empty one.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tagName: ${{ needs.release-please.outputs.tag_name }}
+          releaseDraft: false
+          uploadUpdaterJson: true
+          args: ${{ matrix.args }}
+
+      - name: Build and upload
+        if: steps.apple.outputs.signing != 'true'
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.release-please.outputs.tag_name }}
           releaseDraft: false
