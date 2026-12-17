@@ -1,0 +1,26 @@
+/** Editing console results in place. */
+export default {
+  "Unsaved changes": "Nicht gespeicherte Änderungen",
+  "Discard and run": "Verwerfen und ausführen",
+  "Read-only": "Schreibgeschützt",
+  "Editable: {table}": "Bearbeitbar: {table}",
+  "Changes are saved to {table}, each row identified by {key}": "Änderungen werden in {table} gespeichert, jede Zeile wird über {key} identifiziert",
+  "Read-only: no column of the result comes from a table": "Schreibgeschützt: Keine Spalte des Ergebnisses stammt aus einer Tabelle",
+  "Read-only: the result joins several tables": "Schreibgeschützt: Das Ergebnis verknüpft mehrere Tabellen",
+  "Read-only: the result comes from a view, not a table": "Schreibgeschützt: Das Ergebnis stammt aus einer Sicht, nicht aus einer Tabelle",
+  "Read-only: temporary tables can't be edited from here": "Schreibgeschützt: Temporäre Tabellen können hier nicht bearbeitet werden",
+  "Read-only: the table the result comes from wasn't found": "Schreibgeschützt: Die Tabelle, aus der das Ergebnis stammt, wurde nicht gefunden",
+  "Read-only: the table has no primary key (or unique NOT NULL key) to identify its rows":
+    "Schreibgeschützt: Die Tabelle hat keinen Primärschlüssel (oder eindeutigen NOT-NULL-Schlüssel), um ihre Zeilen zu identifizieren",
+  "Read-only: the result doesn't include the table's primary key columns": "Schreibgeschützt: Das Ergebnis enthält nicht die Primärschlüsselspalten der Tabelle",
+  "Read-only: only a plain SELECT from one table can be edited": "Schreibgeschützt: Nur ein einfaches SELECT aus einer Tabelle ist bearbeitbar",
+  "Read-only: the query combines several results (UNION, INTERSECT, EXCEPT)": "Schreibgeschützt: Die Abfrage kombiniert mehrere Ergebnisse (UNION, INTERSECT, EXCEPT)",
+  "Read-only: the result groups rows (GROUP BY, DISTINCT or an aggregate)": "Schreibgeschützt: Das Ergebnis gruppiert Zeilen (GROUP BY, DISTINCT oder ein Aggregat)",
+  "Read-only: the result comes from a subquery": "Schreibgeschützt: Das Ergebnis stammt aus einer Unterabfrage",
+  "Read-only: the statement that gave this result couldn't be found": "Schreibgeschützt: Die Anweisung, die dieses Ergebnis lieferte, wurde nicht gefunden",
+  "Read-only: the database didn't say where the result comes from": "Schreibgeschützt: Die Datenbank hat nicht angegeben, woher das Ergebnis stammt",
+  "Read-only: {column} isn't a column of {table}": "Schreibgeschützt: {column} ist keine Spalte von {table}",
+  "Read-only: binary values can't be edited here": "Schreibgeschützt: Binäre Werte können hier nicht bearbeitet werden",
+  "This row is marked for deletion (press Delete again to keep it)": "Diese Zeile ist zum Löschen markiert (erneut Entf drücken, um sie zu behalten)",
+  "Read-only: this row's key is NULL": "Schreibgeschützt: Der Schlüssel dieser Zeile ist NULL",
+};

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
+import { Check, ChevronRight, ClipboardCopy, ClipboardPaste, Scissors, TextSelect } from "lucide-react";
 import { t } from "../i18n";
 
 export type MenuItem =
@@ -9,6 +9,8 @@ export type MenuItem =
       icon?: ReactNode;
       danger?: boolean;
       disabled?: boolean;
+      /** The current choice of a list (a check mark on the right). */
+      checked?: boolean;
       run: () => void;
     }
   | {
@@ -265,7 +267,8 @@ export function ContextMenuHost() {
     <button
       key={i}
       ref={ref}
-      role="menuitem"
+      role={"checked" in it && it.checked !== undefined ? "menuitemradio" : "menuitem"}
+      aria-checked={"checked" in it ? it.checked : undefined}
       aria-haspopup={hasItems(it) ? "menu" : undefined}
       aria-expanded={hasItems(it) ? sub?.at === i : undefined}
       className={`ctx-item ${"danger" in it && it.danger ? "danger" : ""} ${i === activeAt ? "active" : ""}`}
@@ -276,6 +279,7 @@ export function ContextMenuHost() {
       <span className="ctx-icon">{it.icon}</span>
       <span className="ctx-label">{it.label}</span>
       {hasItems(it) ? <ChevronRight size={13} className="ctx-more" /> : it.hint && <kbd>{it.hint}</kbd>}
+      {"checked" in it && it.checked && <Check size={13} className="ctx-check" aria-label="✓" />}
     </button>
   );
   return (

@@ -148,7 +148,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `paging.ts`, `csv.ts`                                     | loading more rows of a result; CSV writing                      |
 | `rowEdits.ts`, `resultEdit.ts`                            | pending grid edits; whether a console result is editable        |
 | `theme.ts`                                                | dark, light and system themes                                   |
-| `i18n.ts`, `i18n/fr/*.ts`                                 | languages: the English text is the key, French dictionaries     |
+| `i18n.ts`, `i18n/<lang>/*.ts`                             | languages: the English text is the key, one folder per language |
 | `monaco.ts`, `monaco-core.ts`                             | a minimal Monaco (SQL, Redis, MongoDB), and autocompletion     |
 | `dev/tauriMock.ts`, `dev/redisMock.ts`, `dev/mongoMock.ts` | the fake backend of `npm run dev` (demo data, screenshots)      |
 
