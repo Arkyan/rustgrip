@@ -194,9 +194,10 @@ Clicking a table opens its data: pages of 500 rows, sorting on the server, and a
 - **Paste rows** (`Ctrl+V`): TSV or CSV from the clipboard (Excel, another grid, *Copy as*) fills the cells from the
   selected one, as pending changes saved with `Ctrl+S`. Rows past the last one are added as new rows; an empty
   field is NULL, or leaves a new row's cell to its DEFAULT. A first line naming the columns is skipped, and one
-  value pasted over several selected cells fills them all. A preview asks first when the paste is large, when the
-  values don't fit the columns, or when some fall on read-only cells (skipped). Editable console results take
-  pastes too, on their loaded rows.
+  value pasted over several selected cells fills them all. Quotes are read as Excel writes them (a field quoted
+  whole); text that merely starts with a quote is pasted as it is. A preview asks first when the paste is large,
+  when the values don't fit the columns, or when some fall on read-only cells (skipped). Editable console results
+  take pastes too, on their loaded rows.
 - **Context menu** (right-click a cell): editor, NULL, copy, copy as, paste, record view, add or delete rows.
 - **Foreign keys**: a value that references another table gets an arrow to the row it points to (`Ctrl+B`).
   Right-click a key to see the rows that point to it.

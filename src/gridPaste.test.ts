@@ -31,6 +31,26 @@ describe("parsing the clipboard", () => {
     expect(parseClipboard("")).toEqual([]);
   });
 
+  it("keeps quotes that don't quote a whole field", () => {
+    expect(parseClipboard('"hello" world')).toEqual([['"hello" world']]);
+    expect(parseClipboard('"hello"')).toEqual([['"hello"']]);
+    // An opening quote never closed: plain text, the lines stay rows.
+    expect(parseClipboard('"abc\nline2\nline3')).toEqual([['"abc'], ["line2"], ["line3"]]);
+    expect(parseClipboard('"a" b\tc\n"x\ty')).toEqual([
+      ['"a" b', "c"],
+      ['"x', "y"],
+    ]);
+    // TSV: a quoted field that didn't need its quotes is the value as is.
+    expect(parseClipboard('"id"\tx')).toEqual([['"id"', "x"]]);
+    // One column copied from Excel or the grid: a value with a line break, or quotes, is quoted.
+    expect(parseClipboard('"line1\r\nline2"\r\n"""q"""\r\n')).toEqual([["line1\r\nline2"], ['"q"']]);
+    // CSV: any field quoted whole is unquoted (some writers quote them all).
+    expect(parseClipboard('"a","b"\n"1",2')).toEqual([
+      ["a", "b"],
+      ["1", "2"],
+    ]);
+  });
+
   it("handles a lone carriage return and a trailing separator", () => {
     expect(parseDelimited("a;b\rc;", ";")).toEqual([
       ["a", "b"],

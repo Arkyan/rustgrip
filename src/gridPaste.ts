@@ -3,32 +3,26 @@ import type { Cell } from "./api";
 /** Pasting rows into an editable grid: the clipboard's text (TSV from Excel or another grid, or
  *  CSV) parsed into rows, then laid out from the selected cell as pending edits. */
 
-/** Delimited text to rows. A field starting with `"` is quoted (`""` is a quote inside it, and it
- *  may hold the separator and line breaks); elsewhere quotes are plain characters. */
-export function parseDelimited(text: string, sep: string): string[][] {
+/** Delimited text to rows (`sep` null: one value per line). A field is quoted only when it is
+ *  quoted whole: it starts with `"`, and its closing quote ends it (separator, line end or end of
+ *  text follows); `""` is a quote inside it, and it may hold the separator and line breaks.
+ *  Anything else is plain text, quotes included (`"hello" world`, or an opening quote never
+ *  closed). With `onlyNeeded`, quotes are also kept when the field didn't need them (no
+ *  separator, line break or `""` inside), as Excel and the grid only quote such fields. */
+export function parseDelimited(text: string, sep: string | null, onlyNeeded = false): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let i = 0;
   const n = text.length;
+  const ends = (j: number) => j >= n || text[j] === sep || text[j] === "\n" || text[j] === "\r";
   while (i <= n) {
+    const quoted = text[i] === '"' ? readQuoted(text, i, ends) : null;
     let field = "";
-    if (text[i] === '"') {
-      i++;
-      while (i < n) {
-        if (text[i] === '"') {
-          if (text[i + 1] === '"') {
-            field += '"';
-            i += 2;
-          } else {
-            i++;
-            break;
-          }
-        } else field += text[i++];
-      }
-      // Text after the closing quote belongs to the field (lenient, like Excel).
-      while (i < n && text[i] !== sep && text[i] !== "\n" && text[i] !== "\r") field += text[i++];
+    if (quoted && (!onlyNeeded || quoted.needed)) {
+      field = quoted.value;
+      i = quoted.end;
     } else {
-      while (i < n && text[i] !== sep && text[i] !== "\n" && text[i] !== "\r") field += text[i++];
+      while (!ends(i)) field += text[i++];
     }
     row.push(field);
     if (i >= n) {
@@ -48,14 +42,33 @@ export function parseDelimited(text: string, sep: string): string[][] {
   return rows;
 }
 
+/** The quoted field starting at `start`, if it is quoted whole: its value, where it ends, and
+ *  whether it needed its quotes (a separator, line break or quote inside). */
+function readQuoted(text: string, start: number, ends: (j: number) => boolean): { value: string; end: number; needed: boolean } | null {
+  let value = "";
+  let needed = false;
+  for (let i = start + 1; i < text.length; ) {
+    if (text[i] !== '"') {
+      if (ends(i)) needed = true;
+      value += text[i++];
+    } else if (text[i + 1] === '"') {
+      value += '"';
+      needed = true;
+      i += 2;
+    } else return ends(i + 1) ? { value, end: i + 1, needed } : null;
+  }
+  return null;
+}
+
 /** The clipboard's rows: TSV when there is a tab, CSV when several lines all split into the same
- *  number of fields on commas, else one value per line. */
+ *  number of fields on commas, else one value per line. TSV and lines only unquote fields that
+ *  needed quotes (as Excel writes them), so a value that merely starts with a quote is kept. */
 export function parseClipboard(text: string): string[][] {
   if (!text) return [];
-  if (text.includes("\t")) return parseDelimited(text, "\t");
+  if (text.includes("\t")) return parseDelimited(text, "\t", true);
   const csv = parseDelimited(text, ",");
   if (csv.length > 1 && csv[0].length > 1 && csv.every((r) => r.length === csv[0].length)) return csv;
-  return parseDelimited(text, "\u0000");
+  return parseDelimited(text, null, true);
 }
 
 export interface PasteOptions {
