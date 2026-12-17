@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
-import { t, LANGS, setLang, useLang } from "../i18n";
+import { Flag } from "./Flag";
+import { t, LANGS, setLang, useLang, type Lang } from "../i18n";
 import { THEMES, getThemePref, onThemeChange, setThemePref } from "../theme";
 import { ACCENTS, DENSITIES, MONO_SIZES, RADII, ZOOMS, accentColors, installedMonoFonts, resetAppearance, setAppearance, useAppearance } from "../appearance";
 
@@ -42,11 +43,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     return list.includes(look.monoFont) ? list : [look.monoFont, ...list];
   }, [look.monoFont]);
 
-  const seg = <T extends string>(items: { id: T; label: string }[], value: T, pick: (v: T) => void, label = (s: string) => t(s)) => (
+  const seg = <T extends string>(items: { id: T; label: string }[], value: T, pick: (v: T) => void) => (
     <div className="segmented">
       {items.map((x) => (
         <button key={x.id} type="button" className={value === x.id ? "on" : ""} onClick={() => pick(x.id)}>
-          {label(x.label)}
+          {t(x.label)}
         </button>
       ))}
     </div>
@@ -68,8 +69,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <span>{t("Theme")}</span>
             {seg(THEMES, themePref, setThemePref)}
 
-            <span>{t("Language")}</span>
-            {seg(LANGS, lang, (l) => setLang(l), (s) => s)}
+            <label htmlFor="settings-lang">{t("Language")}</label>
+            <div className="settings-lang">
+              <Flag lang={lang} size={21} />
+              <select id="settings-lang" className="select" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+                {LANGS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <span>{t("Accent color")}</span>
             <div className="settings-swatches" role="radiogroup" aria-label={t("Accent color")}>

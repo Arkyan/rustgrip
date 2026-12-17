@@ -1,0 +1,115 @@
+/** Workspace (tabs, console toolbar, welcome), query history, CSV import, update banner,
+ *  export / dump toasts, text-field context menu, editor completion. */
+export default {
+  // Tab menu, console toolbar
+  "Close others": "Chiudi le altre",
+  "Close tabs to the right": "Chiudi le schede a destra",
+  "Close all": "Chiudi tutto",
+  Duplicate: "Duplica",
+  "Show data": "Mostra i dati",
+  "Show structure": "Mostra la struttura",
+  "New console ({shortcut})": "Nuova console ({shortcut})",
+  "Stop the running query ({shortcut})": "Interrompi la query in corso ({shortcut})",
+  "Run statement at cursor ({shortcut})": "Esegui l'istruzione sotto il cursore ({shortcut})",
+  "Run whole script ({shortcut})": "Esegui tutto lo script ({shortcut})",
+  "Run all": "Esegui tutto",
+  "— no connection —": "— nessuna connessione —",
+  "— schema —": "— schema —",
+  "Query history ({shortcut})": "Cronologia query ({shortcut})",
+  History: "Cronologia",
+  "connecting…": "connessione…",
+
+  // Welcome screen
+  "Search everything": "Cerca ovunque",
+  "Close tab": "Chiudi scheda",
+  "new console": "nuova console",
+  close: "chiudi",
+
+  // Query history
+  "just now": "proprio ora",
+  "{n} min ago": "{n} min fa",
+  "{n} h ago": "{n} h fa",
+  "Search query history": "Cerca nella cronologia delle query",
+  "This connection": "Questa connessione",
+  "No matching query": "Nessuna query corrispondente",
+  "Queries you run will show up here": "Le query che esegui appariranno qui",
+  "run {n}×": "eseguita {n}×",
+  "Run ({shortcut})": "Esegui ({shortcut})",
+  "Remove from history": "Rimuovi dalla cronologia",
+  navigate: "naviga",
+  "put in console": "inserisci nella console",
+  run: "esegui",
+  "Clear the history of this connection?": "Cancellare la cronologia di questa connessione?",
+  "Clear the whole query history?": "Cancellare tutta la cronologia delle query?",
+  Clear: "Cancella",
+
+  // CSV import
+  "Comma ,": "Virgola ,",
+  "Semicolon ;": "Punto e virgola ;",
+  Tab: "Tabulazione",
+  "Pipe |": "Barra verticale |",
+  "Imported {n} row into {table}": "{n} riga importata in {table}",
+  "Imported {n} rows into {table}": "{n} righe importate in {table}",
+  "Reading file…": "Lettura del file…",
+  "Import into": "Importa in",
+  "First row is a header": "La prima riga è un'intestazione",
+  "Empty = NULL": "Vuoto = NULL",
+  "Column {n}": "Colonna {n}",
+  "— skip —": "— ignora —",
+  "Column {name} is mapped twice.": "La colonna {name} è associata due volte.",
+  "All rows are inserted in one transaction: if one fails, nothing is imported.":
+    "Tutte le righe vengono inserite in una sola transazione: se una non riesce, non viene importato nulla.",
+  "{n} of {total} columns mapped": "{n} colonne associate su {total}",
+  Import: "Importa",
+
+  // Update banner
+  "RustGrip is up to date": "RustGrip è aggiornato",
+  "Update check failed: {error}": "Ricerca degli aggiornamenti non riuscita: {error}",
+  "Update failed: {error}": "Aggiornamento non riuscito: {error}",
+  "is available": "è disponibile",
+  "Install & restart": "Installa e riavvia",
+  Later: "Più tardi",
+
+  // Text-field context menu
+  Cut: "Taglia",
+  Paste: "Incolla",
+  "Select all": "Seleziona tutto",
+
+  // Export / dump
+  "Exporting {table}…": "Esportazione di {table}…",
+  "Exported {n} row to {file}": "{n} riga esportata in {file}",
+  "Exported {n} rows to {file}": "{n} righe esportate in {file}",
+  "Export failed: {error}": "Esportazione non riuscita: {error}",
+  "Dumping {namespace}…": "Dump SQL di {namespace}…",
+  "Dump written: {n} row → {file}": "Dump SQL scritto: {n} riga → {file}",
+  "Dump written: {n} rows → {file}": "Dump SQL scritto: {n} righe → {file}",
+  "Dump written: structure only → {file}": "Dump SQL scritto: solo struttura → {file}",
+  "Dump failed: {error}": "Dump SQL non riuscito: {error}",
+  "Saved {n} row": "{n} riga salvata",
+  "Saved {n} rows": "{n} righe salvate",
+  "Saved {n} row (result was truncated)": "{n} riga salvata (risultato troncato)",
+  "Saved {n} rows (result was truncated)": "{n} righe salvate (risultato troncato)",
+
+  "Close ({shortcut})": "Chiudi ({shortcut})",
+
+  // Console toolbar groups, status bar, editor / results split
+  "Statement tools": "Strumenti per le istruzioni",
+  "History and favorites": "Cronologia e preferiti",
+  Output: "Output",
+  "Drag to resize, double-click to fit the editor to its text": "Trascina per ridimensionare, doppio clic per adattare l'editor al testo",
+  "No connection": "Nessuna connessione",
+  "Runs in {name}": "Esegue in {name}",
+  "Connection failed": "Connessione non riuscita",
+  "Not connected": "Non connesso",
+  "Last run": "Ultima esecuzione",
+  Cancelled: "Annullata",
+  Failed: "Non riuscita",
+  "Line and column of the cursor": "Riga e colonna del cursore",
+  "Ln {line}, Col {col}": "Ri {line}, Col {col}",
+  "Show the results": "Mostra i risultati",
+  "Hide the results": "Nascondi i risultati",
+
+  // Editor completion (detail of a table suggestion)
+  table: "tabella",
+  view: "vista",
+} satisfies Record<string, string>;

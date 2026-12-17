@@ -545,8 +545,8 @@ import and export, sharding and cluster administration, GridFS browsing, change 
 
 - **Command palette** (`Ctrl+K` or `Ctrl+P`): fuzzy search over the tables of every connected database, the open
   tabs, the connections and the actions.
-- **Languages**: English and French. The app follows the system language; switch with the language button or the
-  command palette.
+- **Languages**: English, French, Spanish, German and Italian. The app follows the system language; switch with the
+  language button, the settings or the command palette.
 - **Themes**: dark and light. The app follows the system theme, live, or you pick one with the theme button or the
   command palette.
 - **Settings** (`Ctrl+,`, the gear button or the command palette): theme and language, plus the accent color

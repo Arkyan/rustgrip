@@ -1,0 +1,26 @@
+/** Editing console results in place. */
+export default {
+  "Unsaved changes": "Cambios sin guardar",
+  "Discard and run": "Descartar y ejecutar",
+  "Read-only": "Solo lectura",
+  "Editable: {table}": "Editable: {table}",
+  "Changes are saved to {table}, each row identified by {key}": "Los cambios se guardan en {table}, cada fila identificada por {key}",
+  "Read-only: no column of the result comes from a table": "Solo lectura: ninguna columna del resultado procede de una tabla",
+  "Read-only: the result joins several tables": "Solo lectura: el resultado combina varias tablas",
+  "Read-only: the result comes from a view, not a table": "Solo lectura: el resultado procede de una vista, no de una tabla",
+  "Read-only: temporary tables can't be edited from here": "Solo lectura: las tablas temporales no se pueden editar desde aquí",
+  "Read-only: the table the result comes from wasn't found": "Solo lectura: no se ha encontrado la tabla de la que procede el resultado",
+  "Read-only: the table has no primary key (or unique NOT NULL key) to identify its rows":
+    "Solo lectura: la tabla no tiene clave primaria (ni clave única NOT NULL) para identificar sus filas",
+  "Read-only: the result doesn't include the table's primary key columns": "Solo lectura: el resultado no incluye las columnas de la clave primaria de la tabla",
+  "Read-only: only a plain SELECT from one table can be edited": "Solo lectura: solo se puede editar un SELECT simple sobre una tabla",
+  "Read-only: the query combines several results (UNION, INTERSECT, EXCEPT)": "Solo lectura: la consulta combina varios resultados (UNION, INTERSECT, EXCEPT)",
+  "Read-only: the result groups rows (GROUP BY, DISTINCT or an aggregate)": "Solo lectura: el resultado agrupa filas (GROUP BY, DISTINCT o un agregado)",
+  "Read-only: the result comes from a subquery": "Solo lectura: el resultado procede de una subconsulta",
+  "Read-only: the statement that gave this result couldn't be found": "Solo lectura: no se ha encontrado la instrucción que dio este resultado",
+  "Read-only: the database didn't say where the result comes from": "Solo lectura: la base de datos no ha indicado de dónde procede el resultado",
+  "Read-only: {column} isn't a column of {table}": "Solo lectura: {column} no es una columna de {table}",
+  "Read-only: binary values can't be edited here": "Solo lectura: los valores binarios no se pueden editar aquí",
+  "This row is marked for deletion (press Delete again to keep it)": "Esta fila está marcada para eliminarse (pulsa Supr de nuevo para conservarla)",
+  "Read-only: this row's key is NULL": "Solo lectura: la clave de esta fila es NULL",
+};
