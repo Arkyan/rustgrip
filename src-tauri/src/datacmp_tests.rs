@@ -136,6 +136,9 @@ fn literals_per_dialect() {
     assert_eq!(literal(&V::TsTz(ts.and_utc()), Postgres, "timestamp with time zone"), "'2024-05-01T10:00:00+00:00'");
     assert_eq!(literal(&V::TsTz(ts.and_utc()), MySql, "timestamp"), "'2024-05-01 10:00:00'");
     assert_eq!(literal(&V::Null, MySql, "int"), "NULL");
+    // Arrays, read as text, are written as text: Postgres casts it to the column's type.
+    assert_eq!(literal(&V::Text("{a,\"b c\"}".into()), Postgres, "character varying(20)[]"), "'{a,\"b c\"}'");
+    assert_eq!(literal(&V::Text("{\"\\\\x01\"}".into()), Postgres, "bytea[]"), "'{\"\\\\x01\"}'");
 }
 
 #[test]
@@ -154,6 +157,28 @@ fn selects_read_keys_in_byte_order() {
         r#"SELECT "code", "n"::text, "addr"::text FROM "app"."t" ORDER BY "code" COLLATE "C" NULLS FIRST, "n" NULLS FIRST"#
     );
     assert_eq!(hints, [Hint::Plain, Hint::Numeric, Hint::Plain]);
+    // Arrays: read and ordered as their text, whatever their element type.
+    let arrays = ["tags".to_string(), "at".into(), "n".into(), "b".into(), "ts".into()];
+    let (pg, hints) = Plan::select(
+        Dialect::Postgres,
+        &t,
+        &arrays,
+        &[
+            "character varying(20)[]".into(),
+            "time without time zone[]".into(),
+            "numeric(10,2)[]".into(),
+            "bytea[]".into(),
+            "timestamp with time zone[]".into(),
+        ],
+        1,
+    );
+    assert_eq!(
+        pg,
+        r#"SELECT "tags"::text, "at"::text, "n"::text, "b"::text, "ts"::text FROM "app"."t" ORDER BY "tags"::text COLLATE "C" NULLS FIRST"#
+    );
+    assert!(hints.iter().all(|h| *h == Hint::Plain));
+    assert!(!pg_native("text[]") && !pg_text_like("character varying(20)[]") && !pg_text_like("text[]"));
+    assert!(pg_native("time without time zone") && pg_text_like("character varying(20)"));
     let (my, _) = Plan::select(Dialect::MySql, &t, &names, &["varchar".into(), "decimal".into(), "int".into()], 1);
     assert_eq!(my, "SELECT `code`, `n`, `addr` FROM `app`.`t` ORDER BY CAST(CONVERT(`code` USING utf8mb4) AS BINARY)");
     let (lite, _) = Plan::select(Dialect::Sqlite, &t, &names, &["text".into(), "".into(), "".into()], 1);

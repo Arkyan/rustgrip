@@ -82,7 +82,7 @@ async fn postgres_round_trip() {
             "DROP SCHEMA IF EXISTS {s} CASCADE; CREATE SCHEMA {s};
              CREATE TABLE {s}.t (code text NOT NULL, n int NOT NULL, big bigint, dec numeric(30,10), r real,
                d double precision, txt text, raw bytea, flag boolean, day date, at timestamp(6), atz timestamptz,
-               j json, jb jsonb, u uuid, ip inet, arr int[], updated_at timestamptz DEFAULT now(),
+               j json, jb jsonb, u uuid, ip inet, arr int[], tags varchar(20)[], tm time[], updated_at timestamptz DEFAULT now(),
                total bigint GENERATED ALWAYS AS (n * 2) STORED, PRIMARY KEY (code, n));"
         )
     };
@@ -90,29 +90,30 @@ async fn postgres_round_trip() {
     exec(&a, &table("rustgrip_dcmp_b")).await;
     exec(
         &a,
-        r#"INSERT INTO rustgrip_dcmp_a.t (code, n, big, dec, r, d, txt, raw, flag, day, at, atz, j, jb, u, ip, arr) VALUES
+        r#"INSERT INTO rustgrip_dcmp_a.t (code, n, big, dec, r, d, txt, raw, flag, day, at, atz, j, jb, u, ip, arr, tags, tm) VALUES
           ('a', 1, 9007199254740993, 12345678901234567890.0123456789, 1.1, 0.1, E'it''s "q"\nline ✓ é \\ back', '\x00ff', true,
            '2024-02-29', '2024-01-01 10:00:00.123456', '2024-01-01 10:00:00+02', '{"a":1,"b":[1,2]}', '{"z":1,"a":2}',
-           'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '10.0.0.1', '{1,2,NULL}'),
+           'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '10.0.0.1', '{1,2,NULL}', '{x,"y z",NULL}', '{10:00:00.5}'),
           ('aa', 1, -9007199254740993, -0.5, -3.25, 1e300, 'plain', '', false, '1999-12-31', '1999-12-31 23:59:59', '1999-12-31 23:59:59Z',
-           '[]', 'null', NULL, '::1', '{}'),
-          ('B', 1, 1, 12345678901234567890.0123456789, NULL, NULL, 'B', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-          ('é', 2, 2, 2.5, 2.5, 2.5, 'accent', '\x01', true, '2000-01-01', '2000-01-01 00:00:00', '2000-01-01 00:00:00Z', '{"k":"v"}', '{"k":"v"}', NULL, NULL, NULL),
-          ('z', 3, 3, 3, 3, 3, 'only in source', '\x02', false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-          ('Z', 4, 4, 4, 4, 4, '', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);"#,
+           '[]', 'null', NULL, '::1', '{}', '{}', '{}'),
+          ('B', 1, 1, 12345678901234567890.0123456789, NULL, NULL, 'B', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+          ('é', 2, 2, 2.5, 2.5, 2.5, 'accent', '\x01', true, '2000-01-01', '2000-01-01 00:00:00', '2000-01-01 00:00:00Z', '{"k":"v"}', '{"k":"v"}', NULL, NULL, NULL, '{é}', '{23:59:59}'),
+          ('z', 3, 3, 3, 3, 3, 'only in source', '\x02', false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{z}', NULL),
+          ('Z', 4, 4, 4, 4, 4, '', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);"#,
     )
     .await;
     let damage = "TRUNCATE rustgrip_dcmp_b.t;
-        INSERT INTO rustgrip_dcmp_b.t SELECT code, n, big, dec, r, d, txt, raw, flag, day, at, atz, j, jb, u, ip, arr, updated_at FROM rustgrip_dcmp_a.t;
+        INSERT INTO rustgrip_dcmp_b.t SELECT code, n, big, dec, r, d, txt, raw, flag, day, at, atz, j, jb, u, ip, arr, tags, tm, updated_at FROM rustgrip_dcmp_a.t;
         UPDATE rustgrip_dcmp_b.t SET updated_at = updated_at + interval '1 day';
         UPDATE rustgrip_dcmp_b.t SET jb = '{\"a\":2,\"z\":1}' WHERE code = 'a';
         UPDATE rustgrip_dcmp_b.t SET dec = 12345678901234567890.0123456790 WHERE code = 'B';
-        UPDATE rustgrip_dcmp_b.t SET big = big - 1, txt = 'old', raw = '\\x0102', j = '{\"k\":\"w\"}', atz = atz + interval '1 microsecond' WHERE code = 'é';
+        UPDATE rustgrip_dcmp_b.t SET big = big - 1, txt = 'old', raw = '\\x0102', j = '{\"k\":\"w\"}', atz = atz + interval '1 microsecond',
+          tags = '{e}', tm = '{23:59:58}' WHERE code = 'é';
         UPDATE rustgrip_dcmp_b.t SET txt = NULL WHERE code = 'Z';
         DELETE FROM rustgrip_dcmp_b.t WHERE code = 'z';
         INSERT INTO rustgrip_dcmp_b.t (code, n, txt) VALUES ('m', 9, 'only in target');";
     // Two connections, and one connection with both schemas.
-    let changed: &[&[&str]] = &[&["dec"], &["txt"], &["big", "txt", "raw", "atz", "j"]];
+    let changed: &[&[&str]] = &[&["dec"], &["txt"], &["big", "txt", "raw", "atz", "j", "tags", "tm"]];
     let ns = ("rustgrip_dcmp_a", "rustgrip_dcmp_b");
     round_trip("postgres", a.clone(), b.clone(), ns, &["code", "n"], damage, changed).await;
     round_trip("postgres-one-connection", a.clone(), a.clone(), ns, &["code", "n"], damage, changed).await;

@@ -800,12 +800,26 @@ async fn table_columns(s: &Session, t: &TableRef) -> Result<Vec<Col>> {
         .collect())
 }
 
+/// Arrays (`character varying(20)[]`, `time without time zone[]`) are none of the scalar types
+/// below: they are read, compared and written as text (`{a,b}`).
+fn pg_array(ty: &str) -> bool {
+    ty.ends_with("[]")
+}
+
 fn pg_text_like(ty: &str) -> bool {
-    ty == "text" || ty == "name" || ty == "\"char\"" || ty.starts_with("character") || ty.starts_with("varchar")
+    !pg_array(ty)
+        && (ty == "text"
+            || ty == "name"
+            || ty == "\"char\""
+            || ty.starts_with("character")
+            || ty.starts_with("varchar"))
 }
 
 /// Postgres types read as they are; the others are read as text (their input syntax).
 fn pg_native(ty: &str) -> bool {
+    if pg_array(ty) {
+        return false;
+    }
     pg_text_like(ty)
         || matches!(
             ty,
@@ -821,7 +835,7 @@ fn pg_native(ty: &str) -> bool {
                 | "jsonb"
                 | "bytea"
         )
-        || (ty.starts_with("timestamp") && !ty.ends_with("[]"))
+        || ty.starts_with("timestamp")
         || ty.starts_with("time without time zone")
         || (ty.starts_with("time(") && ty.ends_with("without time zone"))
 }
@@ -840,7 +854,7 @@ impl Plan {
         for (i, (name, ty)) in names.iter().zip(types).enumerate() {
             let col = q(name);
             let (expr, hint, ord) = match d {
-                Dialect::Postgres if ty.starts_with("numeric") => {
+                Dialect::Postgres if ty.starts_with("numeric") && !pg_array(ty) => {
                     (format!("{col}::text"), Hint::Numeric, format!("{col} NULLS FIRST"))
                 }
                 Dialect::Postgres if pg_text_like(ty) => {
@@ -1035,7 +1049,8 @@ fn float_literal(v: f64, d: Dialect, shortest: String) -> String {
 /// Same rules as the dumps: exact numbers, quoted text (backslashes doubled for MySQL), blobs
 /// in hex, booleans as the dialect writes them.
 fn literal(v: &V, d: Dialect, ty: &str) -> String {
-    let binary_column = ty.contains("bytea") || ty.contains("blob") || ty.contains("binary");
+    // Not an array of them (`bytea[]`): its text is written as it is.
+    let binary_column = !ty.ends_with("[]") && (ty.contains("bytea") || ty.contains("blob") || ty.contains("binary"));
     match v {
         V::Null => "NULL".into(),
         V::Int(n) if d == Dialect::Postgres && ty == "boolean" => if *n != 0 { "TRUE" } else { "FALSE" }.into(),
