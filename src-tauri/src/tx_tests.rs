@@ -8,24 +8,83 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::super::{CellEdit, KeyValue, Session, TableChanges, TableQuery};
-use super::{Executed, TxState, first_keyword, opens_no_transaction};
+use super::{Executed, TxState, leading_words, opens_no_transaction};
 
 const OPEN: Option<TxState> = Some(TxState { open: true, aborted: false });
 const ABORTED: Option<TxState> = Some(TxState { open: true, aborted: true });
 const CLOSED: Option<TxState> = Some(TxState { open: false, aborted: false });
 
 #[test]
-fn reads_the_first_keyword() {
-    assert_eq!(first_keyword("  -- c\n /* x */ begin;"), "BEGIN");
-    assert_eq!(first_keyword("Start transaction"), "START");
-    assert_eq!(first_keyword("/* unclosed"), "");
-    assert!(opens_no_transaction("COMMIT"));
-    assert!(opens_no_transaction("vacuum"));
-    assert!(opens_no_transaction("create  database x"));
-    assert!(opens_no_transaction("  "));
-    assert!(!opens_no_transaction("CREATE TABLE t (a int)"));
-    assert!(!opens_no_transaction("SAVEPOINT a"));
-    assert!(!opens_no_transaction("UPDATE t SET a = 1"));
+fn reads_the_first_words() {
+    let words = |sql, n| leading_words(sql, n).0;
+    assert_eq!(words("  -- c\n /* x */ begin;", 2), ["BEGIN"]);
+    assert_eq!(words("Start transaction", 1), ["START"]);
+    assert_eq!(words("Start transaction", 5), ["START", "TRANSACTION"]);
+    assert_eq!(words("-- x\ncreate /* y */ -- z\n database d", 2), ["CREATE", "DATABASE"]);
+    assert_eq!(words("REINDEX (VERBOSE) TABLE t", 3), ["REINDEX", "TABLE", "T"]);
+    assert!(words("/* unclosed", 1).is_empty());
+    assert_eq!(leading_words("(SELECT 1)", 1), (vec![], "(SELECT 1)"));
+    assert_eq!(leading_words(" -- only\n ", 1), (vec![], ""));
+}
+
+#[test]
+fn leaves_alone_what_cant_run_in_a_transaction() {
+    for sql in [
+        "COMMIT",
+        "vacuum",
+        "VACUUM FULL t",
+        "create  database x",
+        "  ",
+        "-- only a comment",
+        // Comments before and between the words.
+        "-- new db\nCREATE DATABASE foo;",
+        "/* a */ DROP /* b */ DATABASE foo",
+        "CREATE\n  DATABASE foo",
+        // Postgres
+        "CREATE INDEX CONCURRENTLY i ON t (a)",
+        "create unique index concurrently i on t (a)",
+        "DROP INDEX CONCURRENTLY IF EXISTS i",
+        "REINDEX INDEX CONCURRENTLY i",
+        "REINDEX (VERBOSE) TABLE CONCURRENTLY t",
+        "REINDEX DATABASE d",
+        "REINDEX SCHEMA s",
+        "reindex system d",
+        "ALTER SYSTEM SET work_mem = '64MB'",
+        "CREATE TABLESPACE ts LOCATION '/x'",
+        "DROP TABLESPACE ts",
+        "CREATE SUBSCRIPTION s CONNECTION 'x' PUBLICATION p",
+        "CLUSTER",
+        "CLUSTER;",
+        "CLUSTER VERBOSE",
+        "CLUSTER (VERBOSE)",
+        // SQLite
+        "ATTACH DATABASE 'other.db' AS o",
+        "attach 'other.db' as o",
+        "DETACH o",
+    ] {
+        assert!(opens_no_transaction(sql), "{sql}");
+    }
+    for sql in [
+        "CREATE TABLE t (a int)",
+        "CREATE TABLE \"database\" (a int)",
+        "CREATE INDEX i ON t (a)",
+        "CREATE UNIQUE INDEX i ON t (a)",
+        "DROP INDEX i",
+        "REINDEX TABLE t",
+        "REINDEX INDEX concurrently_named",
+        "ALTER TABLE system ADD a int",
+        "CLUSTER t USING i",
+        "CLUSTER VERBOSE t",
+        "SAVEPOINT a",
+        "UPDATE t SET a = 1",
+        "-- CREATE DATABASE x\nUPDATE t SET a = 1",
+        "(SELECT 1)",
+        "WITH x AS (SELECT 1) SELECT * FROM x",
+        // A procedure stays in the transaction (see opens_no_transaction).
+        "CALL p()",
+    ] {
+        assert!(!opens_no_transaction(sql), "{sql}");
+    }
 }
 
 async fn run(s: &Session, sql: &str, manual: bool) -> Executed {
@@ -157,8 +216,11 @@ async fn sqlite_transactions() {
     s.end_transaction(false).await.unwrap();
     assert_eq!(s.tx_state().await, CLOSED);
     assert_eq!(committed(&s, "main", "item").await, ["1=d", "2=f"]);
-    // VACUUM can't run in a transaction: Manual mode leaves it alone.
-    assert_eq!(ok("sqlite", &s, "VACUUM", true).await, CLOSED);
+    // VACUUM, ATTACH and DETACH can't run in a transaction: Manual mode leaves them alone.
+    assert_eq!(ok("sqlite", &s, "-- tidy up\nVACUUM", true).await, CLOSED);
+    let other = dir.join("other.db").to_string_lossy().replace('\'', "''");
+    assert_eq!(ok("sqlite", &s, &format!("/* x */ ATTACH DATABASE '{other}' AS o"), true).await, CLOSED);
+    assert_eq!(ok("sqlite", &s, "DETACH o", true).await, CLOSED);
     s.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -217,6 +279,16 @@ async fn postgres_transactions() {
     assert_eq!(run(&s, "SELECT 1/0", true).await.tx, ABORTED);
     assert_eq!(s.end_transaction(false).await.unwrap(), CLOSED);
     ok("pg", &s, "RESET track_activities", false).await;
+
+    // What can't run in a transaction block is left alone in Manual mode, after a comment too.
+    for sql in [
+        "-- new index\nCREATE INDEX CONCURRENTLY item_v ON rustgrip_tx_test.item (v)",
+        "REINDEX INDEX CONCURRENTLY rustgrip_tx_test.item_v",
+        "/* gone */ DROP INDEX CONCURRENTLY rustgrip_tx_test.item_v",
+        "VACUUM rustgrip_tx_test.item",
+    ] {
+        assert_eq!(ok("pg", &s, sql, true).await, CLOSED, "{sql}");
+    }
 
     ok("pg", &s, "DROP SCHEMA rustgrip_tx_test CASCADE", false).await;
     s.close().await;

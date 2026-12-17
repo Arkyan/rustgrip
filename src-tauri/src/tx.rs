@@ -22,8 +22,9 @@
 //!
 //! **Manual mode** opens a transaction before the console's statements when none is open:
 //! - Postgres and SQLite: `BEGIN` (unless the script starts with a transaction statement, or one
-//!   that can't run in a transaction such as `VACUUM`). A `COMMIT` typed in a script ends the
-//!   transaction: the statements after it in the same run aren't in one.
+//!   that can't run in a transaction such as `VACUUM`, `CREATE INDEX CONCURRENTLY` or `ATTACH`:
+//!   see `opens_no_transaction`). A `COMMIT` typed in a script ends the transaction: the
+//!   statements after it in the same run aren't in one.
 //! - MySQL and MariaDB: `SET autocommit = 0`, rather than `START TRANSACTION`: the server then
 //!   opens a new transaction by itself after any `COMMIT`, `ROLLBACK` or statement that commits
 //!   implicitly (DDL), including in the middle of a script, so nothing escapes the mode; and it
@@ -76,31 +77,59 @@ pub struct TxSlot {
     last: SyncMutex<Option<TxState>>,
 }
 
-/// The first keyword of a script, upper case, after blanks and comments.
-pub(crate) fn first_keyword(sql: &str) -> String {
+/// The first words of a script, upper case: blanks and comments are skipped (before and between
+/// the words), and so is a parenthesized option list (`REINDEX (VERBOSE) ...`). Stops at the first
+/// thing that isn't a word (a quoted name, `;`), or after `n` words. Also returns what's left.
+pub(crate) fn leading_words(sql: &str, n: usize) -> (Vec<String>, &str) {
     let mut s = sql;
-    loop {
+    let mut words = Vec::new();
+    while words.len() < n {
         s = s.trim_start();
         if let Some(rest) = s.strip_prefix("--") {
             s = rest.find('\n').map_or("", |i| &rest[i..]);
         } else if let Some(rest) = s.strip_prefix("/*") {
             s = rest.find("*/").map_or("", |i| &rest[i + 2..]);
+        } else if let Some(rest) = s.strip_prefix('(').filter(|_| !words.is_empty()) {
+            s = rest.find(')').map_or("", |i| &rest[i + 1..]);
         } else {
-            break;
+            let len = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
+            if len == 0 {
+                break;
+            }
+            words.push(s[..len].to_ascii_uppercase());
+            s = &s[len..];
         }
     }
-    s.chars().take_while(|c| c.is_ascii_alphabetic()).collect::<String>().to_ascii_uppercase()
+    (words, s)
 }
 
-/// Manual mode leaves the script alone: it handles the transaction itself, or can't run in one.
+/// Manual mode leaves the script alone: its first statement handles the transaction itself, or
+/// can't run in one (Postgres refuses it in a transaction block, SQLite inside a transaction).
+/// The dialects' statements don't overlap, so one list serves both. `CALL` stays in the
+/// transaction: a procedure that commits fails there ("invalid transaction termination") and
+/// nothing is committed, whereas left alone, any other procedure would commit at once, unseen.
 pub(crate) fn opens_no_transaction(sql: &str) -> bool {
-    let kw = first_keyword(sql);
-    if matches!(kw.as_str(), "BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "ABORT" | "VACUUM" | "") {
-        return true;
+    let (w, rest) = leading_words(sql, 5);
+    let at = |i: usize| w.get(i).map_or("", String::as_str);
+    match at(0) {
+        // Nothing to run (only blanks and comments).
+        "" => rest.is_empty(),
+        // Transaction statements; VACUUM (both); SQLite's ATTACH / DETACH.
+        "BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "ABORT" | "VACUUM" | "ATTACH" | "DETACH" => true,
+        // Postgres from here on.
+        "CREATE" | "DROP" => match at(1) {
+            "DATABASE" | "TABLESPACE" | "SUBSCRIPTION" => true,
+            "INDEX" => at(2) == "CONCURRENTLY",
+            "UNIQUE" => at(2) == "INDEX" && at(3) == "CONCURRENTLY",
+            _ => false,
+        },
+        "ALTER" => at(1) == "SYSTEM",
+        // REINDEX [(options)] {INDEX | TABLE | SCHEMA | DATABASE | SYSTEM} [CONCURRENTLY] name
+        "REINDEX" => matches!(at(1), "SCHEMA" | "DATABASE" | "SYSTEM") || at(2) == "CONCURRENTLY",
+        // CLUSTER without a table goes through every table, one transaction each.
+        "CLUSTER" => w.len() == 1 || (at(1) == "VERBOSE" && w.len() == 2),
+        _ => false,
     }
-    // CREATE / DROP DATABASE (Postgres can't run them in a transaction).
-    let words: Vec<String> = sql.split_whitespace().take(2).map(str::to_ascii_uppercase).collect();
-    matches!(kw.as_str(), "CREATE" | "DROP") && words.get(1).is_some_and(|w| w == "DATABASE")
 }
 
 /// SQLite's error for a `BEGIN` inside a transaction.
