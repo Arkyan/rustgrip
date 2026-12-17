@@ -1,4 +1,4 @@
-import { splitStatements } from "./sql";
+import type { Span } from "./sql";
 import { tokenize, type Dialect } from "./sqlContext";
 
 /** Query parameters of a console statement, DataGrip-style: found before running, filled in a
@@ -76,6 +76,69 @@ function definesParams(text: string, dialect: Dialect): boolean {
   return words.slice(1).some((w) => ["FUNCTION", "PROCEDURE", "TRIGGER", "RULE"].includes(w));
 }
 
+/** The statements of a script, as the database reads them: strings, comments and quoted names
+ *  of the dialect (`#` comments and backslash escapes on MySQL only, `E'...'` and `$$` bodies on
+ *  Postgres), and the `;` inside a compound body kept in it: `CREATE TRIGGER ... BEGIN ... END`
+ *  (SQLite, MySQL), `BEGIN ... END` blocks of MySQL routines (with their `CASE ... END CASE`),
+ *  `BEGIN ATOMIC ... END` (Postgres), parentheses. A `BEGIN` opening a statement is a transaction.
+ *  With parameters, each statement runs on its own: a cut in the wrong place would break it. */
+export function splitScript(sql: string, dialect: Dialect): Span[] {
+  const spans: Span[] = [];
+  const tokens = tokenize(sql, dialect);
+  const word = (i: number) => (tokens[i]?.type === "word" ? tokens[i].text.toUpperCase() : "");
+  let start = 0;
+  let code = false;
+  let first = "";
+  let blocks = 0;
+  let parens = 0;
+  const push = (end: number) => {
+    let s = start;
+    let e = end;
+    while (s < e && /\s/.test(sql[s])) s++;
+    while (e > s && /\s/.test(sql[e - 1])) e--;
+    if (code && e > s) spans.push({ start: s, end: e });
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "comment") continue;
+    if (t.type === "punct" && t.text === ";" && blocks === 0 && parens === 0) {
+      push(t.start);
+      start = t.end;
+      code = false;
+      first = "";
+      continue;
+    }
+    code = true;
+    if (t.type === "punct") {
+      if (t.text === "(") parens++;
+      else if (t.text === ")") parens = Math.max(0, parens - 1);
+      continue;
+    }
+    const w = word(i);
+    if (!w || tokens[i - 1]?.text === ".") continue; // new.end: a column
+    if (!first) {
+      first = w;
+      continue;
+    }
+    if (blocks > 0) {
+      if (w === "BEGIN" || w === "CASE") blocks++;
+      else if (w === "END") {
+        const next = word(i + 1);
+        // END IF / LOOP / WHILE / REPEAT close what wasn't counted; END CASE closes a CASE.
+        if (["IF", "LOOP", "WHILE", "REPEAT"].includes(next)) i++;
+        else {
+          blocks--;
+          if (next === "CASE") i++;
+        }
+      }
+    } else if (w === "BEGIN" && first === "CREATE" && (dialect !== "postgres" || word(i + 1) === "ATOMIC")) {
+      blocks = 1;
+    }
+  }
+  push(sql.length);
+  return spans;
+}
+
 export interface StatementParams {
   start: number;
   end: number;
@@ -88,7 +151,7 @@ export function scriptParams(sql: string, dialect: Dialect): { statements: State
   const statements: StatementParams[] = [];
   const keys: string[] = [];
   let positional = 1;
-  for (const s of splitStatements(sql)) {
+  for (const s of splitScript(sql, dialect)) {
     const text = sql.slice(s.start, s.end);
     const refs = definesParams(text, dialect) ? [] : findParams(text, dialect, positional).map((r) => ({ ...r, start: r.start + s.start, end: r.end + s.start }));
     positional += refs.filter((r) => r.kind === "positional").length;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bindScript, findParams, scriptParams } from "./sqlParams";
+import { bindScript, findParams, scriptParams, splitScript } from "./sqlParams";
 import type { Dialect } from "./sqlContext";
 
 const keys = (sql: string, d: Dialect) => findParams(sql, d).map((p) => p.key);
@@ -94,5 +94,61 @@ describe("scriptParams and bindScript", () => {
     const sql = "SELECT ?";
     const { statements } = scriptParams(sql, "sqlite");
     expect(bindScript(sql, statements, {})).toEqual([{ parts: ["SELECT ", ""], slots: [1], values: [null] }]);
+  });
+});
+
+describe("splitScript", () => {
+  const texts = (sql: string, dialect: Dialect) => splitScript(sql, dialect).map((s) => sql.slice(s.start, s.end));
+
+  it("keeps a trigger body in its statement", () => {
+    const trigger = "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE u SET n = n + 1; UPDATE v SET n = CASE WHEN n > 0 THEN 1 ELSE 0 END; END";
+    expect(texts(`${trigger}; SELECT * FROM t WHERE id = :id`, "sqlite")).toEqual([trigger, "SELECT * FROM t WHERE id = :id"]);
+    const sql = `${trigger}; SELECT * FROM t WHERE id = :id`;
+    const { statements, keys } = scriptParams(sql, "sqlite");
+    expect(keys).toEqual([":id"]);
+    expect(bindScript(sql, statements, { ":id": "1" })[0]).toEqual({ parts: [trigger], slots: [], values: [] });
+  });
+
+  it("keeps MySQL routine bodies, nested blocks and their CASE / IF / LOOP together", () => {
+    const proc = [
+      "CREATE DEFINER=`root`@`%` PROCEDURE p(IN x INT)",
+      "lbl: BEGIN",
+      "  DECLARE n INT DEFAULT 0;",
+      "  IF x > 0 THEN SET n = 1; ELSE SET n = 2; END IF;",
+      "  CASE x WHEN 1 THEN SET n = 3; ELSE BEGIN SET n = 4; END; END CASE;",
+      "  w: WHILE n < 10 DO SET n = n + 1; END WHILE w;",
+      "  SELECT CASE WHEN n > 5 THEN 'a' ELSE 'b' END;",
+      "END lbl",
+    ].join("\n");
+    expect(texts(`${proc};\nSELECT ?; SELECT 'a;b' # c;\n`, "mysql")).toEqual([proc, "SELECT ?", "SELECT 'a;b' # c;"]);
+  });
+
+  it("keeps a Postgres BEGIN ATOMIC body", () => {
+    const fn = "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT CASE WHEN a > 0 THEN a END; END";
+    expect(texts(`${fn}; SELECT $1`, "postgres")).toEqual([fn, "SELECT $1"]);
+  });
+
+  it("reads a statement opening with BEGIN as a transaction", () => {
+    expect(texts("BEGIN; UPDATE t SET a = :a; END; COMMIT", "sqlite")).toEqual(["BEGIN", "UPDATE t SET a = :a", "END", "COMMIT"]);
+    expect(texts("BEGIN TRANSACTION; SELECT 1; COMMIT", "postgres")).toEqual(["BEGIN TRANSACTION", "SELECT 1", "COMMIT"]);
+    expect(texts("SELECT t.begin FROM t; SELECT 2", "postgres")).toEqual(["SELECT t.begin FROM t", "SELECT 2"]);
+  });
+
+  it("reads strings and comments as the dialect does", () => {
+    // # is an operator on Postgres, a comment on MySQL.
+    expect(texts("SELECT doc #> '{a}' FROM t WHERE id = $1; SELECT 2", "postgres")).toEqual(["SELECT doc #> '{a}' FROM t WHERE id = $1", "SELECT 2"]);
+    expect(texts("SELECT 1 # ;\n; SELECT 2", "mysql")).toEqual(["SELECT 1 # ;", "SELECT 2"]);
+    // A backslash escapes only on MySQL (and in Postgres E'' strings).
+    expect(texts("SELECT 'a\\'; SELECT :x", "sqlite")).toEqual(["SELECT 'a\\'", "SELECT :x"]);
+    expect(texts("SELECT 'a\\'; SELECT :x", "postgres")).toEqual(["SELECT 'a\\'", "SELECT :x"]);
+    expect(texts("SELECT E'a\\'; b'; SELECT 2", "postgres")).toEqual(["SELECT E'a\\'; b'", "SELECT 2"]);
+    expect(texts("SELECT 'a\\'; b'; SELECT 2", "mysql")).toEqual(["SELECT 'a\\'; b'", "SELECT 2"]);
+    expect(texts("SELECT $q$ ; $q$; SELECT 2", "postgres")).toEqual(["SELECT $q$ ; $q$", "SELECT 2"]);
+    expect(texts("-- only a comment;\n; /* x; */ ;SELECT 1;", "sqlite")).toEqual(["SELECT 1"]);
+  });
+
+  it("keeps the statements of a rule in parentheses together", () => {
+    const rule = "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2))";
+    expect(texts(`${rule}; SELECT 1`, "postgres")).toEqual([rule, "SELECT 1"]);
   });
 });
