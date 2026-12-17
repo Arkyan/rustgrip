@@ -27,14 +27,14 @@ Passwords go in `RUSTGRIP_TEST_PG_PASSWORD`, `RUSTGRIP_TEST_MYSQL_PASSWORD` and 
 
 **What they test**: the DDL view, dumps restored into an empty database (with views, triggers and generated
 columns on MySQL and MariaDB), results past the row cap, editable results, a schema compare round trip,
-execution plans, query parameters, and data compare round trips (`src-tauri/src/datacmp_live_tests.rs`, on SQLite
-over SSH too).
+execution plans, query parameters, data compare round trips (`src-tauri/src/datacmp_live_tests.rs`, on SQLite
+over SSH too), and console transactions.
 
 **What they touch** (created, then dropped):
-- Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, `rustgrip_params_test`, and the databases
+- Postgres: the schemas `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`, `rustgrip_params_test`, `rustgrip_tx_test`, and the databases
   `rustgrip_dump_src`, `rustgrip_dump_target`, `rustgrip_explain_live`; the schemas `rustgrip_dcmp_a` and `rustgrip_dcmp_b`.
 - MySQL and MariaDB: the databases `rustgrip_test`, `rustgrip_edit_test`, `rustgrip_cmp_a`, `rustgrip_cmp_b`,
-  `rustgrip_explain_live`, `rustgrip_params_test`, `rustgrip_params_types`, `rustgrip_dcmp_a`, `rustgrip_dcmp_b`.
+  `rustgrip_explain_live`, `rustgrip_params_test`, `rustgrip_params_types`, `rustgrip_dcmp_a`, `rustgrip_dcmp_b`, `rustgrip_tx_test`.
 
 **Client certificates** (mutual TLS) need a server set up for them:
 - Postgres: `RUSTGRIP_TEST_PG_MTLS` and `RUSTGRIP_TEST_PG_MTLS_CERTS`; see `postgres_client_certificates` in
@@ -92,6 +92,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `db.rs`            | sessions for each database, running scripts, values to JSON, introspection, edits, Stop  |
 | `explain.rs`       | `EXPLAIN` / `ANALYZE` of one statement on the console's connection (rolled back on Postgres) |
 | `paging.rs`        | console results past the row cap: the paused row stream and its pages                    |
+| `tx.rs`            | console transactions: their state read from the server, Manual mode, Commit / Rollback   |
 | `params.rs`        | console statements with query parameters: placeholders per dialect, binding, Postgres types |
 | `result_source.rs` | which table a console result comes from (to edit it in place)                            |
 | `transfer.rs`      | export (CSV, JSON, SQL, Excel), schema dumps, CSV import                                 |
@@ -127,6 +128,7 @@ docker build -t rg-sqlssh . && docker run -d --name rg-sqlssh -p 127.0.0.1:52222
 | `components/StructureEditor`, `RelationDialog`, `TableOps` | columns, relations, indexes, tables                             |
 | `components/ErDiagram`                                    | ER diagram                                                      |
 | `components/QueryBuilder`, `queryBuilder.ts`              | visual query builder, and its SQL                               |
+| `components/TxControls`, `transactions.ts`                | console transactions: Auto / Manual, Commit, Rollback, guards   |
 | `components/SchemaCompare`, `schemaDiff.ts`               | schema compare: the diff of two snapshots and the migration SQL |
 | `components/DataCompare`, `dataCompare.ts`                | data compare: pickers, table pairs and keys, results, sync script |
 | `components/CommandPalette`, `HistoryPanel`, `FavoritesPanel`, `ImportDialog`, `UpdateBanner` | panels and dialogs |

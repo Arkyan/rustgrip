@@ -90,6 +90,11 @@ export default {
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "«Verificar certificado + nombre de host» no puede comprobar el nombre de host a través de un túnel SSH (al servidor se llega como 127.0.0.1). Usa «Verificar el certificado»: el túnel ya cifra el tráfico hasta el servidor SSH.",
 
+  // Console transactions
+  "The transaction had failed (an error aborted it), so it was rolled back: nothing was committed":
+    "La transacción había fallado (un error la interrumpió), así que se revirtió: no se confirmó nada",
+  "The console's transaction failed (an error aborted it): roll it back before saving":
+    "La transacción de la consola ha fallado (un error la interrumpió): reviértela antes de guardar",
   // Query parameters
   "A value contains a NUL character (\\0), which Postgres text can't hold":
     "Un valor contiene un carácter NUL (\\0), que el texto de Postgres no puede contener",

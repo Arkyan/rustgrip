@@ -89,6 +89,11 @@ export default {
   "The client key's type isn't supported (use RSA, ECDSA or Ed25519)": "Il tipo della chiave client non è supportato (usa RSA, ECDSA o Ed25519)",
   '"Verify full" can\'t check the host name through an SSH tunnel (the server is reached as 127.0.0.1). Use "Verify CA": the tunnel already encrypts the traffic up to the SSH server.':
     "«Verifica certificato + nome host» non può controllare il nome host attraverso un tunnel SSH (il server è raggiunto come 127.0.0.1). Usa «Verifica certificato»: il tunnel cifra già il traffico fino al server SSH.",
+  // Console transactions
+  "The transaction had failed (an error aborted it), so it was rolled back: nothing was committed":
+    "La transazione era fallita (un errore l'ha interrotta), quindi è stata annullata: nulla è stato confermato",
+  "The console's transaction failed (an error aborted it): roll it back before saving":
+    "La transazione della console è fallita (un errore l'ha interrotta): annullala prima di salvare",
   // Query parameters
   "A value contains a NUL character (\\0), which Postgres text can't hold":
     "Un valore contiene un carattere NUL (\\0), che il testo di Postgres non può contenere",

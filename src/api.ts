@@ -170,6 +170,8 @@ export interface ScriptResult {
   results: StatementResult[];
   error: string | null;
   elapsedMs: number;
+  /** The console session's transaction after the run (null: unknown). */
+  tx?: { open: boolean; aborted: boolean } | null;
 }
 
 export interface TableQuery {
@@ -341,9 +343,10 @@ export const api = {
   listColumns: (id: string, namespace: string, table: string) =>
     invoke<ColumnInfo[]>("list_columns", { id, namespace, table }),
   cancelQuery: (id: string) => invoke<void>("cancel_query", { id }),
-  /** `bound`: the statements with their query parameters (see sqlParams.ts), run one by one. */
-  execute: (id: string, sql: string, namespace: string | null, bound?: BoundStatement[]) =>
-    invoke<ScriptResult>("execute", { id, sql, namespace, bound: bound ?? null }),
+  /** `manual`: the console's Manual transaction mode (see transactions.ts). `bound`: the statements
+   *  with their query parameters (see sqlParams.ts), run one by one. */
+  execute: (id: string, sql: string, namespace: string | null, manual = false, bound?: BoundStatement[]) =>
+    invoke<ScriptResult>("execute", { id, sql, namespace, manual, bound: bound ?? null }),
   /** The execution plan of one statement, run on the console's connection (`analyze`: EXPLAIN ANALYZE). */
   explain: (id: string, sql: string, namespace: string | null, analyze: boolean, bound?: BoundStatement) =>
     invoke<ExplainOutput>("explain", { id, sql, namespace, analyze, bound: bound ?? null }),

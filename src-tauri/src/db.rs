@@ -26,6 +26,8 @@ use crate::tunnel::Tunnel;
 
 #[path = "transfer.rs"]
 pub mod transfer;
+#[path = "tx.rs"]
+pub mod tx;
 
 #[path = "datacmp.rs"]
 pub mod datacmp;
@@ -206,6 +208,9 @@ pub struct KeyValue {
     pub value: Option<String>,
 }
 
+/// A statement saving grid edits: (label, SQL, bound values, must affect exactly one row).
+pub(crate) type Change = (&'static str, String, Vec<Option<String>>, bool);
+
 /// Sets `column = value` on the row identified by `key` (its primary key values).
 #[derive(Deserialize)]
 pub struct CellEdit {
@@ -300,6 +305,8 @@ pub struct Session {
     current_ns: Mutex<Option<String>>,
     /// The console result left open past `MAX_ROWS`, if any.
     cursors: paging::Cursors,
+    /// What the console's transaction handling remembers (see tx.rs).
+    tx: tx::TxSlot,
     // Kept alive for as long as the session; dropping it closes the tunnel.
     _tunnel: Option<Tunnel>,
 }
@@ -370,6 +377,7 @@ impl Session {
             version: String::new(),
             current_ns: Mutex::new(None),
             cursors: Default::default(),
+            tx: Default::default(),
             _tunnel: tunnel,
         };
         let version_sql = match cfg.kind {
@@ -395,6 +403,7 @@ impl Session {
             console_handle: ConsoleHandle::Remote,
             current_ns: Mutex::new(Some("main".into())),
             cursors: Default::default(),
+            tx: Default::default(),
             _tunnel: None,
         }
     }
@@ -582,71 +591,15 @@ impl Session {
     /// Updates and deletes must hit exactly one row (matched on the primary key),
     /// otherwise everything is rolled back.
     pub async fn apply_changes(&self, ns: &str, table: &str, changes: TableChanges) -> Result<u64> {
-        let TableChanges { updates, deletes, inserts } = changes;
-        if updates.is_empty() && deletes.is_empty() && inserts.is_empty() {
+        let statements = self.change_statements(ns, table, changes).await?;
+        self.apply_on_pool(statements).await
+    }
+
+    /// Saves grid edits in one transaction of their own (on the pool).
+    pub(crate) async fn apply_on_pool(&self, statements: Vec<Change>) -> Result<u64> {
+        if statements.is_empty() {
             return Ok(0);
         }
-        let target = self.qualified(ns, table);
-        let is_pg = matches!(self.backend, Backend::Postgres { .. });
-        let is_mysql = matches!(self.backend, Backend::MySql { .. });
-        // Postgres is strictly typed: bind everything as text and cast to the column type.
-        let types: std::collections::HashMap<String, String> = if is_pg {
-            self.columns(ns, table).await?.into_iter().map(|c| (c.name, c.data_type)).collect()
-        } else {
-            Default::default()
-        };
-        let placeholder = |col: &str, n: &mut usize| {
-            *n += 1;
-            if is_pg {
-                let ty = types.get(col).map(String::as_str).unwrap_or("text");
-                format!("${n}::{ty}")
-            } else {
-                "?".to_owned()
-            }
-        };
-        let where_key = |key: &[KeyValue], n: &mut usize| -> Result<String> {
-            if key.is_empty() {
-                return Err(Error::msg("Cannot target a row without a primary key"));
-            }
-            Ok(key
-                .iter()
-                .map(|k| format!("{} = {}", self.quote(&k.column), placeholder(&k.column, n)))
-                .collect::<Vec<_>>()
-                .join(" AND "))
-        };
-
-        // (label, sql, binds, must affect exactly one row)
-        let mut statements: Vec<(&str, String, Vec<Option<String>>, bool)> = Vec::new();
-        for e in &updates {
-            let mut n = 0;
-            let set = format!("{} = {}", self.quote(&e.column), placeholder(&e.column, &mut n));
-            let sql = format!("UPDATE {target} SET {set} WHERE {}", where_key(&e.key, &mut n)?);
-            let mut binds = vec![e.value.clone()];
-            binds.extend(e.key.iter().map(|k| k.value.clone()));
-            statements.push(("update", sql, binds, true));
-        }
-        for key in &deletes {
-            let mut n = 0;
-            let sql = format!("DELETE FROM {target} WHERE {}", where_key(key, &mut n)?);
-            statements.push(("delete", sql, key.iter().map(|k| k.value.clone()).collect(), true));
-        }
-        for row in &inserts {
-            // Columns left out get their DEFAULT (auto-increment ids, timestamps...).
-            let sql = if row.is_empty() {
-                if is_mysql {
-                    format!("INSERT INTO {target} () VALUES ()")
-                } else {
-                    format!("INSERT INTO {target} DEFAULT VALUES")
-                }
-            } else {
-                let mut n = 0;
-                let cols: Vec<String> = row.iter().map(|v| self.quote(&v.column)).collect();
-                let vals: Vec<String> = row.iter().map(|v| placeholder(&v.column, &mut n)).collect();
-                format!("INSERT INTO {target} ({}) VALUES ({})", cols.join(", "), vals.join(", "))
-            };
-            statements.push(("insert", sql, row.iter().map(|v| v.value.clone()).collect(), false));
-        }
-
         macro_rules! apply {
             ($pool:expr) => {{
                 let mut tx = $pool.begin().await?;
@@ -706,6 +659,74 @@ impl Session {
                     })?
             }
         })
+    }
+
+    /// The statements that save `changes`: (label, SQL, bound values, must affect exactly one row).
+    pub(crate) async fn change_statements(&self, ns: &str, table: &str, changes: TableChanges) -> Result<Vec<Change>> {
+        let TableChanges { updates, deletes, inserts } = changes;
+        if updates.is_empty() && deletes.is_empty() && inserts.is_empty() {
+            return Ok(vec![]);
+        }
+        let target = self.qualified(ns, table);
+        let is_pg = matches!(self.backend, Backend::Postgres { .. });
+        let is_mysql = matches!(self.backend, Backend::MySql { .. });
+        // Postgres is strictly typed: bind everything as text and cast to the column type.
+        let types: std::collections::HashMap<String, String> = if is_pg {
+            self.columns(ns, table).await?.into_iter().map(|c| (c.name, c.data_type)).collect()
+        } else {
+            Default::default()
+        };
+        let placeholder = |col: &str, n: &mut usize| {
+            *n += 1;
+            if is_pg {
+                let ty = types.get(col).map(String::as_str).unwrap_or("text");
+                format!("${n}::{ty}")
+            } else {
+                "?".to_owned()
+            }
+        };
+        let where_key = |key: &[KeyValue], n: &mut usize| -> Result<String> {
+            if key.is_empty() {
+                return Err(Error::msg("Cannot target a row without a primary key"));
+            }
+            Ok(key
+                .iter()
+                .map(|k| format!("{} = {}", self.quote(&k.column), placeholder(&k.column, n)))
+                .collect::<Vec<_>>()
+                .join(" AND "))
+        };
+
+        let mut statements: Vec<Change> = Vec::new();
+        for e in &updates {
+            let mut n = 0;
+            let set = format!("{} = {}", self.quote(&e.column), placeholder(&e.column, &mut n));
+            let sql = format!("UPDATE {target} SET {set} WHERE {}", where_key(&e.key, &mut n)?);
+            let mut binds = vec![e.value.clone()];
+            binds.extend(e.key.iter().map(|k| k.value.clone()));
+            statements.push(("update", sql, binds, true));
+        }
+        for key in &deletes {
+            let mut n = 0;
+            let sql = format!("DELETE FROM {target} WHERE {}", where_key(key, &mut n)?);
+            statements.push(("delete", sql, key.iter().map(|k| k.value.clone()).collect(), true));
+        }
+        for row in &inserts {
+            // Columns left out get their DEFAULT (auto-increment ids, timestamps...).
+            let sql = if row.is_empty() {
+                if is_mysql {
+                    format!("INSERT INTO {target} () VALUES ()")
+                } else {
+                    format!("INSERT INTO {target} DEFAULT VALUES")
+                }
+            } else {
+                let mut n = 0;
+                let cols: Vec<String> = row.iter().map(|v| self.quote(&v.column)).collect();
+                let vals: Vec<String> = row.iter().map(|v| placeholder(&v.column, &mut n)).collect();
+                format!("INSERT INTO {target} ({}) VALUES ({})", cols.join(", "), vals.join(", "))
+            };
+            statements.push(("insert", sql, row.iter().map(|v| v.value.clone()).collect(), false));
+        }
+        Ok(statements)
     }
 
     fn quote(&self, ident: &str) -> String {

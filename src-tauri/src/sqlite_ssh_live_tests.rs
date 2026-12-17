@@ -13,12 +13,12 @@ use super::*;
 use crate::config::{Secrets, SqliteSsh, SshAuth, SshConfig};
 use crate::tunnel::{self, HostKeys};
 
-struct Server {
+pub(super) struct Server {
     ssh: SshConfig,
     secrets: Secrets,
 }
 
-fn server() -> Option<Server> {
+pub(super) fn server() -> Option<Server> {
     let addr = std::env::var("RUSTGRIP_TEST_SQLITE_SSH").ok()?;
     let (host, port) = addr.rsplit_once(':').unwrap_or((&addr, "22"));
     Some(Server {
@@ -76,7 +76,7 @@ async fn test(srv: &Server, c: &ConnectionConfig) -> Result<String> {
 }
 
 /// A new database in its own folder, created over SSH.
-async fn fresh(srv: &Server) -> (Session, String) {
+pub(super) async fn fresh(srv: &Server) -> (Session, String) {
     let dir = workdir(srv).await;
     let mut c = cfg(srv, &format!("~/{dir}/t.db"));
     c.sqlite_ssh = Some(SqliteSsh { binary: None, create: true });

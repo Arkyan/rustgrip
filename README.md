@@ -108,6 +108,8 @@ The details of each feature are in **[docs/features.md](docs/features.md)**.
 | `Ctrl+Enter`            | Run the statement under the cursor (or the selection)  |
 | `Ctrl+Shift+Enter`      | Run the whole script                                   |
 | `Ctrl+F2`               | Stop the running query                                 |
+| `Ctrl+Alt+Enter`        | Commit the console's transaction                       |
+| `Ctrl+Alt+Z`            | Roll back the console's transaction                    |
 | `Ctrl+Shift+E`          | Execution plan of the statement under the cursor       |
 | `Shift+Alt+F`           | Format the script (or the selection)                   |
 | `Ctrl+K` / `Ctrl+P`     | Command palette                                        |

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CircleAlert, CircleStop, Database, LoaderCircle, PanelBottomClose, PanelBottomOpen, Server, Unplug } from "lucide-react";
-import type { ConnectionConfig } from "../api";
+import { isSql, type ConnectionConfig } from "../api";
 import type { ConnState, RunState } from "../App";
 import { autoEditorHeight, runSummary } from "../consoleStatus";
 import { cursorPos } from "./SqlEditor";
 import { Elapsed, fmtMs } from "./ResultsPanel";
 import { KindIcon } from "./KindIcon";
+import { TxStatus } from "./TxControls";
 import { t, tn } from "../i18n";
 
 const SPLIT_KEY = "rustgrip.split";
@@ -164,6 +165,7 @@ function ConsoleStatus(p: Props & { collapsed: boolean; onToggle: () => void }) 
         )
       )}
       <span className="grow" />
+      {c && isSql(c.kind) && <TxStatus connId={c.id} />}
       {p.run?.running ? (
         <span className="cs-item">
           <LoaderCircle size={12} className="spin" /> {t("Running…")} <Elapsed since={p.run.startedAt} />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCompareArrows, History, KeySquare, ListTree, Plug, Plus, Search, Settings, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextCursorInput, TextSelect, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Check, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCommitVertical, GitCompareArrows, History, KeySquare, ListTree, Plug, Plus, Search, Settings, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextCursorInput, TextSelect, Undo2, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { Flag } from "./Flag";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
@@ -11,6 +11,7 @@ import { LANGS, getLang, setLang, t } from "../i18n";
 import { THEMES, getThemePref, setThemePref } from "../theme";
 import { KEYWORD_CASES, getKeywordCase, setKeywordCase } from "../formatPrefs";
 import { compareSchema } from "./SchemaCompare";
+import { defaultTxMode, setDefaultTxMode } from "../transactions";
 import { guardsEnabled, setGuardsEnabled } from "../sqlGuards";
 import { compareData } from "./DataCompare";
 import { gridCommands } from "../gridCommands";
@@ -168,6 +169,12 @@ export function CommandPalette(p: Props) {
       [t("Explain the statement at the cursor"), <ListTree size={14} />, () => commands.emit("explain:plain")],
       [t("Explain analyze the statement at the cursor (runs it)"), <Gauge size={14} />, () => commands.emit("explain:analyze")],
       [t("Format the console's SQL"), <WandSparkles size={14} />, () => commands.emit("console:format"), "Shift+Alt+F"],
+      [t("Commit the console's transaction"), <Check size={14} />, () => commands.emit("tx:commit"), "Ctrl+Alt+Enter"],
+      [t("Roll back the console's transaction"), <Undo2 size={14} />, () => commands.emit("tx:rollback"), "Ctrl+Alt+Z"],
+      [t("Switch the console between Auto and Manual transactions"), <GitCommitVertical size={14} />, () => commands.emit("tx:toggle")],
+      ...(["auto", "manual"] as const)
+        .filter((m) => m !== defaultTxMode())
+        .map((m): [string, ReactNode, () => void] => [m === "auto" ? t("New consoles: Auto") : t("New consoles: Manual"), <GitCommitVertical size={14} />, () => setDefaultTxMode(m)]),
       [t("Live templates…"), <TextCursorInput size={14} />, () => commands.emit("templates:open")],
       [
         t("New query builder"),

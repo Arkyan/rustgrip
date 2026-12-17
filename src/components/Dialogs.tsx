@@ -5,7 +5,15 @@ import { t } from "../i18n";
 /** Promise-based confirm / prompt dialogs in the app's style (instead of window.confirm). */
 type Request =
   | { kind: "confirm"; title: string; message: React.ReactNode; confirmLabel: string; danger: boolean; requireText?: string; resolve: (ok: boolean) => void }
-  | { kind: "prompt"; title: string; label: string; initial: string; confirmLabel: string; resolve: (v: string | null) => void };
+  | { kind: "prompt"; title: string; label: string; initial: string; confirmLabel: string; resolve: (v: string | null) => void }
+  | { kind: "choice"; title: string; message: React.ReactNode; choices: Choice[]; resolve: (id: string | null) => void };
+
+/** A button of `choiceDialog`: `primary` is the default (Enter), `danger` is red. */
+export interface Choice {
+  id: string;
+  label: string;
+  style?: "primary" | "danger";
+}
 
 let push: ((r: Request) => void) | null = null;
 
@@ -20,6 +28,14 @@ export function promptDialog(opts: { title: string; label: string; initial?: str
   return new Promise<string | null>((resolve) => {
     if (!push) return resolve(null);
     push({ kind: "prompt", initial: opts.initial ?? "", confirmLabel: opts.confirmLabel ?? t("OK"), ...opts, resolve });
+  });
+}
+
+/** A dialog with several answers besides Cancel: resolves to the chosen id, or null (Cancel, Escape). */
+export function choiceDialog(opts: { title: string; message: React.ReactNode; choices: Choice[] }) {
+  return new Promise<string | null>((resolve) => {
+    if (!push) return resolve(null);
+    push({ kind: "choice", ...opts, resolve });
   });
 }
 
@@ -39,12 +55,13 @@ export function DialogHost() {
 
   if (!req) return null;
 
-  const close = (ok: boolean) => {
+  const close = (ok: boolean, choice?: string) => {
     setReq(null);
     if (req.kind === "confirm") req.resolve(ok);
+    else if (req.kind === "choice") req.resolve(ok ? (choice ?? req.choices.find((c) => c.style === "primary")?.id ?? null) : null);
     else req.resolve(ok && text.trim() ? text.trim() : null);
   };
-  const blocked = req.kind === "confirm" ? !!req.requireText && text !== req.requireText : !text.trim();
+  const blocked = req.kind === "confirm" ? !!req.requireText && text !== req.requireText : req.kind === "prompt" && !text.trim();
   const [typeBefore, typeAfter] = t("Type {text} to confirm").split("{text}");
 
   return (
@@ -53,7 +70,8 @@ export function DialogHost() {
         className="modal small-modal"
         onKeyDown={(e) => {
           if (e.key === "Escape") close(false);
-          if (e.key === "Enter" && !blocked) close(true);
+          // A choice is made with its button (Enter on the focused one).
+          if (e.key === "Enter" && !blocked && req.kind !== "choice") close(true);
         }}
       >
         <div className="modal-head">
@@ -65,7 +83,9 @@ export function DialogHost() {
           </button>
         </div>
         <div className="modal-body">
-          {req.kind === "confirm" ? (
+          {req.kind === "choice" ? (
+            <div className="dialog-message">{req.message}</div>
+          ) : req.kind === "confirm" ? (
             <>
               <div className="dialog-message">{req.message}</div>
               {req.requireText && (
@@ -95,14 +115,27 @@ export function DialogHost() {
           <button className="btn btn-ghost" onClick={() => close(false)}>
             {t("Cancel")}
           </button>
-          <button
-            className={`btn ${req.kind === "confirm" && req.danger ? "btn-danger" : "btn-primary"}`}
-            disabled={blocked}
-            autoFocus={req.kind === "confirm" && !req.requireText}
-            onClick={() => close(true)}
-          >
-            {req.confirmLabel}
-          </button>
+          {req.kind === "choice" ? (
+            req.choices.map((c) => (
+              <button
+                key={c.id}
+                className={`btn ${c.style === "danger" ? "btn-danger" : c.style === "primary" ? "btn-primary" : ""}`}
+                autoFocus={c.style === "primary"}
+                onClick={() => close(true, c.id)}
+              >
+                {c.label}
+              </button>
+            ))
+          ) : (
+            <button
+              className={`btn ${req.kind === "confirm" && req.danger ? "btn-danger" : "btn-primary"}`}
+              disabled={blocked}
+              autoFocus={req.kind === "confirm" && !req.requireText}
+              onClick={() => close(true)}
+            >
+              {req.confirmLabel}
+            </button>
+          )}
         </div>
       </div>
     </div>
