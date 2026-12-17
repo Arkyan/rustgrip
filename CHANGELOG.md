@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.1](https://github.com/yazouv/rustgrip/compare/v0.4.0...v0.4.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **release:** build macOS when the Apple signing secrets aren't set ([3228880](https://github.com/yazouv/rustgrip/commit/3228880368eec350b11f907491c37bf2f83ac098))
+* **release:** build macOS when the Apple signing secrets aren't set ([cccaefb](https://github.com/yazouv/rustgrip/commit/cccaefbdb7ecc4bf5fd072c7799f8afdeca6d60a))
+* **release:** keep the Apple secrets in the build step, pass an empty certificate password ([841c2ef](https://github.com/yazouv/rustgrip/commit/841c2ef133d77c7a36ed32f581d493462cf845e1))
+
 ## [0.4.0](https://github.com/yazouv/rustgrip/compare/v0.3.0...v0.4.0) (2026-12-17)
 
 
