@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::super::{CellEdit, KeyValue, Session, TableChanges, TableQuery};
-use super::{Executed, TxState, leading_words, opens_no_transaction};
+use super::{EditTx, Executed, TxState, assumed, edit_tx, leading_words, opens_no_transaction};
 
 const OPEN: Option<TxState> = Some(TxState { open: true, aborted: false });
 const ABORTED: Option<TxState> = Some(TxState { open: true, aborted: true });
@@ -85,6 +85,29 @@ fn leaves_alone_what_cant_run_in_a_transaction() {
     ] {
         assert!(!opens_no_transaction(sql), "{sql}");
     }
+}
+
+#[test]
+fn mysql_state_without_the_server() {
+    // The server says: that's it.
+    assert_eq!(assumed(CLOSED, true), CLOSED);
+    assert_eq!(assumed(OPEN, false), OPEN);
+    // It can't: with autocommit off (Manual mode), each statement opened a transaction.
+    assert_eq!(assumed(None, true), OPEN);
+    assert_eq!(assumed(None, false), None);
+}
+
+#[test]
+fn where_grid_edits_go() {
+    assert!(edit_tx(ABORTED, true).is_err());
+    assert!(edit_tx(ABORTED, false).is_err());
+    assert_eq!(edit_tx(OPEN, false).unwrap(), EditTx::Inside);
+    assert_eq!(edit_tx(OPEN, true).unwrap(), EditTx::Inside);
+    assert_eq!(edit_tx(CLOSED, false).unwrap(), EditTx::OnPool);
+    assert_eq!(edit_tx(None, false).unwrap(), EditTx::OnPool);
+    assert_eq!(edit_tx(CLOSED, true).unwrap(), EditTx::Open { known_closed: true });
+    // Manual mode, state unknown (MySQL without performance_schema): saved anyway.
+    assert_eq!(edit_tx(None, true).unwrap(), EditTx::Open { known_closed: false });
 }
 
 async fn run(s: &Session, sql: &str, manual: bool) -> Executed {
@@ -333,6 +356,30 @@ async fn mysql_transactions() {
         // Back to Auto: autocommit again.
         assert_eq!(ok(label, &s, &format!("DELETE FROM {t} WHERE id = 4"), false).await, CLOSED, "{label}");
         assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f"], "{label}: autocommitted");
+
+        // The server can't say (MySQL without performance_schema, or a user who can't read it).
+        s.tx.blind.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(s.tx_state().await, None, "{label}: unknown");
+        // Manual mode: taken to be open until Commit, which turns autocommit on again...
+        assert_eq!(ok(label, &s, &format!("INSERT INTO {t} VALUES (6, 'j')"), true).await, OPEN, "{label}");
+        assert_eq!(s.end_transaction(true).await.unwrap(), None, "{label}");
+        // ...so back in Auto mode, a statement commits at once.
+        assert_eq!(ok(label, &s, &format!("DELETE FROM {t} WHERE id = 6"), false).await, None, "{label}");
+        assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f"], "{label}: autocommitted");
+        let r = run(&s, "SELECT @@autocommit", false).await;
+        assert_eq!(text(&r.result.results[0].rows[0][0]), "1", "{label}: autocommit on");
+        // Grid edits in Manual mode are saved in a transaction, kept until Rollback.
+        assert_eq!(s.apply_in_console("rustgrip_tx_test", "item", set_v("2", "k"), true).await.unwrap(), 1, "{label}");
+        assert_eq!(s.tx_state().await, OPEN, "{label}");
+        assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f"], "{label}: not committed yet");
+        // Switching to Auto with it open: Auto waits for its end (the UI asks first).
+        assert_eq!(ok(label, &s, "SELECT 1", false).await, OPEN, "{label}");
+        assert_eq!(s.end_transaction(false).await.unwrap(), None, "{label}");
+        assert_eq!(committed(&s, "rustgrip_tx_test", "item").await, ["1=d", "2=f"], "{label}: rolled back");
+        let r = run(&s, "SELECT @@autocommit", false).await;
+        assert_eq!(text(&r.result.results[0].rows[0][0]), "1", "{label}: autocommit on");
+        s.tx.blind.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(s.tx_state().await, CLOSED, "{label}");
 
         ok(label, &s, "DROP DATABASE rustgrip_tx_test", false).await;
         s.close().await;

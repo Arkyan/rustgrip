@@ -14,9 +14,12 @@
 //!   its own transaction with the statement (not with the extended protocol, whose transaction
 //!   starts at Parse, before the statement); an aborted transaction refuses it (25P02).
 //! - MariaDB: `@@in_transaction`, on the console connection.
-//! - MySQL (which has no `@@in_transaction`): the console thread's current transaction event in
-//!   `performance_schema` (`events_transactions_current`, MySQL 8 default), read on the pool. When
-//!   the performance schema is off or that event isn't recorded, the state is unknown.
+//! - MySQL (which has no `@@in_transaction`, in any version): the console thread's current
+//!   transaction event in `performance_schema` (`events_transactions_current`, MySQL 8 default),
+//!   read on the pool. When the performance schema is off, that event isn't recorded or the user
+//!   can't read it (MySQL 5.7, restricted users), the session's own record stands in: while
+//!   Manual mode keeps `autocommit` off, each statement opens a transaction, so one is taken to be
+//!   open until Commit / Rollback; otherwise the state is unknown.
 //! - SQLite: `sqlite3_get_autocommit` of the console connection.
 //! - SQLite over SSH: see `Remote::console_in_transaction`.
 //!
@@ -28,8 +31,9 @@
 //! - MySQL and MariaDB: `SET autocommit = 0`, rather than `START TRANSACTION`: the server then
 //!   opens a new transaction by itself after any `COMMIT`, `ROLLBACK` or statement that commits
 //!   implicitly (DDL), including in the middle of a script, so nothing escapes the mode; and it
-//!   never commits an open transaction, as `START TRANSACTION` would. Back in Auto mode,
-//!   `autocommit` is set to 1 again once no transaction is open (setting it would commit one).
+//!   never commits an open transaction, as `START TRANSACTION` would. Commit / Rollback set
+//!   `autocommit` back to 1 (the next Manual run turns it off again); back in Auto mode, so does
+//!   the next run once no transaction is open (setting it would commit one).
 //!
 //! The console session is shared by the consoles of a connection: so is its transaction.
 
@@ -75,6 +79,40 @@ pub struct TxSlot {
     autocommit_off: AtomicBool,
     /// The last state read.
     last: SyncMutex<Option<TxState>>,
+    /// Tests: MySQL and MariaDB can't say (as without performance_schema).
+    #[cfg(test)]
+    pub(crate) blind: AtomicBool,
+}
+
+/// MySQL's state when the server can't say: while Manual mode keeps `autocommit` off, every
+/// statement opens a transaction (kept until Commit / Rollback, which turn `autocommit` on
+/// again), so one is taken to be open; otherwise unknown.
+pub(crate) fn assumed(read: Option<TxState>, autocommit_off: bool) -> Option<TxState> {
+    read.or(autocommit_off.then_some(OPEN))
+}
+
+/// Where grid edits of a console result are saved.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EditTx {
+    /// In the open transaction.
+    Inside,
+    /// On their own, on the pool (Auto mode, no transaction or unknown).
+    OnPool,
+    /// In a transaction opened for them (Manual mode); `known_closed`: none was open.
+    Open { known_closed: bool },
+}
+
+pub(crate) fn edit_tx(state: Option<TxState>, manual: bool) -> Result<EditTx> {
+    Ok(match state {
+        Some(s) if s.aborted => {
+            return Err(Error::msg(
+                "The console's transaction failed (an error aborted it): roll it back before saving",
+            ));
+        }
+        Some(s) if s.open => EditTx::Inside,
+        _ if !manual => EditTx::OnPool,
+        s => EditTx::Open { known_closed: s.is_some() },
+    })
 }
 
 /// The first words of a script, upper case: blanks and comments are skipped (before and between
@@ -144,7 +182,23 @@ impl Session {
         if self.cursors.is_paused() {
             return None;
         }
-        let state = match &self.backend {
+        let mut state = self.read_tx_state().await;
+        if matches!(self.backend, Backend::MySql { .. }) {
+            state = assumed(state, self.tx.autocommit_off.load(Ordering::SeqCst));
+        }
+        if let Some(s) = state {
+            self.remember(s).await;
+        }
+        state
+    }
+
+    /// The state as the server tells it.
+    async fn read_tx_state(&self) -> Option<TxState> {
+        #[cfg(test)]
+        if matches!(self.backend, Backend::MySql { .. }) && self.tx.blind.load(Ordering::SeqCst) {
+            return None;
+        }
+        match &self.backend {
             Backend::Postgres { pool, console } => {
                 let ConsoleHandle::Postgres(pid) = self.console_handle else { return None };
                 let activity: Option<Option<String>> =
@@ -215,11 +269,7 @@ impl Session {
             Backend::SqliteSsh(remote) => {
                 remote.console_in_transaction().await.map(|open| TxState { open, aborted: false })
             }
-        };
-        if let Some(s) = state {
-            self.remember(s).await;
         }
-        state
     }
 
     /// Keeps the state read; when a transaction ended, Postgres' `search_path`, set inside it,
@@ -306,13 +356,20 @@ impl Session {
 
     /// Auto mode on MySQL: `autocommit` back to 1 if Manual mode turned it off and no
     /// transaction is open (setting it would commit that one: it stays until Commit / Rollback).
+    /// When the server can't say, one is taken to be open (see `assumed`): Commit / Rollback
+    /// turn `autocommit` on again.
     async fn leave_manual(&self) -> Result<()> {
         let Backend::MySql { console, .. } = &self.backend else { return Ok(()) };
         if !self.tx.autocommit_off.load(Ordering::SeqCst) || self.tx_state().await != Some(CLOSED) {
             return Ok(());
         }
-        console.lock().await.execute(sqlx::raw_sql("SET autocommit = 1")).await?;
-        self.tx.autocommit_off.store(false, Ordering::SeqCst);
+        Self::autocommit_on(&mut *console.lock().await, &self.tx).await
+    }
+
+    /// MySQL: `autocommit` back to 1, outside a transaction (else it would commit it).
+    async fn autocommit_on(c: &mut sqlx::MySqlConnection, slot: &TxSlot) -> Result<()> {
+        c.execute(sqlx::raw_sql("SET autocommit = 1")).await?;
+        slot.autocommit_off.store(false, Ordering::SeqCst);
         Ok(())
     }
 
@@ -331,8 +388,17 @@ impl Session {
             Backend::Postgres { console, .. } => {
                 console.lock().await.execute(sqlx::raw_sql(sql)).await.map(|_| ()).map_err(Error::from)
             }
+            // Nothing is open after it: `autocommit` goes back on (Manual mode's next run turns it
+            // off again), so Auto mode never runs in a transaction it can't see.
             Backend::MySql { console, .. } => {
-                console.lock().await.execute(sqlx::raw_sql(sql)).await.map(|_| ()).map_err(Error::from)
+                let mut c = console.lock().await;
+                match c.execute(sqlx::raw_sql(sql)).await {
+                    Ok(_) if self.tx.autocommit_off.load(Ordering::SeqCst) => {
+                        Self::autocommit_on(&mut c, &self.tx).await
+                    }
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(e.into()),
+                }
             }
             Backend::Sqlite { console, .. } => match console.lock().await.execute(sqlx::raw_sql(sql)).await {
                 Ok(_) => Ok(()),
@@ -369,24 +435,20 @@ impl Session {
             let _waiting = self.cursors.wait();
             self.cursors.release_for_query().await.map_err(Error::msg)?;
         }
-        let state = self.tx_state().await;
-        match state {
-            Some(s) if s.aborted => {
-                return Err(Error::msg(
-                    "The console's transaction failed (an error aborted it): roll it back before saving",
-                ));
-            }
-            Some(s) if s.open => {}
-            // Known to be closed (MySQL: START TRANSACTION would commit an open one).
-            Some(_) if manual => {
-                if matches!(self.backend, Backend::MySql { .. }) {
-                    self.begin_manual("").await?; // autocommit = 0, as Manual mode runs
+        match edit_tx(self.tx_state().await, manual)? {
+            EditTx::Inside => {}
+            EditTx::OnPool => return self.apply_on_pool(statements).await,
+            // MySQL: autocommit = 0, as Manual mode runs; then START TRANSACTION only when none is
+            // open (it would commit one). Unknown: the savepoint below opens the transaction (with
+            // autocommit off, the session is in one from its first statement).
+            EditTx::Open { known_closed } if matches!(self.backend, Backend::MySql { .. }) => {
+                self.begin_manual("").await?;
+                if known_closed {
+                    self.begin().await?;
                 }
-                self.begin().await?;
             }
-            Some(_) => return self.apply_on_pool(statements).await,
-            None if !manual => return self.apply_on_pool(statements).await,
-            None => return Err(Error::msg("Couldn't tell whether the console is in a transaction: nothing was saved")),
+            // Postgres, SQLite: BEGIN in an open transaction only warns, or is skipped.
+            EditTx::Open { .. } => self.begin().await?,
         }
 
         macro_rules! apply {
