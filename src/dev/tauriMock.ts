@@ -398,6 +398,10 @@ const handlers: Record<string, (a: any) => unknown> = {
   save_xlsx: ({ path, rows }) => console.info("[mock] save xlsx", path, rows.length),
   ...redisHandlers,
   ...mongoHandlers,
+  // The interface size (appearance.ts): the CSS zoom stands for the WebView zoom.
+  "plugin:webview|set_webview_zoom": ({ value }) => {
+    document.documentElement.style.zoom = value === 1 ? "" : String(value);
+  },
   ...dataCompareHandlers(tables),
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),
 };
@@ -430,6 +434,7 @@ function manyRows(from: number, to: number) {
     return h(args);
   },
   transformCallback: () => 0,
+  metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
 };
 
 export {};

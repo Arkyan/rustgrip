@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Braces, Check, CircleAlert, ClipboardCopy, Minimize2, X } from "lucide-react";
-import { monaco } from "../monaco";
+import { monaco, trackEditorFont } from "../monaco";
 import type { Cell } from "../api";
 import { toast } from "./Toasts";
 import { t } from "../i18n";
@@ -71,8 +71,6 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
       readOnly,
       automaticLayout: true,
       minimap: { enabled: false },
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
-      fontSize: 13,
       lineHeight: 20,
       wordWrap: isJson ? "off" : "on",
       folding: true,
@@ -82,6 +80,7 @@ export function ValueEditor({ column, typeName, value, readOnly, onApply, onClos
       tabSize: 2,
       renderLineHighlight: "line",
     });
+    trackEditorFont(ed, 0, 20);
     editor.current = ed;
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => apply.current());
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => apply.current());

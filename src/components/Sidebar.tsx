@@ -11,7 +11,7 @@ import { dumpSchema, exportTable, importCsv, pickSqlFile } from "../transfer";
 import { dropTable, newTable, renameTable, truncateTable } from "./TableOps";
 import { compareSchema } from "./SchemaCompare";
 import { compareData } from "./DataCompare";
-import { Diff, GitCompareArrows } from "lucide-react";
+import { Diff, GitCompareArrows, Settings } from "lucide-react";
 import { api, isSql, KIND_LABEL, errorMessage, quoteIdent, type ColumnInfo, type ConnectionConfig, type TableInfo } from "../api";
 import { redisApi, type RedisDb } from "../redis";
 import { compactJson, mongoApi, parseJson, type MongoColl, type MongoDb, type MongoIndex } from "../mongo";
@@ -242,6 +242,9 @@ export function Sidebar(p: Props) {
           </button>
           <button className="icon-btn" title={`${t("Theme")}: ${t(THEMES.find((x) => x.id === themePref)?.label ?? "System")}`} aria-label={t("Theme")} onClick={themeMenu}>
             {themePref === "light" ? <Sun size={15} /> : themePref === "dark" ? <Moon size={15} /> : <SunMoon size={15} />}
+          </button>
+          <button className="icon-btn" title={t("Settings ({shortcut})", { shortcut: "Ctrl+," })} aria-label={t("Settings")} onClick={() => commands.emit("settings:open")}>
+            <Settings size={15} />
           </button>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUpCircle, Check, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCommitVertical, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextCursorInput, TextSelect, Undo2, WandSparkles, Workflow, XCircle } from "lucide-react";
+import { ArrowUpCircle, Check, ClipboardCopy, ClipboardPaste, Columns4, Diff, Eye, Gauge, GitCommitVertical, GitCompareArrows, History, KeySquare, Languages, ListTree, Plug, Plus, Search, Settings, ShieldAlert, SquareTerminal, Star, StarPlus, SunMoon, Table, TableProperties, TextCursorInput, TextSelect, Undo2, WandSparkles, Workflow, XCircle } from "lucide-react";
 import { isSql, type ConnectionConfig, type TableInfo } from "../api";
 import type { ConnState, ConsoleTab } from "../App";
 import { schema } from "../schema";
@@ -214,6 +214,7 @@ export function CommandPalette(p: Props) {
           ] as [string, ReactNode, () => void, string?][])
         : []),
       [t("Close all tabs"), <XCircle size={14} />, p.onCloseAll],
+      [t("Settings"), <Settings size={14} />, () => commands.emit("settings:open"), "Ctrl+,"],
       [t("Check for updates"), <ArrowUpCircle size={14} />, () => commands.emit("update:check")],
       [t("Connect all"), <Plug size={14} />, () => p.connections.forEach((c) => p.conn[c.id]?.status !== "connected" && p.onConnect(c.id))],
       [

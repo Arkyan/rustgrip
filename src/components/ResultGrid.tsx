@@ -37,8 +37,9 @@ import { toast } from "./Toasts";
 import { ValueEditor, looksLikeJson } from "./ValueEditor";
 import { t, tn } from "../i18n";
 import { editKey, type Edits } from "../rowEdits";
-import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths } from "../gridWidths";
+import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths, scaleWidths } from "../gridWidths";
 import { ValuePanel } from "./ValuePanel";
+import { gridFontSize, gridRowHeight, useAppearance } from "../appearance";
 import { FORMAT_LABEL, toCsv, toHtml, toInsert, toJson, toMarkdown, toTsv, toUpdate, type CopyFormat, type SqlTarget } from "../gridFormats";
 import { isPasteKey, needsConfirm, parseClipboard, planPaste, type PastePlan } from "../gridPaste";
 import { gridCommands, type GridCommand } from "../gridCommands";
@@ -55,11 +56,10 @@ function readPanel() {
     return false;
   }
 }
-/** Rough width of a cell's text, to tell whether the cell cuts it (then it gets a tooltip). */
+/** Rough width of a cell's text at 12.5 px, to tell whether the cell cuts it (then it gets a tooltip). */
 const CHAR_W = 7.6;
 const TIP_MAX = 600;
 
-const ROW_H = 26;
 const NUM_W = 56;
 
 export type Sort = { col: number; dir: 1 | -1 } | null;
@@ -197,12 +197,25 @@ export function ResultGrid(p: Props) {
     return idx;
   }, [rows, sort, filter, p.onSort]);
 
+  // Row height and font follow the appearance settings (density, monospace font).
+  const look = useAppearance();
+  const rowH = gridRowHeight(look);
+  const charW = (CHAR_W * gridFontSize(look)) / 12.5;
   const virt = useVirtualizer({
     count: mode === "grid" ? view.length : 0,
     getScrollElement: () => scroller.current,
-    estimateSize: () => ROW_H,
+    estimateSize: () => rowH,
     overscan: 20,
   });
+  useEffect(() => virt.measure(), [rowH]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another font size: the columns keep their proportions, widths set by hand included.
+  const fontSize = gridFontSize(look);
+  const lastFontSize = useRef(fontSize);
+  useEffect(() => {
+    const ratio = fontSize / lastFontSize.current;
+    lastFontSize.current = fontSize;
+    if (ratio !== 1) setWidths((ws) => scaleWidths(ws, ratio));
+  }, [fontSize]);
 
   const total = NUM_W + widths.reduce((a, b) => a + b, 0);
 
@@ -1022,7 +1035,7 @@ export function ResultGrid(p: Props) {
                     const json = typeof v === "string" && (v[0] === "{" || v[0] === "[");
                     const text = isDef || v === null ? "" : cellText(v);
                     // Values the cell cuts get a tooltip with (the start of) the whole text.
-                    const cut = text.length * CHAR_W + (json ? 34 : 18) > widths[ci] || text.includes("\n");
+                    const cut = text.length * charW + (json ? 34 : 18) > widths[ci] || text.includes("\n");
                     return (
                       <div
                         key={ci}

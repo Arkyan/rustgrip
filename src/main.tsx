@@ -15,6 +15,7 @@ const [React, ReactDOM, { default: App }, { ErrorBoundary }, { getLang }] = awai
   import("./components/ErrorBoundary"),
   import("./i18n"),
   import("./theme"),
+  import("./appearance"),
   import("./styles.css"),
 ]);
 

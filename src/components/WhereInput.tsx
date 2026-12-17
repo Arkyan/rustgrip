@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { clearEditorContext, monaco, setEditorContext } from "../monaco";
+import { clearEditorContext, monaco, setEditorContext, trackEditorFont } from "../monaco";
 import type { DbKind } from "../api";
 import { monacoTheme } from "../theme";
 
@@ -31,8 +31,6 @@ export function WhereInput({ connId, kind, namespace, table, value, onChange, on
       model,
       theme: monacoTheme(),
       automaticLayout: true,
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
-      fontSize: 12.5,
       lineHeight: 26,
       lineNumbers: "off",
       glyphMargin: false,
@@ -55,6 +53,7 @@ export function WhereInput({ connId, kind, namespace, table, value, onChange, on
       suggest: { showWords: false },
       placeholder: "id > 10 AND name LIKE 'a%'",
     });
+    trackEditorFont(ed, -0.5);
     editor.current = ed;
     ed.addCommand(monaco.KeyCode.Enter, () => cbs.current.onSubmit(ed.getValue().trim()), "!suggestWidgetVisible");
     const sub = ed.onDidChangeModelContent(() => {
