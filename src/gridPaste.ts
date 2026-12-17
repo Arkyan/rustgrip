@@ -71,6 +71,16 @@ export function parseClipboard(text: string): string[][] {
   return parseDelimited(text, null, true);
 }
 
+/** Ctrl/Cmd+V on the grid itself (not in a field inside it). The grid handles the key: WebKit
+ *  (macOS, Linux) sends no `paste` event to a focus that can't be edited. */
+export function isPasteKey(
+  e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean },
+  target: { closest?: (selector: string) => unknown } | null,
+): boolean {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "v") return false;
+  return !target?.closest?.("input, textarea, select, [contenteditable]");
+}
+
 export interface PasteOptions {
   /** View index and column of the selected cell. */
   start: { r: number; c: number };

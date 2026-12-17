@@ -40,7 +40,7 @@ import { editKey, type Edits } from "../rowEdits";
 import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths } from "../gridWidths";
 import { ValuePanel } from "./ValuePanel";
 import { FORMAT_LABEL, toCsv, toHtml, toInsert, toJson, toMarkdown, toTsv, toUpdate, type CopyFormat, type SqlTarget } from "../gridFormats";
-import { needsConfirm, parseClipboard, planPaste, type PastePlan } from "../gridPaste";
+import { isPasteKey, needsConfirm, parseClipboard, planPaste, type PastePlan } from "../gridPaste";
 import { gridCommands, type GridCommand } from "../gridCommands";
 import { GridFooter, useAggregates } from "./GridFooter";
 import { RecordView, TransposedView } from "./RecordView";
@@ -593,6 +593,13 @@ export function ResultGrid(p: Props) {
       selectAll();
       return;
     }
+    // Ctrl/Cmd+V: read the clipboard here. Cancelling the key also cancels the `paste` event
+    // where it would fire (WebView2), so the values are pasted once.
+    if (isPasteKey(e, e.target as HTMLElement)) {
+      e.preventDefault();
+      pasteFromClipboard();
+      return;
+    }
     if (!sel) return;
     const row = view[sel.r];
     if (row === undefined) return;
@@ -907,6 +914,7 @@ export function ResultGrid(p: Props) {
         tabIndex={0}
         onKeyDown={onKey}
         onFocus={() => gridCommands.focus(registration)}
+        // Paste from elsewhere than the keyboard (the window's Edit menu): Ctrl/Cmd+V is `onKey`'s.
         onPaste={(e) => {
           if (editing || (e.target as HTMLElement).closest("input, textarea")) return;
           e.preventDefault();

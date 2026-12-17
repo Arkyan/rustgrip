@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsConfirm, parseClipboard, parseDelimited, planPaste, type PasteOptions } from "./gridPaste";
+import { isPasteKey, needsConfirm, parseClipboard, parseDelimited, planPaste, type PasteOptions } from "./gridPaste";
 import { editKey, withEdits } from "./rowEdits";
 
 describe("parsing the clipboard", () => {
@@ -56,6 +56,25 @@ describe("parsing the clipboard", () => {
       ["a", "b"],
       ["c", ""],
     ]);
+  });
+});
+
+describe("the paste key", () => {
+  const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }>) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, ...mods });
+  const grid = { closest: () => null };
+
+  it("is Ctrl+V or Cmd+V on the grid", () => {
+    expect(isPasteKey(key("v", { ctrlKey: true }), grid)).toBe(true);
+    expect(isPasteKey(key("V", { metaKey: true }), grid)).toBe(true);
+    expect(isPasteKey(key("v", { ctrlKey: true }), null)).toBe(true);
+    expect(isPasteKey(key("v", {}), grid)).toBe(false);
+    expect(isPasteKey(key("v", { ctrlKey: true, altKey: true }), grid)).toBe(false);
+    expect(isPasteKey(key("c", { ctrlKey: true }), grid)).toBe(false);
+  });
+
+  it("is left to a field inside the grid", () => {
+    const input = { closest: (s: string) => (s.includes("input") ? {} : null) };
+    expect(isPasteKey(key("v", { ctrlKey: true }), input)).toBe(false);
   });
 });
 
