@@ -61,6 +61,9 @@ enum Out {
     Null,
     /// Numeric literal, already valid in SQL and JSON.
     Raw(String),
+    /// A float's literal (shortest round-trip form): a number to Excel whatever its digits, as
+    /// the value is binary already (unlike an exact decimal, which `Raw` keeps).
+    Float(String),
     Bool(bool),
     Text(String),
     Bytes(Vec<u8>),
@@ -73,7 +76,7 @@ fn float_out(v: f64) -> Out {
     // Very large or small values in exponent form: written out in full they'd take hundreds of
     // digits, which MySQL reads as a DECIMAL literal capped at 65 digits (1e300 came back 1e65).
     let a = v.abs();
-    if a != 0.0 && !(1e-5..1e16).contains(&a) { Out::Raw(format!("{v:e}")) } else { Out::Raw(v.to_string()) }
+    if a != 0.0 && !(1e-5..1e16).contains(&a) { Out::Float(format!("{v:e}")) } else { Out::Float(v.to_string()) }
 }
 
 macro_rules! export_cascade {
@@ -197,7 +200,7 @@ impl Formatter {
     fn sql_literal(&self, v: Out) -> String {
         match v {
             Out::Null => "NULL".into(),
-            Out::Raw(s) => s,
+            Out::Raw(s) | Out::Float(s) => s,
             Out::Bool(b) => match (self.dialect, b) {
                 (Dialect::Sqlite, true) => "1".into(),
                 (Dialect::Sqlite, false) => "0".into(),
@@ -219,7 +222,7 @@ impl Formatter {
     fn csv_field(v: Out) -> String {
         let s = match v {
             Out::Null => return String::new(),
-            Out::Raw(s) | Out::Text(s) => s,
+            Out::Raw(s) | Out::Float(s) | Out::Text(s) => s,
             Out::Bool(b) => b.to_string(),
             Out::Bytes(b) => format!("0x{}", hex(&b)),
         };
@@ -238,7 +241,7 @@ impl Formatter {
         match v {
             Out::Null => serde_json::Value::Null,
             // Keep exact numbers; fall back to a string when JSON numbers would round them.
-            Out::Raw(s) => match serde_json::from_str::<serde_json::Value>(&s) {
+            Out::Raw(s) | Out::Float(s) => match serde_json::from_str::<serde_json::Value>(&s) {
                 Ok(serde_json::Value::Number(n)) if n.to_string() == s => serde_json::Value::Number(n),
                 _ => serde_json::Value::String(s),
             },
@@ -305,6 +308,7 @@ fn xlsx_cell(v: Out) -> xlsx::XCell {
     match v {
         Out::Null => xlsx::XCell::Null,
         Out::Raw(s) => xlsx::XCell::Number(s),
+        Out::Float(s) => s.parse().map_or(xlsx::XCell::Text(s), xlsx::XCell::Float),
         Out::Bool(b) => xlsx::XCell::Bool(b),
         Out::Text(s) => xlsx::XCell::Text(s),
         Out::Bytes(b) => xlsx::XCell::Text(format!("0x{}", hex(&b))),
@@ -988,7 +992,7 @@ mod format_tests {
     #[test]
     fn floats_keep_their_value_in_a_short_form() {
         let raw = |v: f64| match float_out(v) {
-            Out::Raw(s) => s,
+            Out::Float(s) => s,
             _ => panic!("{v}"),
         };
         assert_eq!(raw(0.1), "0.1");

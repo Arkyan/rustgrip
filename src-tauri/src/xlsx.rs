@@ -26,12 +26,15 @@ pub enum XCell {
     Null,
     /// A number, as text (exact): written as a number when Excel can hold it, else as text.
     Number(String),
+    /// A float (DOUBLE, REAL...): always a number, as Excel's own values are doubles too.
+    Float(f64),
     Bool(bool),
     Text(String),
 }
 
 /// Whether Excel keeps this number exactly: a plain decimal literal of at most 15 significant
-/// digits (Excel's precision). Longer ones (big integers, wide decimals) stay text.
+/// digits (Excel's precision). Longer ones (big integers, wide decimals) stay text. Only for
+/// exact values: a float is written as a number whatever its digits (see `XCell::Float`).
 pub fn excel_number(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = usize::from(b.first() == Some(&b'-'));
@@ -70,6 +73,13 @@ pub fn excel_number(s: &str) -> bool {
     }
     let significant = digits.trim_start_matches('0').trim_end_matches('0').len();
     i == b.len() && significant <= 15 && s.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// A float as an `xsd:double` literal, the shortest that reads back to it: exponent form for very
+/// large or small values, which written out in full would take hundreds of digits.
+fn float_literal(v: f64) -> String {
+    let a = v.abs();
+    if a != 0.0 && !(1e-5..1e16).contains(&a) { format!("{v:e}") } else { v.to_string() }
 }
 
 /// Column types whose text values are numbers (decimals, big integers), as in the grid.
@@ -395,6 +405,16 @@ impl Workbook {
                     xml.push_str(&format!(r#"<c r="{at}"><v>{n}</v></c>"#));
                     n.len()
                 }
+                XCell::Float(v) if v.is_finite() => {
+                    let n = float_literal(v);
+                    xml.push_str(&format!(r#"<c r="{at}"><v>{n}</v></c>"#));
+                    n.len().min(17)
+                }
+                XCell::Float(v) => {
+                    let s = v.to_string();
+                    xml.push_str(&format!(r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{s}</t></is></c>"#));
+                    s.len()
+                }
                 XCell::Number(s) | XCell::Text(s) => {
                     xml.push_str(&format!(
                         r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
@@ -452,6 +472,8 @@ pub fn json_cell(v: serde_json::Value, type_name: &str) -> XCell {
     match v {
         serde_json::Value::Null => XCell::Null,
         serde_json::Value::Bool(b) => XCell::Bool(b),
+        // Integers stay exact (text past 15 digits); a JSON double was a float already.
+        serde_json::Value::Number(n) if n.is_f64() => n.as_f64().map_or(XCell::Null, XCell::Float),
         serde_json::Value::Number(n) => XCell::Number(n.to_string()),
         serde_json::Value::String(s) if numeric_type(type_name) => XCell::Number(s),
         serde_json::Value::String(s) => XCell::Text(s),
@@ -608,6 +630,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn floats_are_numbers_whatever_their_digits() {
+        let mut wb = Workbook::new("t", ["a", "b", "c", "d", "e"].map(String::from).to_vec()).unwrap();
+        wb.row(vec![
+            XCell::Float(0.1 + 0.2),
+            XCell::Float(std::f64::consts::PI),
+            XCell::Float(1e300),
+            XCell::Float(f64::NAN),
+            XCell::Number("0.30000000000000004".into()),
+        ])
+        .unwrap();
+        let mut bytes = wb.take();
+        bytes.extend(wb.finish().unwrap());
+        let parts = unzip(&bytes);
+        let sheet = part(&parts, SHEET);
+        assert!(sheet.contains(r#"<c r="A2"><v>0.30000000000000004</v></c>"#), "{sheet}");
+        assert!(sheet.contains(r#"<c r="B2"><v>3.141592653589793</v></c>"#), "{sheet}");
+        assert!(sheet.contains(r#"<c r="C2"><v>1e300</v></c>"#), "{sheet}");
+        assert!(sheet.contains(r#"<c r="D2" t="inlineStr"><is><t xml:space="preserve">NaN</t></is></c>"#), "{sheet}");
+        assert!(sheet.contains(r#"<c r="E2" t="inlineStr">"#), "an exact decimal past 15 digits stays text: {sheet}");
+    }
+
+    #[test]
     fn names_and_columns() {
         assert_eq!(column_name(0), "A");
         assert_eq!(column_name(25), "Z");
@@ -627,8 +671,13 @@ pub(crate) mod tests {
         let col = |n: &str, t: &str| ResultColumn { name: n.into(), type_name: t.into() };
         write_result(
             path.to_str().unwrap(),
-            vec![col("id", "BIGINT"), col("price", "DECIMAL(10,2)"), col("code", "TEXT")],
-            vec![vec![serde_json::json!(1), serde_json::json!("19.90"), serde_json::json!("007")]],
+            vec![col("id", "BIGINT"), col("price", "DECIMAL(10,2)"), col("code", "TEXT"), col("ratio", "DOUBLE")],
+            vec![vec![
+                serde_json::json!(1),
+                serde_json::json!("19.90"),
+                serde_json::json!("007"),
+                serde_json::json!(0.1 + 0.2),
+            ]],
         )
         .unwrap();
         let parts = unzip(&std::fs::read(&path).unwrap());
@@ -638,6 +687,7 @@ pub(crate) mod tests {
             sheet.contains(r#"<c r="C2" t="inlineStr"><is><t xml:space="preserve">007</t></is></c>"#),
             "text stays text"
         );
+        assert!(sheet.contains(r#"<c r="D2"><v>0.30000000000000004</v></c>"#), "a double is a number: {sheet}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

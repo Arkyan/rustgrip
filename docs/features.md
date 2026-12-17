@@ -275,9 +275,10 @@ Open it with *Compare schema with…* in a schema's menu, or from the command pa
 **Export** a table (following its `WHERE` filter) to CSV, JSON, SQL `INSERT`s or Excel; the backend streams it to the
 file. Console results can be saved as CSV, JSON, SQL `INSERT`s, Markdown, HTML or Excel.
 
-**Excel** (`.xlsx`): one sheet, a bold frozen header row, columns sized to their first values. Numbers are written
-as numbers when Excel holds them exactly (15 significant digits), else as text, like big integers; NULL leaves the
-cell empty. A sheet holds at most 1,048,575 rows: past that, the export stops with an error (use CSV).
+**Excel** (`.xlsx`): one sheet, a bold frozen header row, columns sized to their first values. Floating-point values
+(`DOUBLE`, `REAL`...) are numbers. Exact ones (integers, decimals) are numbers when Excel holds them exactly (15
+significant digits), else text, like big integers; NULL leaves the cell empty. A sheet holds at most 1,048,575
+rows: past that, the export stops with an error (use CSV).
 
 *CSV (safe for Excel)* puts a `'` before text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return,
 so a spreadsheet doesn't run them as formulas. Numbers are left alone.
