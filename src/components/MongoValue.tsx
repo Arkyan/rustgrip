@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, CircleAlert, ClipboardCopy, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { errorMessage } from "../api";
 import { docOf, prettyDoc, shellText, typeName, type BVal } from "../mongo";
-import { monaco } from "../monaco";
+import { monaco, trackEditorFont } from "../monaco";
 import { monacoTheme } from "../theme";
 import { toast } from "./Toasts";
 import { t, translateBackend } from "../i18n";
@@ -119,8 +119,6 @@ export function MongoDocEditor({ title, original, initial, onSave, onReload, onC
       theme: monacoTheme(),
       automaticLayout: true,
       minimap: { enabled: false },
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
-      fontSize: 13,
       lineHeight: 20,
       folding: true,
       showFoldingControls: "always",
@@ -128,6 +126,7 @@ export function MongoDocEditor({ title, original, initial, onSave, onReload, onC
       padding: { top: 10 },
       tabSize: 2,
     });
+    trackEditorFont(ed, 0, 20);
     editor.current = ed;
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => save.current());
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save.current());

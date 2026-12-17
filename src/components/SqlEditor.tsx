@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
-import { monaco, setEditorContext, setEditorKind } from "../monaco";
+import { monaco, setEditorContext, setEditorKind, trackEditorFont } from "../monaco";
 import { statementAt } from "../sql";
 import { statementAt as mongoStatementAt } from "../mongo";
 import type { DbKind } from "../api";
@@ -164,8 +164,6 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
       theme: monacoTheme(),
       automaticLayout: true,
       minimap: { enabled: false },
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
-      fontSize: 13.5,
       lineHeight: 21,
       fontLigatures: true,
       padding: { top: 10 },
@@ -180,6 +178,7 @@ export function SqlEditor({ ref, tab, kind, onChange, onRun }: Props) {
       suggest: { showWords: false },
       model: null,
     });
+    trackEditorFont(ed, 0.5, 21);
     editor.current = ed;
     flash.current = ed.createDecorationsCollection();
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => actions.current.runCurrent());

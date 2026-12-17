@@ -7,6 +7,7 @@ import { buildCompletions, expandStar, type Need, type SchemaLookup, type Sugges
 import { t } from "./i18n";
 import { REDIS_COMMANDS, commandNames, commandOf, splitRedisLine, subcommands } from "./redisCommands";
 import { monacoTheme, onThemeChange } from "./theme";
+import { accentColors, editorFont, getAppearance, onAppearanceChange } from "./appearance";
 import { FORMAT_INDENT, getKeywordCase } from "./formatPrefs";
 import { toast } from "./components/Toasts";
 import type { DbKind } from "./api";
@@ -16,64 +17,100 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 // Handy for poking at editors from devtools.
 if (import.meta.env.DEV) (window as unknown as { monaco: typeof monaco }).monaco = monaco;
 
-monaco.editor.defineTheme("rustgrip-dark", {
-  base: "vs-dark",
-  inherit: true,
-  rules: [
-    { token: "keyword", foreground: "FF9E64", fontStyle: "bold" },
-    { token: "operator", foreground: "89DDFF" },
-    { token: "string", foreground: "9ECE6A" },
-    { token: "number", foreground: "E0AF68" },
-    { token: "comment", foreground: "5C6370", fontStyle: "italic" },
-    { token: "predefined", foreground: "7AA2F7" },
-    { token: "identifier.quote", foreground: "C0CAF5" },
-  ],
-  colors: {
-    "editor.background": "#14161B",
-    "editor.foreground": "#D4D7DE",
-    "editorLineNumber.foreground": "#3B404D",
-    "editorLineNumber.activeForeground": "#8A90A0",
-    "editor.lineHighlightBackground": "#1B1E25",
-    "editor.selectionBackground": "#F9731633",
-    "editorCursor.foreground": "#F97316",
-    "editorWidget.background": "#1B1E25",
-    "editorSuggestWidget.background": "#1B1E25",
-    "editorSuggestWidget.selectedBackground": "#2A2E38",
-    "editorIndentGuide.background1": "#22252D",
-    "scrollbarSlider.background": "#ffffff14",
-  },
-});
+/** The themes, with the cursor and the selection in the accent color (appearance.ts). */
+function defineThemes() {
+  const dark = accentColors(getAppearance(), "dark").accent;
+  const light = accentColors(getAppearance(), "light").accent;
+  monaco.editor.defineTheme("rustgrip-dark", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "keyword", foreground: "FF9E64", fontStyle: "bold" },
+      { token: "operator", foreground: "89DDFF" },
+      { token: "string", foreground: "9ECE6A" },
+      { token: "number", foreground: "E0AF68" },
+      { token: "comment", foreground: "5C6370", fontStyle: "italic" },
+      { token: "predefined", foreground: "7AA2F7" },
+      { token: "identifier.quote", foreground: "C0CAF5" },
+    ],
+    colors: {
+      "editor.background": "#14161B",
+      "editor.foreground": "#D4D7DE",
+      "editorLineNumber.foreground": "#3B404D",
+      "editorLineNumber.activeForeground": "#8A90A0",
+      "editor.lineHighlightBackground": "#1B1E25",
+      "editor.selectionBackground": `${dark}33`,
+      "editorCursor.foreground": dark,
+      "editorWidget.background": "#1B1E25",
+      "editorSuggestWidget.background": "#1B1E25",
+      "editorSuggestWidget.selectedBackground": "#2A2E38",
+      "editorIndentGuide.background1": "#22252D",
+      "scrollbarSlider.background": "#ffffff14",
+    },
+  });
 
-monaco.editor.defineTheme("rustgrip-light", {
-  base: "vs",
-  inherit: true,
-  rules: [
-    { token: "keyword", foreground: "C2410C", fontStyle: "bold" },
-    { token: "operator", foreground: "0E7490" },
-    { token: "string", foreground: "3F7A12" },
-    { token: "number", foreground: "A15C07" },
-    { token: "comment", foreground: "6B7280", fontStyle: "italic" },
-    { token: "predefined", foreground: "1D4ED8" },
-    { token: "identifier.quote", foreground: "4338CA" },
-  ],
-  colors: {
-    "editor.background": "#FFFFFF",
-    "editor.foreground": "#1F2329",
-    "editorLineNumber.foreground": "#A3A9B5",
-    "editorLineNumber.activeForeground": "#4B5260",
-    "editor.lineHighlightBackground": "#F4F5F7",
-    "editor.selectionBackground": "#F9731633",
-    "editorCursor.foreground": "#C2410C",
-    "editorWidget.background": "#FFFFFF",
-    "editorSuggestWidget.background": "#FFFFFF",
-    "editorSuggestWidget.selectedBackground": "#E6E8EC",
-    "editorIndentGuide.background1": "#E6E8EC",
-    "scrollbarSlider.background": "#0000001f",
-  },
-});
+  monaco.editor.defineTheme("rustgrip-light", {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "keyword", foreground: "C2410C", fontStyle: "bold" },
+      { token: "operator", foreground: "0E7490" },
+      { token: "string", foreground: "3F7A12" },
+      { token: "number", foreground: "A15C07" },
+      { token: "comment", foreground: "6B7280", fontStyle: "italic" },
+      { token: "predefined", foreground: "1D4ED8" },
+      { token: "identifier.quote", foreground: "4338CA" },
+    ],
+    colors: {
+      "editor.background": "#FFFFFF",
+      "editor.foreground": "#1F2329",
+      "editorLineNumber.foreground": "#A3A9B5",
+      "editorLineNumber.activeForeground": "#4B5260",
+      "editor.lineHighlightBackground": "#F4F5F7",
+      "editor.selectionBackground": `${light}33`,
+      "editorCursor.foreground": light,
+      "editorWidget.background": "#FFFFFF",
+      "editorSuggestWidget.background": "#FFFFFF",
+      "editorSuggestWidget.selectedBackground": "#E6E8EC",
+      "editorIndentGuide.background1": "#E6E8EC",
+      "scrollbarSlider.background": "#0000001f",
+    },
+  });
+}
 
+defineThemes();
 monaco.editor.setTheme(monacoTheme());
 onThemeChange(() => monaco.editor.setTheme(monacoTheme()));
+
+/** Each editor keeps its size relative to the base size, and its line height in proportion. */
+const fontOffsets = new WeakMap<monaco.editor.ICodeEditor, { offset: number; lineHeight?: number }>();
+const fontOptions = (f: { offset: number; lineHeight?: number }) => {
+  const font = editorFont(f.offset);
+  // lineHeight is the editor's at the default size (13 px): it grows and shrinks with the font.
+  return f.lineHeight ? { ...font, lineHeight: Math.round((f.lineHeight * font.fontSize) / (13 + f.offset)) } : font;
+};
+let lastFont = editorFont(0).fontFamily + editorFont(0).fontSize;
+onAppearanceChange(() => {
+  defineThemes();
+  monaco.editor.setTheme(monacoTheme());
+  const font = editorFont(0).fontFamily + editorFont(0).fontSize;
+  if (font === lastFont) return;
+  lastFont = font;
+  for (const ed of monaco.editor.getEditors()) {
+    const f = fontOffsets.get(ed);
+    if (f) ed.updateOptions(fontOptions(f));
+  }
+  monaco.editor.remeasureFonts();
+});
+
+/** Gives a new editor the monospace font, `offset` px from the base size, and keeps it up to date.
+ *  With `lineHeight` (its value at the default size) the line height follows the font size;
+ *  without, the editor keeps its own. */
+export function trackEditorFont(ed: monaco.editor.ICodeEditor, offset: number, lineHeight?: number) {
+  const f = { offset, lineHeight };
+  fontOffsets.set(ed, f);
+  ed.updateOptions(fontOptions(f));
+}
 
 /** Which connection/namespace the focused editor belongs to; drives completion. */
 const editorContext = new Map<string, { connId: string | null; namespace: string | null; table?: string }>();

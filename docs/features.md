@@ -404,7 +404,11 @@ import and export, sharding and cluster administration, GridFS browsing, change 
   command palette.
 - **Themes**: dark and light. The app follows the system theme, live, or you pick one with the theme button or the
   command palette.
-- **Saved on disk**: open consoles and their SQL, the query history, favorites, theme, language and layout are
+- **Settings** (`Ctrl+,`, the gear button or the command palette): theme and language, plus the accent color
+  (eight, each tuned for both themes), the corners (sharp, slight, rounded), the density (compact, normal,
+  comfortable: rows of the tree, the grid, tabs and toolbars), the interface size (80 to 150 %) and the monospace
+  font and size of the editors and the result grid. Changes apply at once.
+- **Saved on disk**: open consoles and their SQL, the query history, favorites, theme, language, appearance settings and layout are
   saved in `ui-state.json`, next to `connections.json` in the config folder. They survive a cleared WebView cache,
   and are the same in every build of the app (dev or installed).
 - **Errors stay in their tab**: an error in a tab shows in that tab instead of blanking the window.

@@ -14,6 +14,7 @@ import { CompareHost, type CompareRef } from "./components/SchemaCompare";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { commands, history } from "./history";
 import { CommandPalette } from "./components/CommandPalette";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { disposeModel } from "./components/SqlEditor";
 import type { QbQuery } from "./queryBuilder";
 import { t, tn, useLang } from "./i18n";
@@ -633,6 +634,8 @@ export default function App() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => commands.on("palette:open", () => setPaletteOpen(true)), []);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => commands.on("settings:open", () => setSettingsOpen(true)), []);
   useEffect(() => {
     // Capture phase: Ctrl+K must win over the SQL editor's own Ctrl+K chords.
     const onKey = (e: KeyboardEvent) => {
@@ -661,6 +664,9 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === "n" && e.shiftKey) {
         e.preventDefault();
         setDialog({ editing: null });
+      } else if (mod && !e.shiftKey && !e.altKey && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -726,6 +732,7 @@ export default function App() {
       {dialog && (
         <ConnectionDialog editing={dialog.editing} preset={dialog.preset} folders={folders} onClose={() => setDialog(null)} onSaved={saved} />
       )}
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {paletteOpen && (
         <CommandPalette
           connections={connections}

@@ -12,6 +12,7 @@ import { t, tn } from "../i18n";
 import { editKey, type Edits } from "../rowEdits";
 import { canvasMeasure, cellText, fitWidth, FIT_ROWS, initialWidths } from "../gridWidths";
 import { ValuePanel } from "./ValuePanel";
+import { gridFontSize, gridRowHeight, useAppearance } from "../appearance";
 
 const PANEL_KEY = "rustgrip.valuePanel";
 function readPanel() {
@@ -21,11 +22,10 @@ function readPanel() {
     return false;
   }
 }
-/** Rough width of a cell's text, to tell whether the cell cuts it (then it gets a tooltip). */
+/** Rough width of a cell's text at 12.5 px, to tell whether the cell cuts it (then it gets a tooltip). */
 const CHAR_W = 7.6;
 const TIP_MAX = 600;
 
-const ROW_H = 26;
 const NUM_W = 56;
 
 export type Sort = { col: number; dir: 1 | -1 } | null;
@@ -126,12 +126,25 @@ export function ResultGrid(p: Props) {
     return idx;
   }, [rows, sort, filter, p.onSort]);
 
+  // Row height and font follow the appearance settings (density, monospace font).
+  const look = useAppearance();
+  const rowH = gridRowHeight(look);
+  const charW = (CHAR_W * gridFontSize(look)) / 12.5;
   const virt = useVirtualizer({
     count: view.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => ROW_H,
+    estimateSize: () => rowH,
     overscan: 20,
   });
+  useEffect(() => virt.measure(), [rowH]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another font: the widths fitted to the text are refitted.
+  const fontKey = `${look.monoFont}/${look.monoSize}`;
+  const lastFont = useRef(fontKey);
+  useEffect(() => {
+    if (lastFont.current === fontKey) return;
+    lastFont.current = fontKey;
+    setWidths(initialWidths(columns, rows, canvasMeasure, iconsOf));
+  }, [fontKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = NUM_W + widths.reduce((a, b) => a + b, 0);
 
@@ -544,7 +557,7 @@ export function ResultGrid(p: Props) {
                     const json = typeof v === "string" && (v[0] === "{" || v[0] === "[");
                     const text = isDef || v === null ? "" : cellText(v);
                     // Values the cell cuts get a tooltip with (the start of) the whole text.
-                    const cut = text.length * CHAR_W + (json ? 34 : 18) > widths[ci] || text.includes("\n");
+                    const cut = text.length * charW + (json ? 34 : 18) > widths[ci] || text.includes("\n");
                     return (
                       <div
                         key={ci}
