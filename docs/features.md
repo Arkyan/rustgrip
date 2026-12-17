@@ -135,7 +135,32 @@ selection for its dialect, with [sql-formatter](https://github.com/sql-formatter
 ## Results
 
 - A virtualized grid: tens of thousands of rows stay smooth. Sorting, filtering, resizable columns, keyboard
-  navigation, copy as TSV or CSV.
+  navigation.
+- **Select cells** like in a spreadsheet: `Shift`+click or `Shift`+arrows for a block, `Ctrl`+click for more rows,
+  `Ctrl`+click on a header or `Ctrl+Space` for a column, `Shift+Space` for whole rows, `Ctrl+A` for everything.
+  `Ctrl+C` copies the cells as TSV, ready to paste in a spreadsheet.
+- **Aggregates of the selection**: with several cells selected, the footer shows their count, the NULLs, and the
+  sum, average, min and max of the numbers. Click one to copy it.
+  - Integers are summed exactly, even past 2^53; decimals are shown to 15 significant digits.
+  - They are computed over the rows loaded: *over loaded rows* says so when the result (or the table) has more.
+    A selection of a whole big column is added up in slices, without blocking the grid.
+- **Record view** (`Ctrl+Alt+R`): the selected row as a form, each column with its type and value; previous and next
+  row with the buttons or `PageUp` / `PageDown`, fields with the arrows. It edits like the grid where the grid can
+  be edited (table tabs, editable results), and is read-only elsewhere.
+- **Transposed** (`Ctrl+Alt+T`): the rows as columns, the columns as rows (read-only; `Enter` or a double-click opens
+  the record view of that row). Again to go back to the grid.
+- **Copy as** (the toolbar's *Copy as*, the context menu or `Ctrl+Alt+C`): TSV, CSV, SQL `INSERT`, SQL `UPDATE`,
+  JSON, Markdown or HTML.
+  - The selected cells (a single cell: its whole row); from the toolbar with one cell selected, every row shown.
+  - `INSERT`s go into the table the result comes from (its computed columns left out), else into `my_table`;
+    identifiers and strings are quoted for the connection's database. `UPDATE`s are offered where the grid can be
+    edited: one per row, on its key as read, setting the selected columns.
+  - JSON is an array of objects: numbers stay numbers, NULL is `null`, JSON columns are embedded as JSON, and
+    integers past 2^53 (or decimals past 15 digits) are strings so a JavaScript reader doesn't round them.
+  - Binary values become hex literals in SQL; a value the grid only holds the start of (over 32 bytes) is written
+    `NULL /* n bytes not loaded */` in an `INSERT` rather than cut, and left out of an `UPDATE` (a comment after the
+    statement names it), so running it never erases the value.
+  - HTML is also put on the clipboard as rich text: pasted in a mail or a document, it is a table.
 - **Large results**: a console result shows its first 10 000 rows. *Load more* reads the next 10 000, *Load all*
   reads the rest page by page (it asks before going past 200 000 rows, and Stop keeps the rest available).
   - The query is not run again: its rows keep streaming on the console's connection, so the pages are the same
@@ -166,7 +191,14 @@ Clicking a table opens its data: pages of 500 rows, sorting on the server, and a
   key. If a row no longer matches exactly, nothing is saved. Tables without a primary key can only get new rows.
 - **Cell editors**: date, datetime, timestamp and time pickers (with a "now" button). JSON cells (JSON columns, or
   text that is valid JSON) open an editor with highlighting, folding, Format / Minify and live validation.
-- **Context menu** (right-click a cell): editor, NULL, copy, add or delete rows.
+- **Paste rows** (`Ctrl+V`): TSV or CSV from the clipboard (Excel, another grid, *Copy as*) fills the cells from the
+  selected one, as pending changes saved with `Ctrl+S`. Rows past the last one are added as new rows; an empty
+  field is NULL, or leaves a new row's cell to its DEFAULT. A first line naming the columns is skipped, and one
+  value pasted over several selected cells fills them all. Quotes are read as Excel writes them (a field quoted
+  whole); text that merely starts with a quote is pasted as it is. A preview asks first when the paste is large,
+  when the values don't fit the columns, or when some fall on read-only cells (skipped). Editable console results
+  take pastes too, on their loaded rows.
+- **Context menu** (right-click a cell): editor, NULL, copy, copy as, paste, record view, add or delete rows.
 - **Foreign keys**: a value that references another table gets an arrow to the row it points to (`Ctrl+B`).
   Right-click a key to see the rows that point to it.
 
@@ -240,8 +272,13 @@ Open it with *Compare schema with…* in a schema's menu, or from the command pa
 
 ## Export, import and dumps
 
-**Export** a table (following its `WHERE` filter) to CSV, JSON or SQL `INSERT`s; the backend streams it to the file.
-Console results can be saved as CSV or JSON.
+**Export** a table (following its `WHERE` filter) to CSV, JSON, SQL `INSERT`s or Excel; the backend streams it to the
+file. Console results can be saved as CSV, JSON, SQL `INSERT`s, Markdown, HTML or Excel.
+
+**Excel** (`.xlsx`): one sheet, a bold frozen header row, columns sized to their first values. Floating-point values
+(`DOUBLE`, `REAL`...) are numbers. Exact ones (integers, decimals) are numbers when Excel holds them exactly (15
+significant digits), else text, like big integers; NULL leaves the cell empty. A sheet holds at most 1,048,575
+rows: past that, the export stops with an error (use CSV).
 
 *CSV (safe for Excel)* puts a `'` before text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return,
 so a spreadsheet doesn't run them as formulas. Numbers are left alone.

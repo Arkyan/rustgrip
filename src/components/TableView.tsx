@@ -11,7 +11,7 @@ import { exportTable, importCsv } from "../transfer";
 import { StructureEditor } from "./StructureEditor";
 import { DdlView } from "./DdlView";
 import { locale, t, tn } from "../i18n";
-import { buildChanges, isBinaryType, pendingCount as countPending, savedSummary, toggleRows, withEdit } from "../rowEdits";
+import { buildChanges, isBinaryType, pendingCount as countPending, savedSummary, toggleRows, withEdit, withEdits } from "../rowEdits";
 import { PendingBar, useSaveShortcut } from "./PendingBar";
 
 const PAGE = 500;
@@ -311,6 +311,7 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
               { label: exportAs(t("CSV (safe for Excel)")), icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "csv", filter, true) },
               { label: exportAs("JSON"), icon: <Braces size={13} />, run: () => exportTable(connId, namespace, table, "json", filter) },
               { label: exportAs("SQL INSERTs"), icon: <FileCode size={13} />, run: () => exportTable(connId, namespace, table, "sql", filter) },
+              { label: exportAs("Excel (.xlsx)"), icon: <FileSpreadsheet size={13} />, run: () => exportTable(connId, namespace, table, "xlsx", filter) },
               "-",
               { label: t("Import CSV…"), icon: <FileUp size={13} />, run: () => importCsv({ connId, namespace, table }) },
             ]);
@@ -393,6 +394,12 @@ export function TableView({ connId, kind, mode, onModeChange, initialFilter, onO
           }
           rowOffset={offset}
           keyColumns={keyColumns}
+          sqlTarget={{ kind, table, columns: columnNames, key: noKey ? null : pkNames }}
+          onPaste={(cells, addRows) => {
+            if (addRows) setNewRows((n) => n + addRows);
+            setEdits((prev) => withEdits(prev, cells, (r) => (r < base ? loaded!.rows[r] : undefined)));
+          }}
+          partial={total !== null ? total > shown : shown >= PAGE}
           status={
             <span className="muted small">
               {fmtMs(loaded!.elapsedMs)} · {t("type to edit · Alt+Ins add · Del delete · Ctrl+Alt+N NULL")}

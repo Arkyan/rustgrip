@@ -4571,6 +4571,7 @@ dependencies = [
  "bson",
  "chrono",
  "csv",
+ "flate2",
  "futures-util",
  "keyring",
  "libsqlite3-sys",

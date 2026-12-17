@@ -325,7 +325,7 @@ export const api = {
   tableDdl: (id: string, namespace: string, table: string) => invoke<string>("table_ddl", { id, namespace, table }),
   exportTable: (
     id: string,
-    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql"; path: string; safeCsv?: boolean },
+    request: { namespace: string; table: string; filter: string | null; format: "csv" | "json" | "sql" | "xlsx"; path: string; safeCsv?: boolean },
   ) => invoke<number>("export_table", { id, request }),
   dumpSchema: (id: string, namespace: string, path: string, includeData: boolean) =>
     invoke<number>("dump_schema", { id, namespace, path, includeData }),
@@ -333,6 +333,8 @@ export const api = {
   importCsv: (id: string, request: CsvImport) => invoke<number>("import_csv", { id, request }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   saveTextFile: (path: string, contents: string) => invoke<void>("save_text_file", { path, contents }),
+  /** A result in memory as an Excel workbook (numbers as numbers, bold header). */
+  saveXlsx: (path: string, columns: { name: string; typeName: string }[], rows: Cell[][]) => invoke<void>("save_xlsx", { path, columns, rows }),
   dockerDiscover: () => invoke<DockerCandidate[]>("docker_discover"),
   /** Native open / save dialog, run by the backend: only paths chosen there can be read or written. */
   pickFile: (request: { save: boolean; title?: string; defaultName?: string; filters?: FileFilter[] }) =>

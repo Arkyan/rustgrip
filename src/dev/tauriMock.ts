@@ -377,6 +377,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   read_text_file: () => "-- opened from a file\nSELECT 1;",
   save_text_file: ({ path }) => console.info("[mock] save", path),
+  save_xlsx: ({ path, rows }) => console.info("[mock] save xlsx", path, rows.length),
   ...redisHandlers,
   ...mongoHandlers,
   pick_file: ({ request }) => (request.save ? `C:/Users/demo/${request.defaultName ?? "export.csv"}` : "C:/Users/demo/data.csv"),

@@ -19,6 +19,17 @@ export function withEdit(prev: Edits, r: number, c: number, v: Cell, original?: 
   return next;
 }
 
+/** Records many edits at once (a paste), as `withEdit` does one by one. */
+export function withEdits(prev: Edits, cells: { row: number; col: number; value: Cell }[], original?: (r: number) => Cell[] | undefined): Edits {
+  const next = new Map(prev);
+  for (const { row, col, value } of cells) {
+    const o = original?.(row);
+    if (o && cellText(o[col]) === cellText(value)) next.delete(editKey(row, col));
+    else next.set(editKey(row, col), value);
+  }
+  return next;
+}
+
 /** Marks rows for deletion; pressing Delete again on rows all already marked restores them. */
 export function toggleRows(prev: Set<number>, rows: number[]): Set<number> {
   const next = new Set(prev);
