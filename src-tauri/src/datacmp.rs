@@ -717,6 +717,8 @@ struct Col {
     ty: String,
     generated: bool,
     identity_always: bool,
+    /// Postgres: filled by a sequence (serial or identity), which explicit values leave behind.
+    sequence: bool,
 }
 
 /// What to read on each side and how to write to the target.
@@ -737,6 +739,8 @@ struct Plan {
     insertable: Vec<bool>,
     updatable: Vec<bool>,
     overriding: bool,
+    /// Target columns backed by a sequence, given explicit values by the script.
+    sequences: Vec<String>,
     only_source_columns: Vec<String>,
     only_target_columns: Vec<String>,
     excluded: Vec<String>,
@@ -759,7 +763,9 @@ async fn table_columns(s: &Session, t: &TableRef) -> Result<Vec<Col>> {
         Dialect::Postgres => {
             "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), \
                CASE WHEN a.attgenerated <> '' THEN 'YES' ELSE 'NO' END, \
-               CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END \
+               CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END, \
+               CASE WHEN pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname) IS NULL \
+                 THEN 'NO' ELSE 'YES' END \
              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
         }
@@ -769,16 +775,16 @@ async fn table_columns(s: &Session, t: &TableRef) -> Result<Vec<Col>> {
                  WHERE k.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME \
                    AND k.CHECK_CLAUSE = CONCAT('json_valid(`', c.COLUMN_NAME, '`)')) THEN 'json' ELSE c.DATA_TYPE END, \
                CASE WHEN c.EXTRA LIKE '%STORED GENERATED%' OR c.EXTRA LIKE '%VIRTUAL GENERATED%' \
-                 OR c.EXTRA LIKE '%PERSISTENT GENERATED%' THEN 'YES' ELSE 'NO' END, 'NO' \
+                 OR c.EXTRA LIKE '%PERSISTENT GENERATED%' THEN 'YES' ELSE 'NO' END, 'NO', 'NO' \
              FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ? ORDER BY c.ORDINAL_POSITION"
         }
         Dialect::MySql => {
             "SELECT COLUMN_NAME, DATA_TYPE, CASE WHEN EXTRA LIKE '%STORED GENERATED%' OR EXTRA LIKE '%VIRTUAL GENERATED%' \
-               OR EXTRA LIKE '%PERSISTENT GENERATED%' THEN 'YES' ELSE 'NO' END, 'NO' \
+               OR EXTRA LIKE '%PERSISTENT GENERATED%' THEN 'YES' ELSE 'NO' END, 'NO', 'NO' \
              FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
         }
         Dialect::Sqlite => {
-            "SELECT name, type, CASE WHEN hidden IN (2, 3) THEN 'YES' ELSE 'NO' END, 'NO' \
+            "SELECT name, type, CASE WHEN hidden IN (2, 3) THEN 'YES' ELSE 'NO' END, 'NO', 'NO' \
              FROM pragma_table_xinfo(?2, ?1) WHERE hidden <> 1 ORDER BY cid"
         }
     };
@@ -795,6 +801,7 @@ async fn table_columns(s: &Session, t: &TableRef) -> Result<Vec<Col>> {
                 ty: get(1).to_lowercase(),
                 generated: get(2) == "YES",
                 identity_always: get(3) == "YES",
+                sequence: get(4) == "YES",
             }
         })
         .collect())
@@ -950,6 +957,11 @@ impl Plan {
             insertable: order.iter().map(|p| !tc(p).generated).collect(),
             updatable: order.iter().map(|p| !tc(p).generated && !tc(p).identity_always).collect(),
             overriding: td == Dialect::Postgres && order.iter().any(|p| tc(p).identity_always),
+            sequences: order
+                .iter()
+                .filter(|p| td == Dialect::Postgres && tc(p).sequence && !tc(p).generated)
+                .map(|p| tc(p).name.clone())
+                .collect(),
             only_source_columns,
             only_target_columns,
             excluded,
@@ -1003,6 +1015,28 @@ impl Plan {
             return None;
         }
         Some(format!("UPDATE {} SET {} WHERE {};", self.target, sets.join(", "), self.where_key(source_row)))
+    }
+
+    /// Moves the sequences of the target's serial / identity columns past the values the script
+    /// wrote, so the next rows the application inserts don't collide with them. Never backwards
+    /// (`nextval` when the sequence is already ahead), and an empty table is fine (`max` is NULL,
+    /// which `GREATEST` skips).
+    fn setvals(&self) -> Vec<String> {
+        self.sequences
+            .iter()
+            .map(|c| {
+                let seq = format!(
+                    "pg_get_serial_sequence({}, {})",
+                    quoted(Dialect::Postgres, &self.target),
+                    quoted(Dialect::Postgres, c)
+                );
+                format!(
+                    "SELECT setval({seq}, GREATEST((SELECT max({}) FROM {})::bigint + 1, nextval({seq})), false);",
+                    quote_ansi(c),
+                    self.target
+                )
+            })
+            .collect()
     }
 
     fn insert(&self, source_row: &[V]) -> String {
@@ -1310,10 +1344,12 @@ struct Statements {
     deletes: Vec<Vec<String>>,
     updates: Vec<Vec<String>>,
     inserts: Vec<Vec<String>>,
+    /// `setval` of the sequences of the tables written to (Postgres), after everything else.
+    sequences: Vec<Vec<String>>,
 }
 
 fn statements(done: &[Arc<Done>], o: ScriptOptions) -> Statements {
-    let mut s = Statements { deletes: vec![], updates: vec![], inserts: vec![] };
+    let mut s = Statements { deletes: vec![], updates: vec![], inserts: vec![], sequences: vec![] };
     for d in done {
         let p = &d.plan;
         s.deletes.push(if o.delete { d.kept.only_target.iter().map(|r| p.delete(r)).collect() } else { vec![] });
@@ -1323,6 +1359,8 @@ fn statements(done: &[Arc<Done>], o: ScriptOptions) -> Statements {
             vec![]
         });
         s.inserts.push(if o.insert { d.kept.only_source.iter().map(|r| p.insert(r)).collect() } else { vec![] });
+        let written = !s.inserts.last().is_none_or(Vec::is_empty) || !s.updates.last().is_none_or(Vec::is_empty);
+        s.sequences.push(if written { p.setvals() } else { vec![] });
     }
     s
 }
@@ -1411,6 +1449,9 @@ pub fn script(jobs: &[u64], o: ScriptOptions, header: &[String]) -> Result<SyncS
     for (i, x) in done.iter().enumerate() {
         section(&mut out, "INSERT", &x.plan.target_label, &s.inserts[i]);
     }
+    for (i, x) in done.iter().enumerate() {
+        section(&mut out, "SEQUENCES", &x.plan.target_label, &s.sequences[i]);
+    }
     out.push_str("\nCOMMIT;\n");
     Ok(SyncScript { sql: out, statements: n as u64 })
 }
@@ -1437,6 +1478,8 @@ pub async fn apply(target_conn: &str, tgt: &Session, jobs: &[u64], o: ScriptOpti
     if list.is_empty() {
         return Ok(0);
     }
+    // Run after the rows, without the one-row check.
+    let post: Vec<String> = s.sequences.concat();
     let pre = defer(dialect_of(tgt));
     let mismatch = |table: &str, n: u64| {
         Error::msg(format!(
@@ -1462,6 +1505,11 @@ pub async fn apply(target_conn: &str, tgt: &Session, jobs: &[u64], o: ScriptOpti
                     return Err(mismatch(table, n));
                 }
                 total += n;
+            }
+            for sql in post {
+                tx.execute(sqlx::raw_sql(AssertSqlSafe(sql)))
+                    .await
+                    .map_err(|e| Error::msg(format!("Updating a sequence failed: {e}. Nothing was changed.")))?;
             }
             tx.commit().await?;
             total
@@ -1510,6 +1558,7 @@ pub async fn save_full(
     std::fs::create_dir_all(&dir)?;
     let result = async {
         let mut files: Vec<[std::path::PathBuf; 3]> = Vec::new();
+        let mut sequences: Vec<(String, Vec<String>)> = Vec::new();
         let mut total = 0u64;
         for (i, x) in done.iter().enumerate() {
             let paths = ["d", "u", "i"].map(|c| dir.join(format!("{i}-{c}.sql")));
@@ -1528,6 +1577,7 @@ pub async fn save_full(
                 done: Default::default(),
             };
             let mut label = [false; 3];
+            let mut setvals = Vec::new();
             run(&plan, &x.request, src, tgt, &job, cancel_rx, |diff| {
                 let (k, line) = match diff {
                     Diff::OnlyTarget(t) if o.delete => (0, Some(plan.delete(&t))),
@@ -1547,10 +1597,14 @@ pub async fn save_full(
                 Ok(())
             })
             .await?;
+            if label[1] || label[2] {
+                setvals.extend(plan.setvals());
+            }
             for f in &mut w {
                 f.flush()?;
             }
             files.push(paths);
+            sequences.push((plan.target_label.clone(), setvals));
         }
         let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
         for h in header {
@@ -1568,6 +1622,11 @@ pub async fn save_full(
             .collect();
         for (i, k) in order {
             std::io::copy(&mut std::fs::File::open(&files[i][k])?, &mut out)?;
+        }
+        for (table, stmts) in &sequences {
+            let mut text = String::new();
+            section(&mut text, "SEQUENCES", table, stmts);
+            out.write_all(text.as_bytes())?;
         }
         writeln!(out, "\nCOMMIT;")?;
         out.flush()?;

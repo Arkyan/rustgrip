@@ -153,6 +153,56 @@ async fn postgres_numeric_beyond_decimal() {
     exec(&a, "DROP SCHEMA rustgrip_dcmp_a CASCADE; DROP SCHEMA rustgrip_dcmp_b CASCADE;").await;
 }
 
+/// Serial and identity columns: after the sync, the target's sequences are past the copied keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_sequences_after_sync() {
+    let Some(a) = super::super::pg_live_tests::open().await else { return };
+    let a = Arc::new(a);
+    let ddl = |s: &str| {
+        format!(
+            "DROP SCHEMA IF EXISTS {s} CASCADE; CREATE SCHEMA {s};
+             CREATE TABLE {s}.t (id serial PRIMARY KEY, n int GENERATED ALWAYS AS IDENTITY, v text);
+             CREATE TABLE {s}.e (id bigserial PRIMARY KEY, v text);"
+        )
+    };
+    exec(&a, &ddl("rustgrip_dcmp_a")).await;
+    exec(&a, &ddl("rustgrip_dcmp_b")).await;
+    exec(
+        &a,
+        "INSERT INTO rustgrip_dcmp_a.t (v) SELECT 'v' || x FROM generate_series(1, 5) x;
+         INSERT INTO rustgrip_dcmp_b.t (v) VALUES ('v1');",
+    )
+    .await;
+    let ns = ("rustgrip_dcmp_a", "rustgrip_dcmp_b");
+    let mut r = req(7_850, ns, &["id"]);
+    r.exclude = vec![];
+    compare("s", a.clone(), "s", a.clone(), r).await.unwrap();
+    // An empty table on both sides: nothing written to it, its sequence isn't moved.
+    let mut e = req(7_851, ns, &["id"]);
+    e.source.table = "e".into();
+    e.target.table = "e".into();
+    e.exclude = vec![];
+    compare("s", a.clone(), "s", a.clone(), e).await.unwrap();
+    let s = script(&[7_850, 7_851], ALL, &[]).unwrap();
+    assert!(s.sql.contains("-- SEQUENCES t: 2") && !s.sql.contains("-- SEQUENCES e"), "{}", s.sql);
+    assert_eq!(apply("s", &a, &[7_850, 7_851], ALL).await.unwrap(), 4);
+    // New rows of the application get the next keys, not the copied ones.
+    exec(&a, "INSERT INTO rustgrip_dcmp_b.t (v) VALUES ('new');").await;
+    let got = a.execute("SELECT id, n FROM rustgrip_dcmp_b.t WHERE v = 'new'".into(), None).await;
+    assert_eq!(got.results[0].rows[0], vec![Value::from(6), Value::from(6)]);
+    // The script's text too, with an empty target table.
+    exec(&a, "TRUNCATE rustgrip_dcmp_b.t RESTART IDENTITY;").await;
+    let mut r = req(7_852, ns, &["id"]);
+    r.exclude = vec![];
+    compare("s", a.clone(), "s", a.clone(), r).await.unwrap();
+    exec(&a, &script(&[7_852], ALL, &[]).unwrap().sql).await;
+    exec(&a, "INSERT INTO rustgrip_dcmp_b.t (v) VALUES ('new');").await;
+    let got = a.execute("SELECT id FROM rustgrip_dcmp_b.t WHERE v = 'new'".into(), None).await;
+    assert_eq!(got.results[0].rows[0][0], Value::from(6));
+    release(&[7_850, 7_851, 7_852]);
+    exec(&a, "DROP SCHEMA rustgrip_dcmp_a CASCADE; DROP SCHEMA rustgrip_dcmp_b CASCADE;").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mysql_and_mariadb_round_trip() {
     for (label, s) in super::super::my_live_tests::servers().await {

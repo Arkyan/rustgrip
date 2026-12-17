@@ -486,3 +486,91 @@ async fn sqlite_self_reference_syncs_with_deferred_checks() {
     tgt.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A plan written by hand: `id` (key) and `name` of `"app"."t"`, from and to `d`.
+fn plan(d: Dialect, sequences: &[&str]) -> Plan {
+    let names = vec!["id".to_string(), "name".into()];
+    Plan {
+        dialect: d,
+        target_dialect: d,
+        target: format!("{}.{}", quote_in(d, "app"), quote_in(d, "t")),
+        target_label: "t".into(),
+        source_names: names.clone(),
+        target_names: names,
+        source_types: vec!["integer".into(), "text".into()],
+        target_types: vec!["integer".into(), "text".into()],
+        nk: 1,
+        ncmp: 1,
+        insertable: vec![true, true],
+        updatable: vec![true, true],
+        overriding: false,
+        sequences: sequences.iter().map(|s| s.to_string()).collect(),
+        only_source_columns: vec![],
+        only_target_columns: vec![],
+        excluded: vec![],
+    }
+}
+
+/// A finished comparison registered as job `id`, without reading any database.
+fn done_job(id: u64, plan: Plan, kept: Kept) -> u64 {
+    let counts = Counts {
+        identical: 0,
+        different: kept.different.len() as u64,
+        only_source: kept.only_source.len() as u64,
+        only_target: kept.only_target.len() as u64,
+    };
+    let t = TableRef { namespace: "app".into(), table: "t".into() };
+    let (cancel, _) = watch::channel(false);
+    let job = Arc::new(Job {
+        cancel,
+        source_read: Default::default(),
+        target_read: Default::default(),
+        done: std::sync::Mutex::new(Some(Arc::new(Done {
+            request: CompareRequest {
+                job: id,
+                source: t.clone(),
+                target: t,
+                key: vec!["id".into()],
+                exclude: vec![],
+                cap: None,
+            },
+            source_conn: "a".into(),
+            target_conn: "b".into(),
+            plan,
+            counts,
+            kept,
+        }))),
+    });
+    jobs().lock().unwrap().insert(id, job);
+    id
+}
+
+#[test]
+fn postgres_sequences_follow_the_written_keys() {
+    let p = plan(Dialect::Postgres, &["id"]);
+    assert_eq!(
+        p.setvals(),
+        [
+            r#"SELECT setval(pg_get_serial_sequence('"app"."t"', 'id'), GREATEST((SELECT max("id") FROM "app"."t")::bigint + 1, nextval(pg_get_serial_sequence('"app"."t"', 'id'))), false);"#
+        ]
+    );
+    let row = |id: i128, name: &str| vec![V::Int(id), V::Text(name.into())];
+    // Inserts: the sequence comes after them, before COMMIT, and isn't counted as a row statement.
+    let job = done_job(60, p, Kept { only_source: vec![row(7, "seven")], ..Default::default() });
+    let s = script(&[job], ALL, &[]).unwrap();
+    assert_eq!(s.statements, 1);
+    let pos = |needle: &str| s.sql.find(needle).unwrap_or_else(|| panic!("{needle} in {}", s.sql));
+    assert!(pos("INSERT INTO") < pos("-- SEQUENCES t: 1") && pos("SELECT setval(") < pos("COMMIT;"), "{}", s.sql);
+    // Only DELETEs, or nothing chosen: no sequence to move.
+    let job =
+        done_job(61, plan(Dialect::Postgres, &["id"]), Kept { only_target: vec![row(3, "x")], ..Default::default() });
+    assert!(!script(&[job], ALL, &[]).unwrap().sql.contains("setval"));
+    let job =
+        done_job(62, plan(Dialect::Postgres, &["id"]), Kept { only_source: vec![row(3, "x")], ..Default::default() });
+    let only_delete = ScriptOptions { insert: false, update: false, delete: true };
+    assert!(!script(&[job], only_delete, &[]).unwrap().sql.contains("setval"));
+    // A column without a sequence, or another dialect: none.
+    let job = done_job(63, plan(Dialect::Postgres, &[]), Kept { only_source: vec![row(3, "x")], ..Default::default() });
+    assert!(!script(&[job], ALL, &[]).unwrap().sql.contains("setval"));
+    release(&[60, 61, 62, 63]);
+}

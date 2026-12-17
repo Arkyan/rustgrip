@@ -116,6 +116,7 @@ const BACKEND: [RegExp, string][] = [
     "Une instruction sur $1 a modifié $2 lignes au lieu d'une (la cible a changé depuis la comparaison ?). Rien n'a été modifié : comparez à nouveau.",
   ],
   [/^Statement (\d+) failed: ([\s\S]*)\. Nothing was changed\.$/, "L'instruction $1 a échoué : $2. Rien n'a été modifié."],
+  [/^Updating a sequence failed: ([\s\S]*)\. Nothing was changed\.$/, "La mise à jour d'une séquence a échoué : $1. Rien n'a été modifié."],
   [
     /^Statement (\d+) of (\d+) failed: ([\s\S]*)\. The (\d+) statement\(s\) before it were already applied \(MySQL can't roll back DDL\)\.$/,
     "L'instruction $1 sur $2 a échoué : $3. Les $4 instruction(s) précédente(s) sont déjà appliquées (MySQL ne peut pas annuler du DDL).",

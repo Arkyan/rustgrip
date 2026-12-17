@@ -111,6 +111,9 @@ describe("data compare", () => {
         "Une instruction sur users a modifié 0 lignes au lieu d'une (la cible a changé depuis la comparaison ?). Rien n'a été modifié : comparez à nouveau.",
       );
       expect(translateBackend("Comparison cancelled")).toBe("Comparaison annulée");
+      expect(translateBackend("Updating a sequence failed: permission denied for sequence t_id_seq. Nothing was changed.")).toBe(
+        "La mise à jour d'une séquence a échoué : permission denied for sequence t_id_seq. Rien n'a été modifié.",
+      );
     } finally {
       setLang("en", false);
     }
